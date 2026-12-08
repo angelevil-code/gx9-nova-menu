@@ -108,7 +108,13 @@ int op_install(void)
     op_plat_poke32(OP_STUB_ADDR + OP_STUB_LIT_OFF, ((uint32_t)(void (*)(uint32_t *))op_vis_filter) | 1u);
     op_plat_sync();
     op_plat_code_patch(OP_APPLIER, patch, 4);                   /* B.W op_stub */
-    for (i = 0; i < 4; i++) if (op_plat_peek8(OP_APPLIER + i) != patch[i]) return -6;
+    for (i = 0; i < 4; i++) if (op_plat_peek8(OP_APPLIER + i) != patch[i]) {
+        /* readback failed: put everything back, do not leave a half-installed hook */
+        op_plat_code_patch(OP_APPLIER, (const uint8_t *)want, 4);
+        op_plat_poke32(OP_STUB_ADDR + OP_STUB_LIT_OFF, 0u);
+        op_plat_sync();
+        return -6;
+    }
 
     g.magic = OP_MAGIC;
     g.installed = 1;

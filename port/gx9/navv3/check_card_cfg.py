@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""check_card_cfg.py -- 校验卡上的 NOVAHOLD.CFG 是否会被 payload 接受。
+
+为什么需要：payload 的 `cfg_num()` 对**超出取值范围**的值是**静默忽略**的（该行不算 key，
+cfg 回落到默认值）。2026-12-08 真机就踩了这个坑：写 `HOLD=180000`（上限 60000）→
+被静默丢弃 → 回落默认 15000 ms → 用户按到第 4 步时被 15 秒超时踢出，还以为是按键问题。
+
+用法:
+    python port/gx9/navv3/check_card_cfg.py "C:\\Users\\...\\NOVAHOLD.CFG"
+"""
+import re
+import sys
+
+# 与 navv3/navanav.c 的 cfg_num() 调用一一对应：(最小值, 最大值)
+RANGES = {
+    "HOOK": (0, 1), "FRAMES": (1, 6000), "HOLD": (0, 60000), "SETTLE": (0, 60000),
+    "WAIT": (0, 60000), "PROBE": (0, 1), "DRAW": (0, 1), "INTACT": (0, 1),
+    "REPAIR": (0, 1), "RERENDER": (0, 1), "PAGE": (0, 1), "SEL": (0, 0xFFFF),
+    "KEYADDR": (0, 0xFFFFFFFF), "KEY_UP": (0, 0xFFFFFFFF), "KEY_DOWN": (0, 0xFFFFFFFF),
+    "KEY_SET": (0, 0xFFFFFFFF), "KEY_BACK": (0, 0xFFFFFFFF), "KEY_AFAE": (0, 0xFFFFFFFF),
+    "KEY_PREV": (0, 0xFFFFFFFF), "KEY_NEXT": (0, 0xFFFFFFFF),
+}
+DEFAULTS = {"FRAMES": 300, "HOLD": 15000, "SETTLE": 3000, "PROBE": 1, "DRAW": 1, "INTACT": 1}
+MAX_SIZE = 512
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print(__doc__)
+        return 2
+    path = sys.argv[1]
+    raw = open(path, "rb").read()
+    print(f"  {path}\n  {len(raw)} B（上限 {MAX_SIZE}）")
+    bad = 0
+    if len(raw) > MAX_SIZE:
+        print(f"  ✗ 超过 {MAX_SIZE} B：固件会静默截断"); bad += 1
+    seen = set()
+    for line in raw.decode("utf-8", "replace").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = re.match(r"^([A-Z_]+)=(0x[0-9A-Fa-f]+|\d+)$", line)
+        if not m:
+            print(f"  ? 无法解析：{line!r}"); bad += 1; continue
+        k, v = m.group(1), int(m.group(2), 0)
+        if k not in RANGES:
+            print(f"  ? 未知键 {k}（payload 会忽略它）"); bad += 1; continue
+        lo, hi = RANGES[k]
+        if not (lo <= v <= hi):
+            print(f"  ✗ {k}={v} 超出 [{lo},{hi}] → **会被静默忽略**，回落到默认 "
+                  f"{DEFAULTS.get(k, '内部默认')}"); bad += 1
+        else:
+            print(f"  ✓ {k}={v}")
+        seen.add(k)
+    for k in ("KEY_UP", "KEY_DOWN", "KEY_SET", "KEY_BACK"):
+        if k not in seen:
+            print(f"  ! 缺少 {k}（改值/退出会不可用）"); bad += 1
+    print()
+    print("PASS -- 每个值都在 payload 接受的范围内" if bad == 0 else f"FAIL -- {bad} 处问题")
+    return 0 if bad == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

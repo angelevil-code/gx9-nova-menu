@@ -20,7 +20,7 @@
 | `GX9LDR.BIN` | 204,448 B | `d8b45b77439355fc` | `out/GX9LDR_NAVV3.BIN`（逐字节相同） |
 | `NOVAHOLD.CFG` | **298 B** | `c9f927f12b5fa74e` | 本轮设计（下文 §2） |
 | `NOVALANG.BIN` | 37,512 B | `d609bf95ba96c2b6` | `out/cjk/NOVALANG.BIN` |
-| `怎么用.txt` | 5,974 B | `2295e3254066b72b` | 面向普通用户的操作剧本 |
+| `怎么用.txt` | 6,029 B | `84436cc1671f0f4a` | 面向普通用户的操作剧本 |
 
 路径：`C:\Users\Administrator\Desktop\GX9卡-联合测试\`（卡根只放这三个 GX9 文件；
 `NOVAUI.CFG` / `NAV*.LOG` 是这一轮**跑出来**的，不是拷进去的）。
@@ -176,25 +176,29 @@ m_prev=0x00000040 m_next=0x00000020 m_set=0x00001000 m_back=0x00000480
 
 ## 6. 失败模式解码（拿 `NAV1.LOG` 对表）
 
-| 结束日志长这样 | 说明什么 |
-|---|---|
-| `pagesw=5 page=3 edits=2 keys=12 cfg=19` | 全部按计划执行 |
-| `pagesw=4 page=0 ui=Interface` | **← 没被识别**（步 4 没翻页），后面整体错位一页；→ 是好的 |
-| `pagesw=1 page=3` | **→ 没被识别**（只有步 4 的 ← 生效） |
-| `pagesw=0 page=0` | 翻页键都没生效（`KEY_PREV`/`KEY_NEXT` 掩码或 `SEL`/`PAGE` 有问题） |
-| `pagesw=5` 但 `edits=0`，且卡上**没有** `NOVAUI.CFG` | `SET`/`↓` 没进改值态或值没变；`SET` 或 `DOWN` 的掩码不对 |
-| `keys<12` | 有按键没被解码（缺几次按下边沿；通常是按得太快或键位错） |
-| `cfg<19` | CFG 被截断或某行写错（512 B 超限、键名拼错） |
-| 文件里只有 `when=install` 一条 | 一直没释放：既没按 Fn2，也没到 60 秒（等 60 秒再看） |
-| `when=final` 但 `held_ms≈60000` 且你**按过 Fn2** | Fn2 没被识别，退出其实是超时（`KEY_BACK` 掩码问题）；换 AF/AE LOCK 按一次试试 |
-| `ACCENT=1` 但文件里出现 `LANG_IDX=1` | 页 1 的 `SET` 确认泄漏到了持久设置（回归项，代码里 `nav_confirm_edit()` 有页 0 门禁） |
+下表每一行都**跑过**：`out/flight-2026-12-08/fault_modes.py` 把对应的那个键置 0（等价于真机上
+该键的位没被识别），再走完全同样的 12 步。原始输出在 `out/flight-2026-12-08/fault_modes.log`。
 
----
+| 结束日志长这样 | 离线复现（把哪个键弄坏） | 说明什么 |
+|---|---|---|
+| `cfg=19 pagesw=5 page=3 ui=Focus edits=2 keys=12` | 正常 | 按计划执行，卡上 `ACCENT=1` |
+| `pagesw=4 page=0 ui=Interface keys=11` | `KEY_PREV=0` | **← 没被识别**：少 1 次事件，后面整体错位一页 |
+| `pagesw=1 page=3 ui=Focus keys=8` | `KEY_NEXT=0` | **→ 没被识别**：4 次 `→` 全没计入，只有步 4 的 `←` 生效 |
+| `pagesw=5 edits=0 keys=8`，卡上**没有** `NOVAUI.CFG` | `KEY_SET=0` | **SET 没被识别**（按了 4 次），值改不动 |
+| `pagesw=5 edits=0 keys=10`，卡上**没有** `NOVAUI.CFG` | `KEY_DOWN=0` | **↓ 没被识别**（按了 2 次） |
+| 只有 `when=install`、`keys=0` | `KEY_BACK=0` | 一直没释放（Fn2/AE-LOCK 都没识别）；等 60 秒再看一次 |
+| `when=final` 且 `held_ms≈60000`，但你**按过** Fn2 | — | Fn2 没被识别，退出其实是超时（换 AE-LOCK 再试） |
+| `cfg<19` | 截到 220 B → `cfg=13` | CFG 被截断/写短。**缺的键会静默回到默认值**（`KEY_PREV/NEXT` 默认 0、`HOLD` 默认 15000、`FRAMES` 默认 300），行为跟着变：本例翻页全废、强调色被多改一格成 `ACCENT=2` |
+| 文件里出现 `LANG_IDX=1` | — | 页 1 的 `SET` 确认泄漏到持久设置（回归项，代码有"只有页 0 才落卡"的门禁） |
+
+规律：`keys = 12 − 坏掉那个键按了几次`（`←`1 次 / `→`4 次 / `SET`4 次 / `↓`2 次 / `Fn2`1 次），
+所以 `keys` 一少就能定位到是哪一键，再配合 `pagesw`/`edits` 分清"翻页坏"还是"改值坏"。
 
 ## 7. 离线预演怎么跑（可复现）
 
 ```bash
 python out/flight-2026-12-08/predict_flight.py      # 读桌面卡包原文件，跑 12 步 + 两次插卡 + HOLD
+python out/flight-2026-12-08/fault_modes.py         # 把一个键弄坏再跑一遍，给 §6 的表提供实测行
 ```
 
 它做的事：unicorn 里装 `GX9LDR.BIN`，用卡上**原文件**的 `NOVAHOLD.CFG`/`NOVALANG.BIN`，
@@ -202,7 +206,7 @@ python out/flight-2026-12-08/predict_flight.py      # 读桌面卡包原文件�
 （`ui_page` / `nav_mode` / `nav_edit_row` / `v_accent` / `v_lang`），最后读回写出的
 `a:\NOVAUI.CFG`。输出见 `out/flight-2026-12-08/predict.log`。
 
-顺带跑过的两个只读门禁（都 PASS）：
+顺带跑过的三个只读门禁（都 PASS）：
 
 ```bash
 python port/gx9/navv3/test_navv3_pages.py      # 169 断言全过（§4 第 2 项的像素证据来自这里的 P4）
@@ -210,7 +214,7 @@ python port/gx9/hookdraw/verify_card_cfgs.py   # hookdraw 三张 bench 卡仍成
 python tests/test_card_package.py              # 桌上三个旧卡包与 out/ 产物仍一致
 ```
 
-三者都是只读运行，输出留档在 `out/flight-2026-12-08/navv3_pages.log`。
+三者都是只读运行；第一个的原始输出留档在 `out/flight-2026-12-08/navv3_pages.log`。
 
 ---
 
@@ -253,7 +257,7 @@ after RIGHT: page=1 mode=EDIT sel=0 row=3     ← 翻了页，而且 nav_edit_ro
 ## 9. 边界
 
 - **没碰真机、没改源码**：`port/gx9/{navv2,navv3,novahold,hookdraw}` 90 分钟内无文件变动；
-  只新增了 `out/flight-2026-12-08/`（CFG 源文件 + 预演脚本 + `predict.log`）、桌面卡包、本文件。
+  只新增了 `out/flight-2026-12-08/`（CFG 源文件 + 两个预演脚本 + 三份日志）、桌面卡包、本文件。
 - **HOLD 分支**离线能跑（注入 `clock`），但真机的 `held_ms` 绝对值与帧率只能上机看。
 - 未覆盖（不在本轮范围）：`DISP`(0x800)、`PLAYBACK`(0x100) 等其他键；OSD 抑制本身；
   页 1..3 的行值是否真的写进相机（代码明确只进内存，本轮只验证"不污染持久设置"）。
