@@ -43,7 +43,14 @@ mkdir -p "$OUT"
 # being built, and this script must not mistake that for its own change.
 manifest() {
   cd "$NOVA"
-  for d in $PROTECTED_DIRS; do find "$d" -type f -printf '%p\t%s\t%T@\n'; done | sort
+  # 只保护**源码输入**与已发布的 BIN；各载荷自己的 out/ 是构建产物，门禁里别的构建会刷新它们，
+  # 把它们算进基线会让 navv4 在整套门禁里必然失败（2026-12-08 实测）。
+  for d in $PROTECTED_DIRS; do
+    # 剪掉任何 out* 目录（out/、out_zh/ ……）与 __pycache__：它们是**构建产物**，
+    # 整套门禁会先跑别的构建把它们刷新，算进基线就会让 navv4 在 verify_all 里必然失败。
+    find "$d" \( -name 'out*' -o -name '__pycache__' \) -prune -o \
+         -type f -printf '%p\t%s\t%T@\n'
+  done | sort
 }
 
 echo "build_navv4.sh: hard constraint -- navv2/navv3/novahold/novanav/hookdraw/repo are inputs"
