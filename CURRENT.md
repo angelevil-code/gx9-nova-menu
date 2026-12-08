@@ -155,6 +155,12 @@
 >
 > **25 条地址表交叉验证：12 条独立命中、0 冲突**；13 条我们地图未覆盖（数据/NEON/我们 REFUSE 的函数）。
 > 澄清一处：`fs_close` 有**两个入口**（`0x4209BC0` 本体 / `0x4209BDC` 14 B 包装），我们 stub 调的是包装，两边都不错。
+> ### 🌐 2026-12-08 13:10：**已开源** → https://github.com/angelevil-code/gx9-nova-menu
+>
+> 493 文件（port 292 / reports 163 / kit 11 / tests 9 / artifacts 7），public，topics 已设。
+> **不含**固件镜像、解密 key、dump、工具链。全历史 `git grep` 扫 key = 0 命中。
+> 发布脚本 `push.sh`（token 只走环境变量）。README 是给人看的第一屏：工作原理图 + 构建验证 + 放卡步骤 + 安全设计。
+
 
 
 
