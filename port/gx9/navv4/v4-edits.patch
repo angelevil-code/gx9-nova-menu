@@ -7,7 +7,7 @@
 - * check_navanav.py rebuilds this file from novanav.c by applying the documented hunks and compares
 - * bytes, so "novanav + EDIT, nothing else" is a hash, not a promise.
 + * check_navv4.py rebuilds this file from navv3/navanav.c by applying v4-edits.patch and compares
-+ * bytes, so "navv3 + the three navv4 changes, nothing else" is a hash, not a promise.
++ * bytes, so "navv3 + the four navv4 changes, nothing else" is a hash, not a promise.
   *
 - * navv3 (this directory) adds two things on top of navv2, both data-driven and both OFF or inert by
 - * default, so navv2's behaviour -- and every test that pins it -- is the default:
@@ -18,14 +18,14 @@
   *      values).  KEY_PREV / KEY_NEXT are CFG bit masks that flip the page; both default to 0
   *      because the GX9's LEFT/RIGHT masks have NOT been measured (only UP/DOWN/SET/MENU and Fn2
   *      have), and a mask guessed into the key word would fire on whichever key happened to share
-@@ -19,8 +19,21 @@
+@@ -19,8 +19,28 @@
   *      A flip is a WHOLE page (title, rows, card), so it recomposes -- never a two-row repaint.
   *   B. ACCENT.  The Accent colour row now selects one of pages.c:254-255's four accents (ui.c),
   *      so the row really recolours the page instead of only changing the word it shows.
 - *   Both are logged: page= (live), pages= (total), pagesw= (flips), fullpage= (the page the band
 - *   hashes belong to), scrolls= (moves that scrolled the 4-row window of a 5-row page).
 + *
-+ * navv4 (this directory) = navv3 + three documented changes, recorded in v4-edits.patch and
++ * navv4 (this directory) = navv3 + four documented changes, recorded in v4-edits.patch and
 + * verified by check_navv4.py (base + patch == this file, byte for byte):
 + *   C. PAGE KEYS ARE NAV-ONLY.  nav_page_step() now really has the mode gate v3's comment promised:
 + *      KEY_PREV/KEY_NEXT in EDIT change nothing and are counted in pageblocked=.  Leaving the page
@@ -39,19 +39,27 @@
 + *      plus pages 4 Video (8 rows) and 5 Overlays (3) from pages.c:185-204,270,273 -- 6 pages /
 + *      28 rows / 121 values.  The base four pages are not forked: the build applies a stored patch
 + *      to navlib/nav_pages.c.
++ *   F. OSDOFF (CFG, default 0).  OSDOFF=1 patches the display visibility applier (0x0407F9AA) via a
++ *      28-byte trampoline after the swap stub and clears v[8] for the LCD output only, which turns
++ *      the camera's OSD plane (AF grid / four arrows) off while our frozen frame stays up.  v[7]
++ *      (our UI plane), v[1..3] and v[9] are never touched.  Arming forces one real builder pass to
++ *      capture the firmware's own 11-word record, then replays it through the patched entry; the
++ *      release path replays it back and restores the applier.  OSDOFF=0 installs nothing.
++ *      Evidence: reports/osd-deep-2026-12-08.md, navv4/osd_off.c, test_navv4_osdoff.py.
   *
   * WHY TWO MODES (and not upstream's left/right change):
   *   menu.c:569 changes an item with LEFT/RIGHT while UP/DOWN move the list, i.e. upstream needs two
-@@ -113,7 +126,7 @@
+@@ -113,7 +133,8 @@
  #include "gfx.h"                 /* upstream renderer API (repo/developer/src/gfx.h)  */
  #include "sites.h"               /* every firmware address + its evidence, copied      */
  #include "ui.h"
 -#include "nav_store.h"          /* v2: the four persistent settings (a:\NOVAUI.CFG) */                  /* the one static page (ui.c, copied)                 */
 +#include "nav_store_v4.h"       /* navv4: navlib/nav_store.c + adopt/commit (a:\NOVAUI.CFG)          */
++#include "osd_off.h"            /* navv4: camera OSD plane switch (CFG OSDOFF=0/1)                    */
  
  /* clean+invalidate, ARM mode (even address): only to drop stale cache lines before READING a
   * buffer the GPU may have rewritten (the INTACT probe). Never in the paint path. */
-@@ -185,7 +198,7 @@
+@@ -185,7 +206,7 @@
  int nav_fullval;                             /* value index of the last FULL page composition      */
  static int nav_edit_orig;                    /* the value at SET, restored by BACK (cancel)          */
  static int nav_editbands;                    /* bands those value repaints recomposed (log)          */
@@ -60,7 +68,7 @@
  
  /* ---- the measured key word (2026-12-07, eight hardware dumps) ----
   * 0x062191A8 is the first word of the firmware's key-scan structure.  It read 0 in five idle dumps;
-@@ -271,6 +284,10 @@
+@@ -271,6 +292,17 @@
      u32 pagesw;                  /* page flips (KEY_PREV / KEY_NEXT)                              */
      u32 scrolls;                 /* selection moves that scrolled the visible window              */
      u32 fullpage;                /* page of the last FULL page composition (log: fullpage=)       */
@@ -68,10 +76,27 @@
 +     * on screen).  Counted apart from keyev so the log can show "the key was seen and blocked",
 +     * not "the key was never decoded" -- the regression asserts this number. */
 +    u32 pageblocked;             /* page-key presses ignored because the mode is EDIT             */
++    /* navv4 OSDOFF: requested (CFG), actually armed at install, and the last install code.  The
++     * "armed" bit is sticky for the log so osdoff=1 still names what the flight asked for after
++     * the release path has already disarmed it; osdarm= is the live state. */
++    u32 osdreq;                  /* CFG OSDOFF (0/1)                                            */
++    u32 osdoff;                  /* 1 = osd_off_install() succeeded                            */
++    u32 osdarm;                  /* 1 = the filter is armed right now                          */
++    u32 osdst;                   /* last OSD_* status code (0 = ok)                            */
      u32 t0, done, logged_entry, logged_final;
      u32 patched, orig, stub_len;
      u32 rec, surf, idx, stride, w, h, front, back;
-@@ -591,13 +608,19 @@
+@@ -287,6 +319,9 @@
+     /* navv3: the page keys (0 = off, because the GX9's left/right masks are not measured) and the
+      * page the payload opens on (the full-page oracle knob PAGE=, like SEL= and VALn) */
+     u32 key_prev, key_next, page0;
++    /* navv4: OSDOFF=1 clears the camera OSD plane (AF grid/arrows) on the LCD output while our
++     * frame stays up; 0 is the default and installs nothing, so the v3 display path is untouched. */
++    u32 osdoff;
+ } cfg_t;
+ 
+ static hstate st;
+@@ -591,13 +626,19 @@
      }
  }
  
@@ -96,7 +121,7 @@
      if (!changed) return;
      st.pagesw++;
      if (st.composed) st.h_exp = compose(st.front, st.stride);
-@@ -660,20 +683,24 @@
+@@ -660,20 +701,24 @@
  }
  
  /* v2: write the four settings back to a:\NOVAUI.CFG before the hold ends.  One call, no retry:
@@ -127,7 +152,7 @@
      nav_mode = MODE_NAV;
      nav_edit_row = -1;
  }
-@@ -701,8 +728,10 @@
+@@ -701,8 +746,10 @@
   * event, so a card can switch one key off without touching the others.  Order is novanav's: BACK
   * first (the only release), then the page keys, then UP/DOWN, then SET, then AF/AE (counted,
   * unused).  BACK in EDIT is a cancel, not a release: the operator asked to undo, not to leave the
@@ -140,15 +165,90 @@
  static u32 nav_key(u32 press)
  {
      if (cfg.key_back && (press & cfg.key_back)) {
-@@ -1100,6 +1129,7 @@
+@@ -757,12 +804,20 @@
+ {
+     const u8 *blob = stub_h_blob;
+     u32 blen = (u32)(stub_h_blob_end - stub_h_blob);
+-    u32 i;
++    u32 i, off;
+     for (i = 0; i < blen; i++) {
+         if (i >= (u32)STUB_H_HOOK_OFF && i < (u32)STUB_H_HOOK_OFF + 4u) continue;
+         if (p_peek8(STUB_SLOT + i) != blob[i]) return 0;
+     }
+-    for (; i < STUB_SLOT_LEN; i++) if (p_peek8(STUB_SLOT + i) != STUB_SLOT_FILL) return 0;
++    off = blen;
++    /* navv4: a previous OSDOFF=1 flight may have left the 28-byte visibility trampoline right
++     * after the swap stub.  Recognise it (hook literal excluded) so this install can wipe the
++     * padding and start from 0xFF again; anything else after the swap stub is not ours. */
++    if (p_peek8(STUB_SLOT + off) != STUB_SLOT_FILL) {
++        if (!osd_off_slot_matches()) return 0;
++        off += 28u;
++    }
++    for (; off < STUB_SLOT_LEN; off++) if (p_peek8(STUB_SLOT + off) != STUB_SLOT_FILL) return 0;
+     return 1;
+ }
+ 
+@@ -813,8 +868,10 @@
+     if (st.frames > 1u && r.idx != st.idx) st.idxflip++;
+     st.idx = r.idx; st.stride = r.stride; st.front = r.front; st.back = r.back;
+ 
+-    /* release: budget exhausted -> restore the funnel and let THIS exchange happen for real */
++    /* release: budget exhausted -> restore the funnel and let THIS exchange happen for real.
++     * navv4: disarm the OSD filter BEFORE the log so the log's osd0= is the restored shadow word. */
+     if (st.frames > cfg.frames || (cfg.hold_ms && (p_ticks() - st.t0) >= cfg.hold_ms)) {
++        osd_off_disarm(1);
+         nav_persist();
+         unhook();
+         log_final();
+@@ -833,6 +890,7 @@
+             st.keyword = kw;
+             if (press) {
+                 if (nav_key(press)) {                        /* KEY_BACK: novahold's release path */
++                    osd_off_disarm(1);
+                     nav_persist();
+                     unhook();
+                     log_final();
+@@ -1100,7 +1158,19 @@
      sb_s(&s, " pages="); sb_d(&s, (u32)ui_page_count());
      sb_s(&s, " fullpage="); sb_d(&s, st.fullpage);
      sb_s(&s, " pagesw="); sb_d(&s, st.pagesw);
 +    sb_s(&s, " pageblocked="); sb_d(&s, st.pageblocked);
      sb_s(&s, " scrolls="); sb_d(&s, st.scrolls);
++    /* navv4 OSDOFF: osdreq= what the card asked for, osdoff= 1 when install+replay verified the
++     * plane off, osdarm= the LIVE filter state (0 after the release path disarmed), osdst= the
++     * install/verify code (0 = ok), osd0= the 0x05EE5DE4+0x1CC shadow word as read at log time
++     * (after disarm it is the restored value, which is the point of the field). */
++    sb_s(&s, " osdreq="); sb_d(&s, cfg.osdoff);
++    sb_s(&s, " osdoff="); sb_d(&s, st.osdoff);
++    sb_s(&s, " osdarm="); sb_d(&s, osd_off_armed());
++    sb_s(&s, " osdst="); sb_d(&s, st.osdst);
++    sb_s(&s, " osd0=0x");
++    if (st.osdoff) sb_x8(&s, osd_off_shadow());
++    else sb_s(&s, "00000000");
      sb_s(&s, " keyreads="); sb_d(&s, st.keyreads);
      sb_s(&s, " redraws="); sb_d(&s, st.redraws);
-@@ -1342,16 +1372,21 @@
+     sb_s(&s, " navbands="); sb_d(&s, st.navbands);
+@@ -1204,6 +1274,10 @@
+      * so both are OFF (0) by default -- the default payload never leaves page 0.  PAGE= is the start
+      * page (the full-page oracle knob for the tests; 0 = Interface, the navv2 picture). */
+     cfg.key_prev = 0u; cfg.key_next = 0u; cfg.page0 = 0u;
++    /* navv4: the camera OSD plane is only switched off when the operator asks for it.  OSDOFF=0
++     * installs no visibility hook and writes not one byte of the OSD path -- v3's picture, bit for
++     * bit.  OSDOFF=1 is the AF grid/arrow killer (reports/osd-deep-2026-12-08.md). */
++    cfg.osdoff = 0u;
+ }
+ 
+ static u32 cfg_num(const char *buf, u32 i, u32 k, u32 lo, u32 hi, u32 *out)
+@@ -1277,6 +1351,8 @@
+             if (cfg_num(cfgbuf, i, k, 0u, 0xFFFFFFFFu, &cfg.key_next)) { cfg.keys++; got = 1; }
+         } else if ((k = key_match(cfgbuf, i, "PAGE")) != 0) {
+             if (cfg_num(cfgbuf, i, k, 0u, MAX_PAGE, &cfg.page0)) { cfg.keys++; got = 1; }
++        } else if ((k = key_match(cfgbuf, i, "OSDOFF")) != 0) {
++            if (cfg_num(cfgbuf, i, k, 0u, 1u, &cfg.osdoff)) { cfg.keys++; got = 1; }
+         } else if ((k = key_match(cfgbuf, i, "SEL")) != 0) {
+             if (cfg_num(cfgbuf, i, k, 0u, MAX_SEL, &cfg.sel0)) { cfg.keys++; got = 1; }
+         } else if ((k = key_match(cfgbuf, i, "VAL0")) != 0) {
+@@ -1342,16 +1418,21 @@
      if (cfg.val1 < (u32)ui_value_count(1)) ui_value_set(1, (int)cfg.val1);
      if (cfg.val2 < (u32)ui_value_count(2)) ui_value_set(2, (int)cfg.val2);
      if (cfg.val3 < (u32)ui_value_count(3)) ui_value_set(3, (int)cfg.val3);
@@ -174,6 +274,38 @@
      }
      /* navv3 A: PAGE= opens on another page.  It is the full-page oracle knob of the tests (like SEL=
       * and VALn) and it runs AFTER page 0's values, because those four rows are the persistent
+@@ -1403,11 +1484,23 @@
+     st.rr = cfg.rerender;
+     st.verdict = V_HOOKED;                                    /* any concurrent release log is right */
+ 
++    /* navv4 OSDOFF: patch the visibility applier only after the swap hook is safely armed.  A
++     * failure here is not fatal -- the menu still works, the camera grid simply stays on -- so it
++     * is logged (osdreq=1 osdoff=0 osdst=<code>) instead of refusing the flight.  osd_off_install()
++     * leaves nothing patched on any failure. */
++    st.osdreq = cfg.osdoff;
++    if (cfg.osdoff) {
++        st.osdst = osd_off_install();
++        st.osdoff = (st.osdst == OSD_OK) ? 1u : 0u;
++        st.osdarm = (st.osdoff && osd_off_armed()) ? 1u : 0u;
++    }
++
+     /* 4) the record may have changed while we settled/probed/armed: re-read it now that the
+      *    exchange is frozen, so the buffer we paint is the buffer being scanned. */
+     if (!st.done) {
+         why = rec_load(RO_SCR_LCD, &r);
+         if (why) {
++            osd_off_disarm(1);                                /* restore the OSD plane first */
+             unhook();                                         /* fail closed: give the site back */
+             wipe_stub();
+             st.why = why;
+@@ -1422,6 +1515,7 @@
+         if (cfg.draw) {
+             pix = front_looks_like_pixels(r.front, r.stride);
+             if (pix) {
++                osd_off_disarm(1);                            /* restore the OSD plane first */
+                 unhook();
+                 wipe_stub();
+                 st.why = pix;
 --- port/gx9/navv3/ui.c
 +++ port/gx9/navv4/ui.c
 @@ -1,14 +1,15 @@

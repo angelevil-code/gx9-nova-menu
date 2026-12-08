@@ -144,6 +144,9 @@ echo "build_navv4.sh: persistence suite (S1-S5 + defect B S6/S7/S8)"
 echo "build_navv4.sh: pages + accent + six-page + CJK contract (P1-P6)"
 "$PY" -B test_navv4_pages.py --bin "$OUT/navv4.bin" --readelf "$OUT/navanav.readelf.txt" --pack "$OUT/NOVALANG.BIN"
 
+echo "build_navv4.sh: OSDOFF contract against the real builder/applier (O0-O4)"
+"$PY" -B test_navv4_osdoff.py --bin "$OUT/navv4.bin" --readelf "$OUT/navanav.readelf.txt"
+
 echo "build_navv4.sh: regression -- novahold's own acceptance suites, KEYADDR=0, THIS binary"
 "$PY" -B ../novanav/test_novanav_regression.py --bin "$OUT/navv4.bin"
 
@@ -169,6 +172,8 @@ SHA=$("$PY" -B -c "import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],'rb'
   echo "new_pages=Video (pages.c:270 pg_video, rows pages.c:186-196, values pages.c:174-179,221) / Overlays (pages.c:273 pg_over, rows pages.c:202-204, values pages.c:198-200)"
   echo "defect_A=KEY_PREV/KEY_NEXT are decoded but nav_page_step() returns early in EDIT (pageblocked=); the same masks flip in NAV"
   echo "defect_B=on a card without NOVAUI.CFG the page values are adopted as the store baseline (not dirty); SET confirm commits them, so SET->SET writes LANG_IDX=1 and an accent-only edit never writes the old 0"
+  echo "osdoff=CFG OSDOFF=0/1 (default 0); 1 patches the visibility applier via the 28 B stub at 0x03E9F0C8 and clears v[8] on LCD only (0x05EE5DE4+0x1CC bit0), never v[7]/v[1..3]/v[9]; capture+replay at arm, replay+restore at release"
+  echo "osd_stub_bytes=$(wc -c < "$OUT/stubv.bin" | tr -d ' ') at 0x03E9F0C8 (after the 48 B swap stub; 104 B slot total)"
   echo "page_keys=KEY_PREV/KEY_NEXT are CFG bit masks, default 0 = OFF (the GX9 left/right masks are not measured); PAGE= opens on a page"
   echo "accent=pages.c:254-255 acc[] {Lumix yellow, Leica red, Teal, Mono}; the Accent colour row (page 0 row 3) selects it"
   echo "framebuffer=the surface record's front, and ONLY the measured pair {0x09DB0800,0x09A2C800}"

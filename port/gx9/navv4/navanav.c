@@ -7,7 +7,7 @@
  * payload's code, unchanged.  With KEYADDR absent (or 0) the interaction section is not entered at
  * all: no load, no branch into it, pixel-identical output (novahold's own three suites prove it).
  * check_navv4.py rebuilds this file from navv3/navanav.c by applying v4-edits.patch and compares
- * bytes, so "navv3 + the three navv4 changes, nothing else" is a hash, not a promise.
+ * bytes, so "navv3 + the four navv4 changes, nothing else" is a hash, not a promise.
  *
  * navv3 added two things on top of navv2, both data-driven and both OFF or inert by default, so
  * navv2's behaviour -- and every test that pins it -- is the default:
@@ -20,7 +20,7 @@
  *   B. ACCENT.  The Accent colour row now selects one of pages.c:254-255's four accents (ui.c),
  *      so the row really recolours the page instead of only changing the word it shows.
  *
- * navv4 (this directory) = navv3 + three documented changes, recorded in v4-edits.patch and
+ * navv4 (this directory) = navv3 + four documented changes, recorded in v4-edits.patch and
  * verified by check_navv4.py (base + patch == this file, byte for byte):
  *   C. PAGE KEYS ARE NAV-ONLY.  nav_page_step() now really has the mode gate v3's comment promised:
  *      KEY_PREV/KEY_NEXT in EDIT change nothing and are counted in pageblocked=.  Leaving the page

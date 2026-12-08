@@ -44,6 +44,7 @@ import test_novanav_keys as T                             # noqa: E402
 H = T.H
 VERBOSE = "-v" in sys.argv
 FAILED: list[str] = []
+CHECKS = 0
 
 # the build runs this suite BEFORE it copies the artefact to out/, so prefer the build's own image
 _LOCAL = HERE / "out" / "navv4.bin"
@@ -54,6 +55,8 @@ VAL_SYMS = ("v_lang", "v_style", "v_guide", "v_accent")
 
 
 def ck(ok, what, detail=""):
+    global CHECKS
+    CHECKS += 1
     if not ok:
         print(f"  [FAIL] {what}  {detail}")
         FAILED.append(what)
@@ -255,6 +258,7 @@ def main() -> int:
     s7_defect_b_set_set()
     s8_no_confirm_no_write()
     print()
+    print(f"{CHECKS} checks, {len(FAILED)} failed")
     if FAILED:
         print(f"FAIL ({len(FAILED)} failure(s))")
         for f in FAILED:

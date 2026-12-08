@@ -23,6 +23,7 @@ run "nova_ui (NOVAUI_ZH)" 0 sh port/gx9/nova_ui/build_ui_zh.sh
 run "novanav (交互)" 0 sh port/gx9/novanav/build_novanav.sh
 run "navv2 (编辑+保存)" 0 sh port/gx9/navv2/build_navanav.sh
 run "navv3 (多页+强调色)" 0 sh port/gx9/navv3/build_navv3.sh
+run "navv4 (6页+OSDOFF)" 0 sh port/gx9/navv4/build_navv4.sh
 echo "== 独立测试（与构建无关的复跑） =="
 run "slot 自愈" 0 python port/gx9/hookdraw/test_hookdraw_slotclean.py
 run "DISPHOLD 修复/尺子" 0 python port/gx9/hookdraw/test_hookdraw_repair.py

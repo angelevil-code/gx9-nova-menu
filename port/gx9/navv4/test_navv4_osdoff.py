@@ -100,6 +100,7 @@ class OsdMachine(H.Machine):
         uc.mem_map(T.KEYPAGE, 0x1000)                # the measured key word page
         uc.mem_write(T.KEYBLK, struct.pack("<I", 0))
         uc.mem_map(0x00000000, 0x00100000)          # lock 0x13 words live at 0x00060000
+        uc.mem_map(0x10000000, 0x00001000)          # lock release saves/restores this status word
         uc.mem_map(0x05E00000, 0x00100000)          # shadow block + mask cache
         uc.mem_write(0x05E00000, bytes(0x100000))
         # the dump covers 0x05EB0000..0x05F00000 (mask cache, UI mode, display block); the page
@@ -148,7 +149,8 @@ def boot(payload, cfg):
     T.write_key(m, 0)
     m.entry()
     if m.error:
-        raise SystemExit(f"entry faulted: {m.error}")
+        pc = m.uc.reg_read(UC_ARM_REG_PC)
+        raise SystemExit(f"entry faulted: {m.error} at pc=0x{pc:08X}")
     return m
 
 
@@ -236,7 +238,16 @@ def o2_evf_untouched(payload: bytes) -> None:
     m.uc.mem_write(rec, struct.pack("<11I", 1, 1, 1, 0, 0, 0, 0, 1, 1, 0, 2))
     m.call(APPLIER, [rec])
     after = block_word(m, REG_OSD0, out=1)
-    ck(before == after, "out=1: +0x1CC bit0 is unchanged through the patched applier",
+    # The applier itself sets bit0 from v[8]=1, so "unchanged" means "identical to the STOCK
+    # applier fed the same record", not "identical before/after".  Our filter must not zero it.
+    e = A.Emu()
+    rbuf = A.STACK + A.STACK_SZ - 0x400
+    e.uc.mem_write(rbuf, struct.pack("<11I", 1, 1, 1, 0, 0, 0, 0, 1, 1, 0, 2))
+    e.call(A.APPLIER, [rbuf])
+    stock = e.word(A.BLOCK_BASE + 0x400 + REG_OSD0)
+    ck(after == stock, "out=1: the patched applier equals the STOCK applier for the same record",
+       f"0x{after:08X} vs 0x{stock:08X}")
+    ck((after & 1) == 1, "out=1: the firmware's own v[8]=1 leaves +0x1CC bit0=1 (we did not clear it)",
        f"0x{before:08X} -> 0x{after:08X}")
     # control: the same call with out=0 does clear the LCD word (so the stub really is active)
     rec0 = 0x00B80080
@@ -295,7 +306,7 @@ def o4_fail_closed(payload: bytes) -> None:
     ck(shadow0(m) == pre, "the whole shadow block is unchanged (no bytes written to the OSD path)")
     ck(rd(m, STUBV, STUBV_LEN) == b"\x00" * STUBV_LEN,
        "the dirty trampoline area was not partially overwritten")
-    ck(kv(m.log(), "osdoff") == "", "no log was written (install never touched the card)")
+    ck(kv(m.log(), "osdoff") is None, "no log was written (install never touched the card)")
 
 
 # --------------------------------------------------------------------------- main

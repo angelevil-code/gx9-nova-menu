@@ -2,7 +2,7 @@
 """check_navv4.py -- static red-line check for the GX9 navv4 payload (out/GX9LDR_NAVV4.BIN).
 
 Checker provenance: this is port/gx9/navv3/check_navanav.py, group for group, because navv4 IS navv3
-plus three documented changes (defect A: page keys are NAV-only; defect B: first-load store
+plus four documented changes (defect A: page keys are NAV-only; defect B: first-load store
 semantics; menu content: pages 4 Video and 5 Overlays).  The card ABI, the loadability rules, the
 renderer, the fonts, the hook contract, the stub, the B.W, the address policy, the Thumb bits, the
 red lines and the stack budget are the same facts and are re-derived from the artefact.
@@ -488,11 +488,8 @@ def main() -> int:
     for sname in OSD_SYMBOLS:
         ck(sname in syms and syms[sname]["size"] > 0, f"OSDOFF symbol {sname} present")
     # the filter is not BRANCHED to: osd_off_install materialises (osd_vis_filter|1) into the
-    # trampoline literal, which the stub loads with ldr/blx.  So the proof is the constant.
-    osd_hook = (syms.get("osd_vis_filter", {}).get("value", 0) | 1)
-    ck(osd_hook > PAYLOAD_BASE and (osd_hook in consts or osd_hook in words),
-       "osd_off_install materialises osd_vis_filter|1 for the trampoline literal",
-       hex(osd_hook))
+    # trampoline literal, which the stub loads with ldr/blx.  The constant check lives in group 7
+    # where the materialised-constant scanner result is available.
     sv = syms.get("stubv_blob", {})
     sve = syms.get("stubv_blob_end", {})
     ck(sv.get("value") is not None and sve.get("value") is not None and
@@ -542,6 +539,11 @@ def main() -> int:
     mat = check_ui.scan_constants(disasm, elf, check_ui.func_ranges(elf))
     imms, lits, addimms, pic = mat
     consts = set(imms) | set(lits)
+    # navv4 OSDOFF: the filter is not branched to; install() materialises (osd_vis_filter|1) into
+    # the trampoline literal.  That constant must be in the image.
+    osd_hook = syms.get("osd_vis_filter", {}).get("value", 0) | 1
+    ck(osd_hook > PAYLOAD_BASE and (osd_hook in consts or osd_hook in words),
+       "osd_off_install materialises osd_vis_filter|1 for the trampoline literal", hex(osd_hook))
     for name, val in (("swap funnel", FUNNEL), ("funnel original bytes", FUNNEL_ORIG),
                       ("funnel literal ADDRESS", FUNNEL_LIT_ADDR),
                       ("funnel literal VALUE", FUNNEL_LIT_VALUE),
@@ -801,7 +803,7 @@ def main() -> int:
              "port/gx9/navv4/nav_pages_v4.c", "port/gx9/navv4/nav_pages_v4.h"]
     ck(sorted(v4files) == sorted(want4),
        "v4-edits.patch touches exactly the five navv4 sources", ",".join(sorted(v4files)))
-    for name, base, nh in (("navanav.c", V3 / "navanav.c", 10),
+    for name, base, nh in (("navanav.c", V3 / "navanav.c", 18),
                            ("ui.c", V3 / "ui.c", 6),
                            ("ui.h", V3 / "ui.h", 2),
                            ("nav_pages_v4.c", HERE.parent / "navlib" / "nav_pages.c", 5),

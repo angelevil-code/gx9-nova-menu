@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """check_card_cfg.py -- 校验卡上的 NOVAHOLD.CFG 是否会被 payload 接受。
 
+范围表按 navv4 的 cfg_num() 参数填（同时覆盖 navv2/navv3 的全部键）；
+PAGE 0..5 / SEL 0..15 是 navv4 的 6 页模型，v3 只有 4 页（PAGE 只能 0..3）。
+
 为什么需要：payload 的 `cfg_num()` 对**超出取值范围**的值是**静默忽略**的（该行不算 key，
 cfg 回落到默认值）。2026-12-08 真机就踩了这个坑：写 `HOLD=180000`（上限 60000）→
 被静默丢弃 → 回落默认 15000 ms → 用户按到第 4 步时被 15 秒超时踢出，还以为是按键问题。
@@ -13,14 +16,17 @@ import sys
 
 # 与 navv3/navanav.c 的 cfg_num() 调用一一对应：(最小值, 最大值)
 RANGES = {
+    # navv2/navv3 键
     "HOOK": (0, 1), "FRAMES": (1, 6000), "HOLD": (0, 60000), "SETTLE": (0, 60000),
     "WAIT": (0, 60000), "PROBE": (0, 1), "DRAW": (0, 1), "INTACT": (0, 1),
-    "REPAIR": (0, 1), "RERENDER": (0, 1), "PAGE": (0, 1), "SEL": (0, 0xFFFF),
+    "REPAIR": (0, 1), "RERENDER": (0, 1), "PAGE": (0, 5), "SEL": (0, 15),
     "KEYADDR": (0, 0xFFFFFFFF), "KEY_UP": (0, 0xFFFFFFFF), "KEY_DOWN": (0, 0xFFFFFFFF),
     "KEY_SET": (0, 0xFFFFFFFF), "KEY_BACK": (0, 0xFFFFFFFF), "KEY_AFAE": (0, 0xFFFFFFFF),
     "KEY_PREV": (0, 0xFFFFFFFF), "KEY_NEXT": (0, 0xFFFFFFFF),
+    # navv4 新增
+    "OSDOFF": (0, 1), "PANELW": (0, 2048), "PATTERN": (0, 1), "INV": (0, 1),
 }
-DEFAULTS = {"FRAMES": 300, "HOLD": 15000, "SETTLE": 3000, "PROBE": 1, "DRAW": 1, "INTACT": 1}
+DEFAULTS = {"FRAMES": 300, "HOLD": 15000, "OSDOFF": 0, "SETTLE": 3000, "PROBE": 1, "DRAW": 1, "INTACT": 1}
 MAX_SIZE = 512
 
 
