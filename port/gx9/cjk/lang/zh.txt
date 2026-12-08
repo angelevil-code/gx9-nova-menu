@@ -97,3 +97,40 @@ Lumix S9: a short MENU press opens one S9-style menu for camera settings and NOV
 = 短按 MENU 打开 S9 菜单 长按仍打开 NOVA 菜单
 Soft keys at the bottom of the S9 menu (off = exact S9 row pitch)
 = S9 菜单软键 关闭用原版行距
+
+# ---------------------------------------------------------------------------------------------
+# navv4 pages 4 Video / 5 Overlays (repo/developer/src/pages.c:185-204,270,273).  APPENDED ONLY:
+# every line above this divider is untouched.  The English keys are exact en.txt lines
+# (en.txt:354,360,366,372,378,384,390,405,420,426,432 labels; :618 Video, :627 Overlays titles).
+# ---------------------------------------------------------------------------------------------
+@font F_ROW F_XS
+Remove 29:59 limit
+= 解除29:59限制
+Hidden quality
+= 隐藏画质
+4K bitrate (experimental)
+= 4K 码率(实验)
+Open gate
+= 片门全开
+4K 24p
+= 4K 24p 录制
+Ultraviolet
+= 紫外
+Synchro Scan
+= 同步扫描
+Auto level control off
+= 自动电平关闭
+Frame guide
+= 构图参考线
+Outside the frame
+= 画幅外
+Safe area
+= 安全区域
+
+# page titles (F_LG)
+@font F_LG
+Video
+= 视频
+Overlays
+= 叠加
+
