@@ -1,0 +1,185 @@
+payload  D:\deepseek-harness\default-workspace\nova-gx9\out\GX9LDR_NAVV3.BIN (204448 B)
+baseline D:\deepseek-harness\default-workspace\nova-gx9\out\GX9LDR_NAVV2.BIN (201172 B)
+pack     D:\deepseek-harness\default-workspace\nova-gx9\out\cjk\NOVALANG.BIN
+ui_page=0x00A685F4  compose=0x00A13C90(+92)  key block 0x062191A8
+
+P1: KEY_PREV/KEY_NEXT unset (=0, the default) is navv2 -- pixel for pixel
+  [PASS] both entries finished without fault  ( / )
+  [PASS] this payload opens on page 0  (0)
+  [PASS] the composed page is byte-identical to navv2's
+  [PASS] the back buffer is byte-identical too
+  [PASS] every shared log field equals navv2's (incl. tw= and the ten band hashes)  ([])
+  [PASS] after sel 0->1: still byte-identical to navv2
+  [PASS] after sel 1->2: still byte-identical to navv2
+  [PASS] after sel 2->1: still byte-identical to navv2
+  [PASS] after SET enters EDIT: still byte-identical to navv2
+  [PASS] after value 0->1 in EDIT: still byte-identical to navv2
+  [PASS] after SET confirms: still byte-identical to navv2
+  [PASS] after sel 1->0 in NAV: still byte-identical to navv2
+  [PASS] the sequence ran without fault  ( / )
+  [PASS] BACK released both holds the same way  (1/1)
+  [PASS] the released frame is byte-identical to navv2's
+  [PASS] keys=/edits= equal navv2's  (8/1 vs 8/1)
+  [PASS] KEY_PREV=0 KEY_NEXT=0 entries ran
+  [PASS] KEY_PREV=0 KEY_NEXT=0: the frame is navv2's
+  [PASS] with both masks 0 a NEXT/PREV bit does nothing (page stays 0)
+  [PASS] and the frame is the PAGE=0 oracle
+  [PASS] KEYADDR=0: the static page is byte-identical to navv2's
+  [PASS] even with keys off the log names the page model (page=0 pages=4)  (0/4)
+
+P2: KEY_NEXT -> page 1 (Image Quality, 5 rows), by a whole-page recompose
+  [PASS] entry finished without fault
+  [PASS] opened on page 0  (0)
+  [PASS] page 0 == the PAGE=0 oracle
+  [PASS] the flip exchange finished without fault
+  [PASS] ui_page reads 1 straight out of RAM  (1)
+  [PASS] the flip recomposed the page exactly once  (2 vs 1)
+  [PASS] the two-row repaint path was NOT used  (0 vs 0)
+  [PASS] the WHOLE frame == the payload's own PAGE=1 composition
+  [PASS] the flip changed pixels (15860)
+  [PASS] the top bar (the title) changed
+  [PASS] the list rows changed
+  [PASS] the preview card changed
+  [PASS] the hold was released through the normal path  (egl=1)
+  [PASS] final log page=1  (1)
+  [PASS] final log pages=4  (4)
+  [PASS] final log says ui=Image Quality rows=5  (NOVA-GX9 NOVANAV-EDIT v1 gxld=0x00031EA0 when=final verdict=HOOKED-THEN-RELEASED why=0x00000000 cfg=10 cfgfile=1 site=0x)
+  [PASS] final log rows=5 (the page has five rows)  (5)
+  [PASS] final log fullpage=1 (the band hashes describe page 1)  (1)
+  [PASS] final log pagesw=1  (1)
+  [PASS] final log m_next= names the configured mask  (0x00000020)
+  [PASS] final log m_prev= names the configured mask  (0x00000040)
+  [PASS] PAGE=2: the payload reports ui=Exposure rows=4  (ui=Exposure rows=4)
+  [PASS] PAGE=3: the payload reports ui=Focus rows=4  (ui=Focus rows=4)
+
+P3: four pages forward/back -- every page is its oracle, and page 0 comes back unchanged
+  [PASS] entry finished without fault
+  [PASS] starts on the PAGE=0 oracle
+  [PASS] NEXT -> page 1  (1)
+  [PASS] page 1 == the PAGE=1 oracle (Image Quality)
+  [PASS] NEXT -> page 2  (2)
+  [PASS] page 2 == the PAGE=2 oracle (Exposure)
+  [PASS] NEXT -> page 3  (3)
+  [PASS] page 3 == the PAGE=3 oracle (Focus)
+  [PASS] NEXT on the last page wraps to page 0  (0)
+  [PASS] back on page 0 the frame is BYTE-IDENTICAL to the first one
+  [PASS] PREV on page 0 wraps to page 3
+  [PASS] PREV -> page 2
+  [PASS] PREV -> page 1
+  [PASS] PREV -> page 0
+  [PASS] after eight flips the frame is still the first one, byte for byte
+  [PASS] page 0: sel 0 -> 1  (1)
+  [PASS] sel=1 page 0: rows 0/1 == a FULL page composed with sel=1 (pixel for pixel)
+  [PASS] and not one pixel outside those two rows moved (the card keeps the old preview, as in navv2)
+  [PASS] page 1 starts on its own row 0  (page=1 sel=0)
+  [PASS] page 0 came back with sel=1  (1)
+  [PASS] and the flip's recompose draws the WHOLE sel=1 page, card included, byte for byte
+  [PASS] page 1 (sel 3) entry finished without fault
+  [PASS] page 1 sel=3 == the oracle (rows 0..3 visible)
+  [PASS] page 1: sel 3 -> 4  (4)
+  [PASS] the scrolled window recomposed the page  (2 vs 1)
+  [PASS] the two-row path was not used for a scroll  (0 vs 0)
+  [PASS] row 4 (the fifth row) is drawn: frame == the SEL=4 oracle
+  [PASS] final log scrolls=1  (1)
+  [PASS] sel=4 and fullsel=4 (the scroll's own compose), fullpage=1  (4/4/1)
+
+P4: the ACCENT row really recolours the page (and nothing outside the accent rectangles)
+  [PASS] entry finished without fault
+  [PASS] the start frame == the VAL3=0 oracle
+  [PASS] the EDIT steps finished without fault
+  [PASS] v_accent 0 -> 1  (1)
+  [PASS] the edited frame == the payload's own full composition with ACCENT=1
+  [PASS] the accent change moved pixels (3923)
+  [PASS] every changed pixel is inside row(3) or the preview card  (0 outside, first [])
+  [PASS] the two accent flights ran
+  [PASS] the rail block is 3 x 60 px  (180)
+  [PASS] accent 0: the whole rail block is 0xFFC400FF (Lumix yellow)
+  [PASS] accent 1: the whole rail block is 0xE2242CFF (Leica red)
+  [PASS] the two accent words differ
+  [PASS] VAL3 0 vs 1: all 3923 changed pixels are inside row(3)/the card
+  [PASS] VAL3=2 == the full-page oracle for accent 2
+  [PASS] accent 2 is a picture the previous accents did not draw
+  [PASS] accent 2: every changed pixel is inside row(3)/the card
+  [PASS] VAL3=3 == the full-page oracle for accent 3
+  [PASS] accent 3 is a picture the previous accents did not draw
+  [PASS] accent 3: every changed pixel is inside row(3)/the card
+  [PASS] page 1 draws its rail in accent 0 (0xFFC400FF)
+  [PASS] page 1 draws its rail in accent 1 (0xE2242CFF)
+  [PASS] confirming the accent paints nothing new
+
+P5: pages 1..3 draw the card language pack -- titles, row labels, no '?'
+  [PASS] the pack carries glyphs  ({'F_XS': 68, 'F_SM': 32, 'F_MD': 6, 'F_LG': 16, 'F_ROW': 71})
+  [PASS] page 1 title 'Image Quality' is translated  ('图像质量')
+  [PASS] page 1 title glyphs exist in F_LG (no '?')  ('图像质量')
+  [PASS] page 1 row 'Aspect Ratio' is translated  ('画幅比例')
+  [PASS]   its F_ROW glyphs exist (no '?')  ('画幅比例')
+  [PASS]   its F_XS caption glyphs exist (no '?')  ('画幅比例')
+  [PASS] page 1 row 'Picture Quality' is translated  ('图像品质')
+  [PASS]   its F_ROW glyphs exist (no '?')  ('图像品质')
+  [PASS]   its F_XS caption glyphs exist (no '?')  ('图像品质')
+  [PASS] page 1 row 'i.Dynamic Range' is translated  ('智能动态')
+  [PASS]   its F_ROW glyphs exist (no '?')  ('智能动态')
+  [PASS]   its F_XS caption glyphs exist (no '?')  ('智能动态')
+  [PASS] page 1 row 'Long Shtr NR' is translated  ('长曝光降噪')
+  [PASS]   its F_ROW glyphs exist (no '?')  ('长曝光降噪')
+  [PASS]   its F_XS caption glyphs exist (no '?')  ('长曝光降噪')
+  [PASS] page 1 row 'Texture (video / live)' is translated  ('质感（视频/实时）')
+  [PASS]   its F_ROW glyphs exist (no '?')  ('质感（视频/实时）')
+  [PASS]   its F_XS caption glyphs exist (no '?')  ('质感（视频/实时）')
+  [PASS] page 2 title 'Exposure' is translated  ('曝光')
+  [PASS] page 2 title glyphs exist in F_LG (no '?')  ('曝光')
+  [PASS] page 2 row 'Exposure Mode' is translated  ('曝光模式')
+  [PASS]   its F_ROW glyphs exist (no '?')  ('曝光模式')
+  [PASS]   its F_XS caption glyphs exist (no '?')  ('曝光模式')
+  [PASS] page 2 row 'Metering Mode' is translated  ('测光模式')
+  [PASS]   its F_ROW glyphs exist (no '?')  ('测光模式')
+  [PASS]   its F_XS caption glyphs exist (no '?')  ('测光模式')
+  [PASS] page 2 row 'Shutter Type' is translated  ('快门类型')
+  [PASS]   its F_ROW glyphs exist (no '?')  ('快门类型')
+  [PASS]   its F_XS caption glyphs exist (no '?')  ('快门类型')
+  [PASS] page 2 row 'Bracketing' is translated  ('包围曝光')
+  [PASS]   its F_ROW glyphs exist (no '?')  ('包围曝光')
+  [PASS]   its F_XS caption glyphs exist (no '?')  ('包围曝光')
+  [PASS] page 3 title 'Focus' is translated  ('对焦')
+  [PASS] page 3 title glyphs exist in F_LG (no '?')  ('对焦')
+  [PASS] page 3 row 'Focus Mode' is translated  ('对焦模式')
+  [PASS]   its F_ROW glyphs exist (no '?')  ('对焦模式')
+  [PASS]   its F_XS caption glyphs exist (no '?')  ('对焦模式')
+  [PASS] page 3 row 'AF/AE Lock' is translated  ('AF/AE 锁定')
+  [PASS]   its F_ROW glyphs exist (no '?')  ('AF/AE 锁定')
+  [PASS]   its F_XS caption glyphs exist (no '?')  ('AF/AE 锁定')
+  [PASS] page 3 row 'Focus/Shutter Priority' is translated  ('对焦/快门优先')
+  [PASS]   its F_ROW glyphs exist (no '?')  ('对焦/快门优先')
+  [PASS]   its F_XS caption glyphs exist (no '?')  ('对焦/快门优先')
+  [PASS] page 3 row 'Pinpoint AF Setting' is translated  ('定点对焦设置')
+  [PASS]   its F_ROW glyphs exist (no '?')  ('定点对焦设置')
+  [PASS]   its F_XS caption glyphs exist (no '?')  ('定点对焦设置')
+  [PASS] page 1: the pack changes the picture
+  [PASS] page 1: the title band was redrawn in the pack's language  (2351)
+  [PASS] page 1 row 0 ('Aspect Ratio') label band redrawn  (1668)
+  [PASS] page 1 row 1 ('Picture Quality') label band redrawn  (1867)
+  [PASS] page 1 row 2 ('i.Dynamic Range') label band redrawn  (2071)
+  [PASS] page 1 row 3 ('Long Shtr NR') label band redrawn  (2171)
+  [PASS] page 1: the logged text-width sum changed with the pack  (2958 vs 3247)
+  [PASS] page 1: the log still names the page model  (1)
+  [PASS] page 2: the pack changes the picture
+  [PASS] page 2: the title band was redrawn in the pack's language  (1341)
+  [PASS] page 2 row 0 ('Exposure Mode') label band redrawn  (1938)
+  [PASS] page 2 row 1 ('Metering Mode') label band redrawn  (1905)
+  [PASS] page 2 row 2 ('Shutter Type') label band redrawn  (1642)
+  [PASS] page 2 row 3 ('Bracketing') label band redrawn  (1551)
+  [PASS] page 2: the logged text-width sum changed with the pack  (1470 vs 1722)
+  [PASS] page 2: the log still names the page model  (2)
+  [PASS] page 3: the pack changes the picture
+  [PASS] page 3: the title band was redrawn in the pack's language  (943)
+  [PASS] page 3 row 0 ('Focus Mode') label band redrawn  (1595)
+  [PASS] page 3 row 1 ('AF/AE Lock') label band redrawn  (671)
+  [PASS] page 3 row 2 ('Focus/Shutter Priority') label band redrawn  (2656)
+  [PASS] page 3 row 3 ('Pinpoint AF Setting') label band redrawn  (2500)
+  [PASS] page 3: the logged text-width sum changed with the pack  (1758 vs 1947)
+  [PASS] page 3: the log still names the page model  (3)
+  [PASS] page 1 row 4 (Texture) label band redrawn once scrolled into view  (2767)
+  [PASS] page 0 is translated by the same pack (nothing regressed)
+  [PASS] the log's ui= stays the model's English title  ('Interface')
+
+169 checks, 0 failed  (40.8s)

@@ -1,0 +1,8 @@
+NOVA-GX9 DISPHOLD v1 gxld=0x000022C8 when=final verdict=HOOKED-THEN-RELEASED why=0x00000000 cfg=10 site=0x0480A442 slot=0x03E9F098 stub=48 cleaned=1
+rec=0x07F98198 surf=0x0977A200 idx=1 idxflips=0 w=1280 h=720 stride=5120 front=0x09DB0800 back=0x09A2C800
+frames=190 suppressed=189 passed=1 skip=0 eglw=189 intact=23/23 waited=0 held_ms=8122 band0=0x87B42875 mfb=0x09DB0800/0x09A2C800
+probe=1 n=60 flips=13 dAB=0
+PL0 out=0 sel=6 addr=0x19DB0800 sq=0x00000050 w=864 h=480
+PL1 out=0 sel=0 addr=0x00000000 sq=0x00000000 w=0 h=0
+PL2 out=0 sel=0 addr=0x00000000 sq=0x00000000 w=0 h=0
+PL3 out=0 sel=0 addr=0x00000000 sq=0x00000000 w=0 h=0

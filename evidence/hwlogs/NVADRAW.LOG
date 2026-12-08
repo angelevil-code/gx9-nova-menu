@@ -1,0 +1,9 @@
+NOVA-GX9 NVADRAW v1 (upstream gfx.c, GXLD 0x00001894)
+verdict=PRESENT
+why=0x00000000
+cfg=1 keys=4 settle=3000
+osd0=0x09A2C800 osd1=0x09DB0800 stride=5120 hold=8000 auto=0 rec=0x00000000 idx=0 why_rec=0x00000000
+bands=10 h0=E55A3E46 h1=103908D1 h2=103908D1 h3=588BCDA3 h4=588BCDA3 h5=588BCDA3 h6=588BCDA3 h7=243BEE8D h8=243BEE8D h9=9807FA19
+samples=2048 alpha_ok=1973 zero=1694 ones=87 uniform=1694 diff=0
+passes=140 wrote=1 band_bytes=138240 ticks=11968
+P none (PROBE=0)

@@ -30,8 +30,9 @@ for pat, dst in (("out/flight-2026-12-08/*", "evidence/flight"),
                  ("out/hwlogs/**/*.LOG", "evidence/hwlogs")):
     for f in glob.glob(str(SRC/pat), recursive=True):
         fp = pathlib.Path(f)
-        if not fp.is_file() or fp.suffix.lower() in SKIP: continue
-        if fp.suffix.lower() not in INC and fp.suffix.lower() != ".log": continue
+        if not fp.is_file(): continue
+        if fp.suffix.lower() in SKIP and fp.suffix.lower() != ".log": continue
+        if fp.suffix.lower() not in INC and fp.suffix.lower() not in (".log",): continue
         if fp.stat().st_size > 300_000: continue
         q = DST/dst/fp.name; q.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(fp, q); n += 1
