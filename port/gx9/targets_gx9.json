@@ -1,0 +1,514 @@
+{
+ "format": 1,
+ "_comment": [
+  "NOVA-GX9 installer target definition for Panasonic DC-GX9 (MC282) firmware V1.5 (version word 0x0151).",
+  "Schema-compatible with repo/installer/data/targets.json (format 1). Point the installer at it with",
+  "GX80_TARGETS=<this file>; every value below cites reports/ and can be recomputed by port/gx9/package_gx9.py.",
+  "SUPPORT LEVEL: package recipe only. The camera-decision fields the installer also expects (settings, battery,",
+  "areas, samples, test_payload) are deliberately null/empty and marked verified=false: guessing a RAM address",
+  "would be worse than refusing. No signed package exists and none can be built yet: see",
+  "reports/installer-package.md section 6. This file does NOT describe a flashable package.",
+  "Evidence grades follow reports/gx9-target-fields.md: O = observed, D = mechanically derived, I = inferred.",
+  "Every action carries 'evidence' and 'verified'; every scalar target field is listed in field_evidence."
+ ],
+ "usb": {
+  "vid": "0x04da",
+  "pid": "0x2370",
+  "evidence": "[O] reports/gx9-key-runbook.md section 0: GX9 service-mode USB VID:PID = 04da:2370 (WinUSB, bulk OUT 0x01 / IN 0x82), same published value as the GX8/GX80 service interface.",
+  "verified": true
+ },
+ "link_base": "0x3E80000",
+ "link_base_evidence": "[O] reports/gx9-target-fields.md section 1: file offset = link - 0x03E80000; proven by reset vector 0x04327CB4 -> 0x4A7CB4, four public addresses, and the firmware's own descriptor 0x04622BAA -> file 0x7A2BAA.",
+ "version_word_addr": "0x3F60002",
+ "version_word_addr_evidence": "[D] reports/gx9-target-fields.md section 3.3: file 0xe0002 + 0x3E80000 = 0x3F60002; 1 KiB block base 0x3F60000.",
+ "project_key": {
+  "path": "repo/installer/project/keys/gx80_custom_p256.json",
+  "public_key_le": "a5178116e0337d87219c65323d2b0f5bcc5964b571646953595572f447c13a94adb3f7d5cef9c517bb7cecc7d59e74f1c71c215185de367d56dde83b9bc0284d",
+  "curve": "P-256",
+  "evidence": "[O] repo/installer/data/targets.json project_key.public_key_le; key file d derives this public key (verified by package_gx9.py check C34). This is the key that replaces the official GX9 trust slot.",
+  "verified": true
+ },
+ "known_unsupported": [],
+ "field_evidence": {
+  "usb.vid": {
+   "evidence": "[O] reports/gx9-key-runbook.md section 0 (04da:2370 service mode).",
+   "verified": true
+  },
+  "usb.pid": {
+   "evidence": "[O] reports/gx9-key-runbook.md section 0 (04da:2370 service mode).",
+   "verified": true
+  },
+  "version_word_addr": {
+   "evidence": "[D] reports/gx9-target-fields.md section 3.3 (file 0xe0002 + 0x3E80000).",
+   "verified": true
+  },
+  "project_key.public_key_le": {
+   "evidence": "[O] repo/installer/data/targets.json; repo/installer/project/keys/gx80_custom_p256.json derives the same P-256 point.",
+   "verified": true
+  },
+  "firmware[0].version_word": {
+   "evidence": "[O] reports/gx9-target-fields.md section 3.2: GX9 program file 0xe0002 = 51 01, UPD header 0x1C = 0x0151, build stamp 0x06220841 matches block halves.",
+   "verified": true
+  },
+  "firmware[0].official_package.sha256": {
+   "evidence": "[O] reports/gx9_toc.json sha256, recomputed by package_gx9.py (C05).",
+   "verified": true
+  },
+  "firmware[0].official_package.size": {
+   "evidence": "[O] reports/gx9_toc.json size = 102538240.",
+   "verified": true
+  },
+  "firmware[0].official_package.model_code": {
+   "evidence": "[O] reports/gx9_toc.json outer_header.model = MC282 at UPD offset 0x0C.",
+   "verified": true
+  },
+  "firmware[0].identity.area": {
+   "evidence": "[I] reports/gx9-target-fields.md section 4.3/U3: service area 0x20 assumed (same SoC/settings area); not yet read on a GX9.",
+   "verified": false
+  },
+  "firmware[0].identity.word_index": {
+   "evidence": "[D] reports/gx9-target-fields.md section 4.3: identity block is at settings-image offset 0x1C000 -> word 0xE000; alternative 0x1E000 if area 0x20 covers eep_adj+eep_fix (U3).",
+   "verified": false
+  },
+  "firmware[0].identity.manufacturer": {
+   "evidence": "[O] reports/gx9-target-fields.md section 4.2: program file 0x9C000 = 'Panasonic' + 23 NUL.",
+   "verified": true
+  },
+  "firmware[0].identity.models": {
+   "evidence": "[O] reports/gx9-target-fields.md section 4.2: program file 0x9C020 = 'DC-GX9' + 10 NUL; 'DMC-GX9' has 0 hits.",
+   "verified": true
+  },
+  "firmware[0].blocks.key.addr": {
+   "evidence": "[D] reports/gx9-target-fields.md section 2.4: 0x7a2800 & ~0x3FF + 0x3E80000 = 0x4622800; 1 KiB aligned block containing the 64 B slot.",
+   "verified": true
+  },
+  "firmware[0].blocks.key.official": {
+   "evidence": "[O] reports/gx9-target-fields.md section 2.4: sha256(program[0x7a2800:0x7a2c00]) = 3a2845...; recomputed by package_gx9.py (C11).",
+   "verified": true
+  },
+  "firmware[0].blocks.key.custom": {
+   "evidence": "[D] recomputed by package_gx9.py after writing project_key.public_key_le at program+0x7a2baa; deterministic.",
+   "verified": true
+  },
+  "firmware[0].blocks.hook.addr": {
+   "evidence": "[D] 1 KiB aligned block containing the hook: 0x1fd030 & ~0x3FF = 0x1fd000, +0x3E80000 = 0x0407D000.",
+   "verified": true
+  },
+  "firmware[0].blocks.hook.official": {
+   "evidence": "[O] sha256(program[0x1fd000:0x1fe000]) recomputed by package_gx9.py (C14).",
+   "verified": true
+  },
+  "firmware[0].blocks.hook.loader": {
+   "evidence": "[D] recomputed after patching program[0x1fd030] with bl 0x3E9F000.",
+   "verified": true
+  },
+  "firmware[0].blocks.ldr.addr": {
+   "evidence": "[O]/[D] reports/loader-hook.md: stub slot 0x3E9F000 = link base + 0x1F000, same relative offset as GX80 0x3F000; FF cavity.",
+   "verified": true
+  },
+  "firmware[0].blocks.ldr.official": {
+   "evidence": "[O] reports/loader-hook.md section 4: sha256(program[0x1f000:0x1f100]) = 3d6876a0... equals GX80 blocks.ldr.official bit-for-bit; recomputed by package_gx9.py (C18).",
+   "verified": true
+  },
+  "firmware[0].blocks.ldr.loader": {
+   "evidence": "[D] recomputed after writing the 288 B stub at program+0x1f000.",
+   "verified": true
+  },
+  "firmware[0].blocks.version.addr": {
+   "evidence": "[D] version block base file 0xe0000 + 0x3E80000 = 0x3F60000 (1 KiB aligned).",
+   "verified": true
+  },
+  "firmware[0].blocks.version.official": {
+   "evidence": "[O] reports/gx9-target-fields.md section 3.2 block header; sha256(program[0xe0000:0xe0400]) recomputed by package_gx9.py (C23).",
+   "verified": true
+  },
+  "firmware[0].loader_status.addr": {
+   "evidence": "[O] reports/loader-stub.md section 1.3: the reassembled stub's literal pool at +0x8C = 0x03E9F100 (NOT the draft's 0x3f100). [I] runtime writability/freedom is U2.",
+   "verified": true
+  },
+  "firmware[0].loader_status.payload_addr": {
+   "evidence": "[D] out/gx9_memplan.json layout.payload_base = 0x00A13000 (hole 0x9F0000..0xC40000; 0x800000 would land inside program).",
+   "verified": true
+  },
+  "firmware[0].header_bump": {
+   "evidence": "[O] old byte 0x51 at UPD 0x1C and 0x2BC (reports/gx9_toc.json); [D] +1 convention copied from repo/installer/gx80inst/package.py bump_header (GX80 v1.2/v1.3). Not observed on a GX9.",
+   "verified": false
+  },
+  "firmware[0].settings": {
+   "evidence": "Not located for GX9. GX80 addresses (0x40426/0x40428/0x4025b/...) must not be reused; all values null.",
+   "verified": false
+  },
+  "firmware[0].battery": {
+   "evidence": "Bar-code cell address not located for GX9; semantics copied from GX80 targets.json and marked unverified.",
+   "verified": false
+  },
+  "firmware[0].areas": {
+   "evidence": "GX9 area/model table not mapped; empty table makes the installer refuse by design (fail-closed).",
+   "verified": false
+  },
+  "firmware[0].samples": {
+   "evidence": "No GX9 RAM dump exists, so no runtime-stable sample blocks could be certified; empty on purpose.",
+   "verified": false
+  },
+  "firmware[0].test_payload": {
+   "evidence": "No GX9 test payload/loader-status expectation exists; the GX80 payload_a.bin expects 0x800000 and would be wrong here.",
+   "verified": false
+  },
+  "firmware[0].unrestricted": {
+   "evidence": "State 0 / PAL latch 0 inherited from the owner's GX80; not observed on a GX9.",
+   "verified": false
+  },
+  "firmware[0].calibration_ram": {
+   "evidence": "GX9 settings-area RAM anchor not established (GX9 splits eep_adj/eep_fix); null on purpose.",
+   "verified": false
+  },
+  "firmware[0].packages.loader6.sha256": {
+   "evidence": "[D] sha256 of the patched program component produced by package_gx9.py; it is an intermediate, not a UPD package hash (C31).",
+   "verified": true
+  },
+  "firmware[0].packages.official_source.sha256": {
+   "evidence": "[O] reports/gx9_toc.json sha256 of fw/GX9__V15.bin.",
+   "verified": true
+  },
+  "link_base": {
+   "evidence": "[O] reports/gx9-target-fields.md section 1: file = link - 0x03E80000, proven by the reset vector, four public addresses and the firmware's own descriptor.",
+   "verified": true
+  },
+  "firmware[0].model": {
+   "evidence": "[O] reports/gx9-target-fields.md section 4.2: the identity block at program 0x9C000 contains 'DC-GX9' (not 'DMC-GX9', which has 0 hits).",
+   "verified": true
+  },
+  "firmware[0].card_name": {
+   "evidence": "[O] reports/gx9_toc.json official package name is GX9__V15.bin; the SD-update template 'a:\\\\%s.upd' is at link 0x03F7C110 (reports/gx9-target-fields.md section 6).",
+   "verified": true
+  },
+  "firmware[0].ram_key": {
+   "evidence": "[O] reports/gx9-target-fields.md section 2.4: the 64 B trust slot at link 0x4622baa is the exact slot the firmware descriptor points at; RAM-write tool support is still GX80-only.",
+   "verified": true
+  }
+ },
+ "firmware": [
+  {
+   "id": "gx9-v1.5",
+   "label": "1.5",
+   "model": "DC-GX9",
+   "version_word": "0x0151",
+   "version_word_evidence": "[O] reports/gx9-target-fields.md section 3.2: program file 0xe0002 = 51 01; UPD header 0x1C = 0x0151; build stamp 0x06220841 matches the block's 0x0622/0x0841 halves.",
+   "version_word_verified": true,
+   "official_package": {
+    "name": "GX9__V15.bin",
+    "sha256": "c08354c91d083d74b274c4884ab4f06d3f72e47ea289ea80c9685f2292f5b801",
+    "size": 102538240,
+    "model_code": "MC282",
+    "search": [
+     "fw/GX9__V15.bin",
+     "fw/GX9__V15.zip"
+    ],
+    "download": "Panasonic DC-GX9 body firmware Ver.1.5 (GX9__V15.zip contains GX9__V15.bin)",
+    "download_site": "https://panasonic.jp/support/global/cs/dsc/",
+    "evidence": "[O] reports/gx9_toc.json: UPD\\0 + MC282 at 0x0C, size 102538240, sha256 c08354..., 36 records, 27 encrypted / 9 plaintext sections.",
+    "verified": true
+   },
+   "identity": {
+    "area": "0x20",
+    "word_index": "0xE000",
+    "words": 24,
+    "manufacturer": "Panasonic",
+    "models": [
+     "DC-GX9"
+    ],
+    "program_file_offset": "0x9c000",
+    "program_link": "0x3F1C000",
+    "evidence": "[O] strings at program file 0x9C000 ('Panasonic' + 23 NUL, 'DC-GX9' + 10 NUL); [D] area offset 0x1C000 -> word 0xE000; area/word_index are [I]/[D], see U3. NOTE: 0x1C000 is the offset inside 14_eep_fix.bin, not inside program.",
+    "verified": false,
+    "verified_note": "manufacturer/model strings are [O]; area=0x20 and word_index=0xE000 still need one real-camera area-0x20 block read (reports/gx9-target-fields.md U3)."
+   },
+   "settings": {
+    "init_state_addr": null,
+    "area_code_addr": null,
+    "region_gate_addr": null,
+    "pal_latch_addr": null,
+    "hw_latch_addr": null,
+    "_comment": "GX9 addresses not located. Do not copy the GX80 values; the installer must refuse rather than read a wrong cell.",
+    "evidence": "No GX9 evidence; see reports/gx9-target-fields.md section 8.",
+    "verified": false
+   },
+   "battery": {
+    "bar_code_addr": null,
+    "ok_codes": [
+     1
+    ],
+    "meaning": {
+     "1": "3 bars (full)",
+     "2": "2 bars",
+     "3": "1 bar",
+     "4": "empty",
+     "5": "exhausted",
+     "6": "error"
+    },
+    "_comment": "Meaning copied from GX80 targets.json; GX9 cell address unknown.",
+    "evidence": "Unverified inheritance from repo/installer/data/targets.json; no GX9 read.",
+    "verified": false
+   },
+   "areas": {
+    "_comment": "GX9 area table not mapped. Empty table means the installer refuses an unknown region code (fail-closed) instead of guessing.",
+    "tested": [],
+    "known": {},
+    "evidence": "No GX9 area census; reports/gx9-target-fields.md section 8.",
+    "verified": false
+   },
+   "blocks": {
+    "_comment": "SHA-256 of 1 KiB RAM blocks at linked addresses (service address = 0x80000000 + linked), same semantics as GX80 targets.json. Hashes are computed from the decrypted program image; that the camera's RAM bytes equal the file bytes is proven on GX80 and still unproven on GX9 (U1).",
+    "key": {
+     "addr": "0x4622800",
+     "len": 1024,
+     "official": "3a2845f62a7b0afeaba2bdac8d5ece1902f296b4219b193004c3dbcc398ff6cc",
+     "custom": "2814c6c380a6b43f5ef792a6bb13f74eff48e069af4458a00502e9689f451807"
+    },
+    "hook": {
+     "addr": "0x0407D000",
+     "len": 1024,
+     "official": "14292f4205add78709cc849562433a65c4a5dd49a63c26af47323b05b65eaf95",
+     "loader": "03bdee43bc2d3ee5144701f4235a38674be4b64ddafd5974955f5e86db559bf3"
+    },
+    "ldr": {
+     "addr": "0x3E9F000",
+     "len": 256,
+     "official": "3d6876a0146de8576eb2395a858de1213d1b92c65b779df3a331cfd5a4584546",
+     "loader": "f7b0f62cd6683f441753e58781e602431c0807e1b37a07158e263907820e3098"
+    },
+    "version": {
+     "addr": "0x3F60000",
+     "len": 1024,
+     "official": "6bcd98d1588535c3903fb74cfc270edd8a114db56b302e26c214d402229936f6"
+    }
+   },
+   "samples": {},
+   "samples_verified": false,
+   "samples_evidence": "No GX9 RAM dump: sample blocks (runtime-stable program regions) cannot be certified. An empty map means the installer skips this cross-check rather than passing it.",
+   "loader_status": {
+    "addr": "0x3E9F100",
+    "payload_addr": "0x00A13000",
+    "max_len": "0x00100000",
+    "journal": "0x00B1D800",
+    "slot_end": "0x00B33000",
+    "evidence": "[O] reports/loader-stub.md section 1.3 + stub literal pool: +0x8C = 0x03E9F100 (status), +0x90 = 0x00A13000 (payload), max 1 MiB; 0x00A13000+0x100000 = 0x00B13000 < journal 0x00B1D800. [I] runtime freedom/writability is U2.",
+    "verified": true
+   },
+   "test_payload": {
+    "available": false,
+    "path": null,
+    "sha256": null,
+    "expect": null,
+    "evidence": "No GX9 test payload or loader-status expectation exists. GX80 loader/payload_a.bin targets 0x800000 and an unrelated 24-byte read; not reusable.",
+    "verified": false
+   },
+   "card_name": "GX9__V15.bin",
+   "header_bump": [
+    {
+     "offset": "0x1c",
+     "old": "0x51",
+     "new": "0x52",
+     "evidence": "[O] UPD byte 0x1C = 0x51 (version half 0x0151); [D] +1 convention from repo/installer/gx80inst/package.py bump_header.",
+     "verified": false
+    },
+    {
+     "offset": "0x2bc",
+     "old": "0x51",
+     "new": "0x52",
+     "evidence": "[O] UPD byte 0x2BC = 0x51 (repeated version half); [D] +1 convention from repo/installer/gx80inst/package.py bump_header.",
+     "verified": false
+    }
+   ],
+   "packages": {
+    "loader6": {
+     "file": "out/pkg/03_program.loader6.patched.bin",
+     "sha256": "06912bb1e255d93124f06a7d06d2b3f2acacba68a77b95bb2423b9d5747d19f0",
+     "size": 9895936,
+     "result_state": "installed",
+     "artifact_kind": "decrypted program component (NOT a UPD container, NOT signed)",
+     "flashable": false,
+     "signed": false,
+     "engine_executable": false,
+     "history": "Planned NOVA package: official V1.5 program component + project trust key + GX9 card-boot hook + reassembled 288 B loader stub. No container rebuild, no ECDSA signature, no CRC update. Nothing may be written to a camera.",
+     "recipe": [
+      {
+       "kind": "pubkey",
+       "component": "program",
+       "offset": "0x7a2baa",
+       "link": "0x04622baa",
+       "current_hex": "5457292f06fd79bfe31382149189bfda91c46a6835f603280c632239657e051eac5ad377c683d244717cc7b6d34fca347d9c981a2d14e29db85c667020f58f51",
+       "current_block": {
+        "addr": "0x4622800",
+        "len": 1024,
+        "sha256": "3a2845f62a7b0afeaba2bdac8d5ece1902f296b4219b193004c3dbcc398ff6cc"
+       },
+       "replacement": "project_key.public_key_le",
+       "replacement_source": "repo/installer/data/targets.json#project_key.public_key_le",
+       "evidence": "[O] reports/gx9-target-fields.md section 2.3-2.4: the firmware's own descriptor at file 0x7a2c3c is {0x0472DCFE, 0x40, 0x04622BAA}; its third field points at the 64 B P-256 slot at file 0x7a2baa; slot bytes 545729...; 466-byte table is byte-identical to GX80's.",
+       "verified": true
+      },
+      {
+       "kind": "hook",
+       "component": "program",
+       "offset": "0x1fd030",
+       "link": "0x0407D030",
+       "old": "fff75dfc",
+       "old_decoded": "bl 0x0407C8EE",
+       "new": "21f6e6ff",
+       "new_decoded": "bl 0x3E9F000",
+       "target_link": "0x3E9F000",
+       "encoding": "thumb-bl32",
+       "confidence": 0.9,
+       "runtime_verified": false,
+       "evidence": "[O] hook bytes ff f7 5d fc at program file 0x1FD030 = bl 0x0407C8EE; [D] re-encode to bl 0x3E9F000 = 21 f6 e6 ff (offset -0x1DE034, inside Thumb bl +-16 MiB; out/loader_analysis/bl_encode_check.json; same encoder reproduces GX80's 97f68ef8/97f650f8). reports/loader-hook.md: 4 structural lines of evidence, confidence ~0.9; an emulator breakpoint at 0x0407D030 is still required for 0.99.",
+       "verified": false,
+       "verified_note": "指令字节与编码是 [O]/[D]；这个调用点的选择置信度 0.9，尚未在 GX9 上执行（需模拟器在 0x0407D030 下断点）。"
+      },
+      {
+       "kind": "stub",
+       "component": "program",
+       "offset": "0x1f000",
+       "link": "0x3E9F000",
+       "source": "out/loader_gx9.bin",
+       "size": 288,
+       "sha256": "aab8795b41cff717f3a14187a926147986fae9ea5ea66c025bfa5db75b93fadf",
+       "expect_fill": "FF",
+       "slot_len": 288,
+       "cross_check_block_sha256": "3d6876a0146de8576eb2395a858de1213d1b92c65b779df3a331cfd5a4584546",
+       "cross_check_source": "repo/installer/data/targets.json#firmware[v1.3].blocks.ldr.official",
+       "evidence": "[O] reports/loader-stub.md: out/loader_gx9.bin is 288 B, sha256 aab879..., linked at 0x03E9F000; 57 checks PASS; slot 0x3E9F000..0x3E9F100 is FF and its 256 B hash equals GX80 blocks.ldr.official bit-for-bit. Stub payload base 0x00A13000, status 0x03E9F100, GXLD literal once, path a:\\GX9LDR.BIN once.",
+       "verified": true
+      },
+      {
+       "kind": "version",
+       "component": "program",
+       "offset": "0xe0002",
+       "link": "0x3F60002",
+       "word": "0x0151",
+       "block": {
+        "addr": "0x3F60000",
+        "len": 1024,
+        "sha256": "6bcd98d1588535c3903fb74cfc270edd8a114db56b302e26c214d402229936f6"
+       },
+       "container_header_bump": [
+        {
+         "offset": "0x1c",
+         "old": "0x51",
+         "new": "0x52"
+        },
+        {
+         "offset": "0x2bc",
+         "old": "0x51",
+         "new": "0x52"
+        }
+       ],
+       "apply": "assert-only in the intermediate; the +1 header bump belongs to a future signed-UPD build",
+       "evidence": "[O] reports/gx9-target-fields.md section 3.2: program file 0xe0002 = 0x0151; block header at 0xe0000 matches the GX80 layout field-for-field; [O] UPD 0x1C and 0x2BC both 0x51; [D] +1 convention from the GX80 installer. The bump itself is not verified on GX9.",
+       "verified": true,
+       "bump_verified": false
+      },
+      {
+       "kind": "fwid",
+       "component": "container",
+       "offset": "0x0c",
+       "magic": "UPD\u0000",
+       "model_code": "MC282",
+       "official_sha256": "c08354c91d083d74b274c4884ab4f06d3f72e47ea289ea80c9685f2292f5b801",
+       "official_size": 102538240,
+       "record_count": 36,
+       "identity": {
+        "offset": "0x9c000",
+        "manufacturer": "Panasonic",
+        "model": "DC-GX9",
+        "words": 24
+       },
+       "evidence": "[O] reports/gx9_toc.json: UPD\\0 + MC282 at 0x0C, 36 records, size 102538240, sha256 c08354..., version halves 0x0151; [O] identity strings at program file 0x9C000.",
+       "verified": true
+      },
+      {
+       "kind": "payload",
+       "component": "none",
+       "base": "0x00A13000",
+       "magic": "GXLD",
+       "magic_offset": 0,
+       "size_word_offset": 4,
+       "entry_offset": 8,
+       "thumb_bit": 1,
+       "header_size": 8,
+       "max_len": "0x00100000",
+       "journal": "0x00B1D800",
+       "slot_end": "0x00B33000",
+       "artifact": null,
+       "abi_self_test": "port/gx9/probe_payload/out/probe_payload.bin",
+       "evidence": "[O] reports/loader-stub.md section 1.3: stub reads 1 MiB to 0x00A13000, requires [base] == 'GXLD', calls blx base+9 (entry at +8); pool +0x90 = 0x00A13000, +0x94 = 0x444C5847. ABI self-tested with the 2100 B probe payload (GXLD@0, size word@+4, ELF entry 0xA13009); NO shipping NOVA payload exists yet (reports/FINAL-REPORT.md section 3).",
+       "verified": false,
+       "verified_note": "ABI 是 [O]；真正的 payload 文件缺失。安装器不得把 probe payload 当作 NOVA 发布件。"
+      }
+     ],
+     "engine_recipe": [
+      {
+       "kind": "pubkey",
+       "component": "program",
+       "offset": "0x7a2baa"
+      },
+      {
+       "kind": "loader_json",
+       "path": "out/pkg/loader_gx9.json",
+       "component": "program",
+       "link_base": "0x3E80000",
+       "_comment": "The stock installer executes only pubkey + loader_json. loader_json with link_base 0x3E80000 expresses BOTH the stub (blob_addr 0x3E9F000 -> file 0x1F000) and the hook (0x0407D030 -> 0x1FD030) in the engine's existing vocabulary. This file is generated by package_gx9.py; the engine still refuses a real GX9 build because rebuild.records() hardcodes MC262 and the GX80 AES-5 key."
+      }
+     ]
+    },
+    "official_source": {
+     "file": "fw/GX9__V15.bin",
+     "sha256": "c08354c91d083d74b274c4884ab4f06d3f72e47ea289ea80c9685f2292f5b801",
+     "size": 102538240,
+     "result_state": "stock",
+     "artifact_kind": "Panasonic official UPD container (read-only source; not a NOVA package)",
+     "nova_package": false,
+     "recipe": [],
+     "history": "Official Panasonic DC-GX9 V1.5 update container, hash-pinned from reports/gx9_toc.json. It is the base every future build must start from; this definition does not authorise flashing it."
+    }
+   },
+   "routes": {
+    "loader6": {
+     "packages": [
+      "loader6"
+     ],
+     "note": "Planned NOVA route. NOT usable: the package is an unsigned component, and the installer/engine cannot rebuild an MC282 UPD yet."
+    },
+    "source": {
+     "packages": [
+      "official_source"
+     ],
+     "note": "Official Panasonic base copy only."
+    }
+   },
+   "default_route": "loader6",
+   "restore_package": "official_source",
+   "ram_key": {
+    "tool": "builtin",
+    "key_addr": "0x4622baa",
+    "block": "key",
+    "evidence": "[O] reports/gx9-target-fields.md section 2.4: the 64 B trust slot at link 0x4622baa is the same slot the firmware descriptor points at.",
+    "verified": true
+   },
+   "unrestricted": {
+    "init_state": 0,
+    "pal_latch": 0,
+    "_comment": "Read-only indicator inherited from the owner's GX80; no GX9 evidence. The installer never removes regional restrictions.",
+    "evidence": "No GX9 read; reports/gx9-target-fields.md section 8.",
+    "verified": false
+   },
+   "calibration_ram": {
+    "addr": null,
+    "len": 49152,
+    "_comment": "GX9 splits the settings area into eep_adj/eep_fix and the RAM anchor is not established; null prevents a wrong backup.",
+    "evidence": "No GX9 evidence; reports/gx9-target-fields.md section 4.3.",
+    "verified": false
+   }
+  }
+ ]
+}

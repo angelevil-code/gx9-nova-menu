@@ -1,0 +1,9 @@
+gx9-nova-menu
+=============
+
+界面层来自 NOVA (https://github.com/niuiic/nova)，按 Commons Clause 许可使用，
+本仓库的移植代码与编译产物沿用同一许可（见 LICENSE-NOVA.md）。
+
+固件研究部分（地址、容器格式、显示链路）为独立逆向分析的笔记，不含厂商代码或密钥。
+
+Panasonic、LUMIX 是 Panasonic Corporation 的商标。本项目与 Panasonic 无关联。

@@ -1,0 +1,92 @@
+{
+ "_comment": [
+  "DRAFT target entry for the NOVA installer, derived from the decrypted GX9 V1.5 image.",
+  "Every value carries an evidence tag: O = observed byte-for-byte, D = mechanically derived,",
+  "I = inferred and MUST be verified before anything is flashed. See reports/gx9-target-fields.md.",
+  "This file is NOT wired into installer/data/targets.json yet: the loader hook and the",
+  "rest of the package recipe do not exist for GX9, so an install attempt would fail closed."
+ ],
+ "id": "gx9-v1.5",
+ "label": "1.5",
+ "model": "DC-GX9",
+ "evidence": {
+  "blocks.key.addr": "O - pointer table in firmware points at the 64-byte slot; 1 KiB block hash measured",
+  "ram_key.key_addr": "O - slot at program+0x7a2baa, valid P-256 point",
+  "version_word": "O - 0x0151 in the version block, same layout as GX80 0x80000 block",
+  "identity": "D - 'Panasonic' + 'DC-GX9' at program+0x1c000",
+  "loader_status.addr": "I - not proven for GX9; GX9 loader declares sections only up to 0x13000",
+  "loader_status.payload_addr": "D - from out/gx9_memplan.json (hole 0x9F0000..0xC40000)"
+ },
+ "version_word": "0x0151",
+ "version_word_addr": "0x3F60002",
+ "ram_key": {
+  "key_addr": "0x4622baa",
+  "block": "key"
+ },
+ "blocks": {
+  "key": {
+   "addr": "0x4622800",
+   "len": 1024,
+   "official": "3a2845f62a7b0afeaba2bdac8d5ece1902f296b4219b193004c3dbcc398ff6cc"
+  },
+  "ldr": {
+   "addr": "0x3E9F000",
+   "len": 256,
+   "official": "3d6876a0... (256 B block hash equals GX80 blocks.ldr.official bit-for-bit)",
+   "evidence": "O/D - same +0x1F000 offset from program base as GX80's 0x3F000; empty FF cavity"
+  }
+ },
+ "identity": "program file 0x9c000 (link 0x3F1C000) = 'Panasonic'; file 0x9c020 (link 0x3F1C020) = 'DC-GX9'  [corrected: 0x1c000 was the section-relative offset]",
+ "loader_status": {
+  "addr": "0x3f100",
+  "payload_addr": "0x00A13000"
+ },
+ "packages": {
+  "loader6": {
+   "recipe": [
+    {
+     "kind": "pubkey",
+     "component": "program",
+     "offset": "0x7a2baa"
+    },
+    {
+     "kind": "hook",
+     "component": "program",
+     "offset": "0x1fd030",
+     "from": "bl 0x0407C8EE",
+     "to": "bl 0x3E9F000"
+    },
+    {
+     "kind": "stub",
+     "component": "program",
+     "offset": "0x1f000",
+     "content": "GX9 loader stub - MUST be reassembled, GX80 bytes jump into GX80 address space"
+    }
+   ],
+   "status": "INCOMPLETE - the card-boot hook patch for GX9 is not identified yet"
+  }
+ },
+ "untested": [
+  "the whole card-boot hook (what the GX80 installer calls program 0x1A7EE0)",
+  "whether 0x3f100 is free on GX9",
+  "whether the settings/policy area at program+0x80000..0xE0002 can be patched safely",
+  "the update-path bypass at policy halfword 0x3F1801A (published, emulator-only so far)",
+  "the loader stub itself (288 B) has to be re-assembled for GX9; copying GX80 bytes would jump into the GX80 address map"
+ ],
+ "hook": {
+  "gx80_site": "0x1A7F5C (v1.3) / 0x1A7EE0 (v1.2) - `bl 0x1A7862` -> `bl 0x3F000`",
+  "gx9_site": "0x0407D030 - `bl 0x0407C8EE` -> to be redirected at the GX9 loader stub 0x3E9F000",
+  "confidence": "high ~0.9",
+  "evidence": [
+   "callee exact pair: FUN_001a7862 (158 B) <-> FUN_0407C8EE (158 B)",
+   "GX9 cavity 0x0407CF76..0x0407D198 = 546 B, same size as the GX80 container",
+   "84 of 94 skeleton instructions appear in order (0.894)",
+   "12-instruction context around the call is isomorphic; 4 other callees are exact twins",
+   "among 9 call sites only this pair matches the signature"
+  ],
+  "caveat": "GX9 container is also not recognised by Ghidra, so no decompiled body diff; needs an emulator breakpoint at 0x0407D030 to reach 0.99"
+ },
+ "notes": [
+  "loader_status lives at 0x3E9F100 (stub pool +0x8C), not 0x3f100"
+ ]
+}

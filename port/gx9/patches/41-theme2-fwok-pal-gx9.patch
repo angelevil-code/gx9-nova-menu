@@ -1,0 +1,50 @@
+# NOVA GX9 -- 41-theme2-fwok-pal-gx9: the palette *count* in theme2.c's fw_ok() gate.
+#
+# 40-theme2-palette-gx9.patch fixes four "expect" words inside the palette (a *silent* per-entry
+# skip).  This patch fixes the *loud* gate on the same path, which 40's header already points at:
+#
+#     static int fw_ok(void) {
+#         if (p_peek32(PAL_DESC + 4) != PAL_SRC || p_peek32(PAL_DESC + 8) != PAL_N) return 0;
+#         if (p_peek32(PAL_SRC + 4) != 0xff010101u || p_peek32(PAL_SRC + 8) != 0xffffffffu) return 0;
+#         if (p_peek32(WTAB_LO) != 9 || p_peek32(WTAB_HI) != 0x6e) return 0;
+#         return 1;
+#     }
+#
+# After the two-level rewrite (v1.2 -> v1.3 -> GX9) PAL_DESC/PAL_SRC already point at the GX9
+# descriptor and table.  PAL_N was left at the GX80 literal 303, but the GX9 descriptor's own count
+# word says 368:
+#
+#   Evidence (out/gx9_dec/03_program.bin, runtime base 0x03e80000, read 2026-12-06):
+#     descriptor @0x0467be4c = { 0, 0x0467b88c, 368 (0x170), 0 }
+#         field+4  = 0x0467b88c   == PAL_SRC in the rewritten tree   -> matches
+#         field+8  = 368          != PAL_N (303)                     -> THE ONE WRONG CONSTANT
+#     [PAL_SRC + 4] = 0xFF010101  == the gate's expectation          -> matches
+#     [PAL_SRC + 8] = 0xFFFFFFFF  == the gate's expectation          -> matches
+#
+# So of fw_ok()'s three checks, check #2 already passes on GX9 and check #1 fails *only* on PAL_N.
+#
+# Scope: PAL_N is referenced at exactly one line (the gate).  It is not a loop bound and not a
+# stride, so this patch cannot change any other behaviour.
+#
+# HONEST LIMIT: this does NOT make theme2's palette feature work on GX9 yet.  fw_ok() still returns
+# 0 because of check #3 -- WTAB_LO (0x00b24218) / WTAB_HI (0x00b260d8) are GX80 addresses that the
+# address map still marks REFUSE and that live in no decrypted section (GX9 widget table not located).
+# The constant is being fixed now because leaving a *known-wrong* count in a fail-closed gate is a
+# landmine: the day WTAB is located, the group would still be silently refused for an unrelated reason.
+#
+# Target: a rewritten GX9 tree (build/gx9/tree*).  Apply with:  sh port/gx9/apply_patches.sh
+# repo/developer/src/theme2.c keeps its GX80 value (that build must keep GX80 stock words).
+#
+--- a/src/theme2.c
++++ b/src/theme2.c
+@@ -6,8 +6,8 @@
+ #include "theme2.h"
+ 
+ /* ------------------------------------------------------------------ firmware addresses (v1.2) */
+-#define PAL_SRC      0x0467b88cu   /* palette id 0 (303 x 0xAARRGGBB), descriptor 0x6b4464            CERTAIN */
+-#define PAL_N        303u
++#define PAL_SRC      0x0467b88cu   /* palette id 0 (368 x 0xAARRGGBB), descriptor 0x0467be4c          CERTAIN */
++#define PAL_N        368u          /* GX9 descriptor 0x0467be4c holds 0x170 = 368 entries (GX80: 303) */
+ #define PAL_DESC     0x0467be4cu
+ #define PAL_CUR      0x03c64e9cu   /* source pointer of the palette loaded in the renderer (0x964a02)   CERTAIN */
+ #define PAL_LIVE     0x03de4208u   /* 512 x R<<24|G<<16|B<<8|A (0x96434c)                               CERTAIN */

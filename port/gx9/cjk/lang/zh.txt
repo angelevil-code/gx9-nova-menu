@@ -1,0 +1,99 @@
+# Simplified Chinese (zh-CN) for NOVA on the GX9 port -- ledger T141.
+#
+# 每个字符串只在它**实际被绘制的字号**里打包字形（mklang.py 的 @font）。
+# 改前是"每个字进所有启用字号"，一个字 869 B（5 套）；现在按用途分：
+#
+#   @font F_ROW F_XS   行标签：列表里用 F_ROW 画，预览卡片底部的小标题(caption)用同一个串、F_XS 画
+#   @font F_MD F_LG    值：列表里用 F_MDB(借 F_MD)，预览卡片中间的大值用 F_LG
+#   @font F_LG         页标题
+#   @font F_SM         帮助文字（两行 16 px 的框）
+#
+# 没有 @font 的条目会进所有启用字号（兼容老文件）。F_MDB/F_XL 永不打包（i18n.c 借用 F_MD/F_LG），
+# F_S9L 是这个页面从不绘制的 S9 菜单字体。
+@code zh
+@name 简体中文
+@status partial
+
+# English source: lang/en.txt, copied byte-for-byte from repo/developer/lang/en.txt (2026-12-06).
+# Interface page: repo/developer/src/pages.c:227-235
+@font F_ROW F_XS
+Language
+= 语言
+Menu style
+= 菜单样式
+S9 menu guide line
+= S9 菜单辅助线
+S9 selection colour
+= S9 选中颜色
+Accent colour
+= 强调色
+Status chip in live view
+= 实时取景状态标签
+Start-up indicator
+= 启动指示
+Touch control
+= 触摸控制
+# Image Quality page (natmenu_table.inc ; nav_pages.c 页 1)
+Aspect Ratio
+= 画幅比例
+Picture Quality
+= 图像品质
+i.Dynamic Range
+= 智能动态
+Texture (video / live)
+= 质感（视频/实时）
+Long Shtr NR
+= 长曝光降噪
+# Exposure page (nav_pages.c 页 2)
+Exposure Mode
+= 曝光模式
+Metering Mode
+= 测光模式
+Bracketing
+= 包围曝光
+Shutter Type
+= 快门类型
+# Focus page (nav_pages.c 页 3)
+Focus Mode
+= 对焦模式
+AF/AE Lock
+= AF/AE 锁定
+Focus/Shutter Priority
+= 对焦/快门优先
+Pinpoint AF Setting
+= 定点对焦设置
+
+# values drawn by value_of() in F_MDB (falls back to the F_MD pack); the preview draws the same
+# string in F_LG, so the set needs both.
+# the preview card renders the same value string in its 5-item F_SM list too
+@font F_MD F_LG F_SM
+ON
+= 开
+OFF
+= 关
+Lumix yellow
+= Lumix 黄色
+Amber
+= 琥珀色
+
+# page titles (F_LG)
+@font F_LG
+Interface
+= 界面
+Image Quality
+= 图像质量
+Exposure
+= 曝光
+Focus
+= 对焦
+
+# Help lines (F_SM). ITEMS[] has 4 rows but "Accent colour" carries no help text upstream
+# (ui.c it_iface: help = 0), so this page has 3 help strings, not 4.
+# ui_wrap() only breaks on an ASCII space, so each line break below is one space.
+@font F_SM
+Auto follows the camera's language. Translations come from NOVALANG.BIN on the card; without it NOVA stays in English
+= 语言跟随相机 无语言包时用英文
+Lumix S9: a short MENU press opens one S9-style menu for camera settings and NOVA; holding MENU still opens this NOVA menu
+= 短按 MENU 打开 S9 菜单 长按仍打开 NOVA 菜单
+Soft keys at the bottom of the S9 menu (off = exact S9 row pitch)
+= S9 菜单软键 关闭用原版行距

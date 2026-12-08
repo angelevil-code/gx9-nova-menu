@@ -1,0 +1,479 @@
+# NOVA GX9 -- 36-ramdump: one-shot RAM dump behind a card marker.
+#
+# NOVA still carries raw GX80 RAM literals that cannot be resolved statically: the gate
+# counts 639 sites / 524 addresses, of which 381 distinct addresses are `region=ram` in the
+# rewriter inventory (474 raw sites).  The zh-cn fork's "one-shot diagnostic file" pattern
+# (reports/zh-cn-fork.md) is the template: an empty a:\\GX9DUMP on the card arms the dump;
+# without it NOVA does not write anything.
+#
+# This patch adds
+#   src/ramdump.c / src/ramdump.h   the module + the generated 13-block / 442,368 B plan
+#                                   (out/ramdump_plan.tsv, tools/gen_ramdump_plan.py)
+#   src/fw.c                        the call in nova_task(), after fw_ready() and before any
+#                                   hook/patch, fresh start only, never on a safe start
+#   build.sh                        ramdump in the compile list (both flavours)
+#
+# The dump writes a:\\GX9RAM.BIN (16-byte header, 8-byte per-block header), deletes the marker,
+# writes a:\\GX9RAM.LOG, and on a stop also a:\\GX9RAM.ERR.  Limits: 20 s / 8 MiB.  All file
+# errors are swallowed: ramdump_run() returns void and the boot continues.
+#
+# Evidence: reports/ramdump.md.  NOT FOR A DEVICE: NOVA does not run on a GX9 yet; this module
+# is prepared for after it does.  Context note: the fw.c hunk is cut against a tree that already
+# carries 20/30/31/32/33/34/35 (the key-probe block above the hunk comes from 34), so apply the
+# patch set in numeric order.
+#
+
+
+
+
+--- a/src/fw.c
++++ b/src/fw.c
+@@ -16,6 +16,7 @@
+ #include "boot.h"
+ #include "i18n.h"
+ #include "unhook.h"                                /* b18: warm-restart journal + unhook */
++#include "ramdump.h"                               /* 36-ramdump: one-shot RAM dump behind a card marker */
+ int ovl_init(void); void ovl_tick(u32 now); void ovl_menu(int open); void ovl_band_claim(void); int ovl_ready(void);
+ void pages_init(void);
+ #define OSD0 0x0564cd00u
+@@ -571,6 +572,13 @@
+ #endif
+     nova_boot.t_lv = sys_ticks();
+     if (nova_boot.stage != NB_SAFE) {
++        /* 36-ramdump: the firmware is up (fw_ready) and nothing of NOVA is installed yet: no
++         * key hook, no code patch, no settings touched.  With a:\GX9DUMP on the card the module
++         * dumps the plan to a:\GX9RAM.BIN, deletes the marker and writes a:\GX9RAM.LOG; without
++         * the marker it performs one read-open and no write at all.  All file errors are
++         * swallowed inside ramdump.c: the boot continues either way.  A warm restart
++         * (first == 0) and a safe start (DISP. held) never dump. */
++        if (first) ramdump_run();
+         int mk = first ? boot_marker() : 0;
+         if (mk == 1) {                                                   /* 2. the previous start never got to "ready" */
+             boot_mark("skipped\n"); nova_boot.skipped = 1; nova_boot.stage = NB_SKIPPED; boot_led(NB_SKIPPED);
+
+--- a/build.sh
++++ b/build.sh
+@@ -39,7 +39,7 @@
+ CF="--target=armv7a-none-eabi -mthumb -mcpu=cortex-a7 -mfloat-abi=soft ${OPT:--O2} -ffreestanding -fno-builtin -nostdlib -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -mno-unaligned-access -ffunction-sections -fdata-sections -I$SDK -Isrc -Wall -Wno-misleading-indentation -Wno-parentheses -Wno-unused-function $FWDEF"
+ # S9 (build 3): the S9-style menu (s9menu + natmenu, built -Os) is always in; theme2 keeps its full 120 KiB pool in FAR.
+ # S9=0 builds without it (+ -DNOVA_NO_S9 no-op stubs), for comparison only.
+-S9=${S9:-1}; LIST="fw gfx menu pages feat looks assets lut3d native theme2 opengate cube ui can filmdb pstyle hud disp ovl lutc grain g9grain monograin expo usbcam g9menu g9_ae g9_night g9_camset g9_afscope g9_fnx g9_rating g9_folder i18n"
++S9=${S9:-1}; LIST="fw gfx menu pages feat looks assets lut3d native theme2 opengate cube ui can filmdb pstyle hud disp ovl lutc grain g9grain monograin expo usbcam g9menu g9_ae g9_night g9_camset g9_afscope g9_fnx g9_rating g9_folder i18n ramdump"
+ if [ "$S9" = 1 ]; then LIST="$LIST s9menu natmenu"; fi
+ # emulator entry points (test flavour only): kept although nothing in NOVA calls them
+ TESTSYMS="menu_test_screen menu_test_sel menu_test_select menu_test_row_y s9_test_find s9_test_find_nat s9_test_force_state s9_test_label s9_test_value s9_test_misc s9_state s9_goto menu_goto_tab hud_get_stats hud_set_sync hud_remove hud_rect_free cinelike_current_style hud_menu_frame_copies theme2_patched_words theme2_font_state hud_hidden_reason feat_sscan_text feat_webcam_text feat_film_table nova_look_size"
+
+--- /dev/null
++++ b/src/ramdump.h
+@@ -0,0 +1,90 @@
++/* NOVA GX9 -- one-shot RAM dump behind a card marker (patch 36-ramdump).
++ *
++ * WHY THIS EXISTS
++ *   NOVA-GX9 still carries raw GX80 RAM literals that cannot be resolved statically: the
++ *   literal gate counts 639 sites / 524 addresses, of which 381 distinct addresses are
++ *   `region=ram` in the rewriter inventory (474 raw sites).  The only way to resolve them is
++ *   real RAM from a real GX9.  USB differential reads (opcode 0x5C/0x48) work but are slow.
++ *   This module copies the "one-shot diagnostic file" pattern of the zh-cn fork
++ *   (reports/zh-cn-fork.md): an empty marker file on the card arms a dump; without the
++ *   marker NOVA does not write anything to the card.
++ *
++ * PROTOCOL
++ *   a:\GX9DUMP exists  ->  create a:\GX9RAM.BIN (16-byte header), remove the marker as
++ *                          soon as that header is on the card (so a crash in the middle can
++ *                          never reboot-loop), dump the plan, then write a:\GX9RAM.LOG
++ *                          (and a:\GX9RAM.ERR if the dump did not finish)
++ *   no marker          ->  ONE read-open of a:\GX9DUMP and nothing else: no write, no
++ *                          remove, no directory change, no visible side effect
++ *   output not creatable -> the marker stays, so a later boot with a writable card retries
++ *
++ * CONTEXT (see fw.c nova_task)
++ *   Runs right after fw_ready() and BEFORE any hook or code patch is installed, on a fresh
++ *   start only (first == 1) and never on a safe start (DISP. held).  Every failure is
++ *   swallowed: ramdump_run() returns void, the boot continues.  The attempt is bounded to
++ *   20 s and 8 MiB; on a stop the .BIN keeps the blocks written so far (its header block
++ *   count is authoritative), a:\GX9RAM.ERR says why, and the marker is still removed so the
++ *   next boot does not dump again.
++ *
++ * FILE FORMAT (little endian, see reports/ramdump.md)
++ *   header 16 B: 'G','X','R','A','M' | version u16 | reserved u8 | block_count u32 | plan_crc u32
++ *   block 8 B + data: addr u32 | len u32 | len bytes of RAM
++ *   plan_crc = CRC-32 (IEEE, reflected poly 0xedb88320, init/xor 0xffffffff) over the 8-byte
++ *   block headers in file order (the whole plan when the dump finished).
++ *
++ * The block table is generated by tools/gen_ramdump_plan.py from out/ramdump_plan.tsv; do not
++ * hand-edit it.  NOT FOR A DEVICE: NOVA does not run on a GX9 yet (see reports/ramdump.md).
++ */
++#pragma once
++#if defined(RAMDUMP_HOST_TEST)
++#include <stdint.h>
++typedef uint32_t u32; typedef uint16_t u16; typedef uint8_t u8;
++#else
++#include "gx80.h"                     /* GX9 SDK header in this tree: fs_*, sys_ticks */
++#endif
++
++#define RAMDUMP_VERSION      1u
++#ifndef RAMDUMP_MAX_BYTES
++#define RAMDUMP_MAX_BYTES    (8u * 1024u * 1024u)      /* hard cap of one dump */
++#endif
++#ifndef RAMDUMP_TIMEOUT_MS
++#define RAMDUMP_TIMEOUT_MS   20000u                    /* wall clock, sys_ticks() ms */
++#endif
++#define RAMDUMP_CHUNK        8192u                     /* bounce buffer / write size */
++
++/* ramdump_get_result().status */
++enum {
++    RD_OK = 0,
++    RD_NO_MARKER,          /* no a:\GX9DUMP: nothing was touched */
++    RD_OPEN_FAILED,        /* marker present, a:\GX9RAM.BIN could not be created (marker kept) */
++    RD_IO_ERROR,           /* a file write failed */
++    RD_TIMEOUT,            /* the 20 s limit was reached */
++    RD_CAP                 /* the 8 MiB limit would be exceeded */
++};
++
++/* File API the dump uses.  The target build installs the firmware file system; the host
++ * unit test installs a memory model (no firmware, no card). */
++typedef struct {
++    int (*marker)(const char *path);                  /* 1 = the file exists */
++    int (*open_write)(void **fh, const char *path);   /* 0 = ok */
++    int (*write)(void *fh, const void *buf, u32 len); /* bytes written, or < 0 */
++    int (*seek0)(void *fh);                           /* optional (may be 0): 0 = ok */
++    void (*read)(void *dst, u32 addr, u32 len);       /* optional (host test RAM model); 0 = read memory */
++    int (*close)(void *fh);
++    int (*remove)(const char *path);                  /* 0 = ok */
++    u32 (*ticks)(void);                               /* milliseconds */
++} ramdump_plat;
++
++typedef struct {
++    u32 status;          /* RD_* */
++    u32 blocks_done;     /* complete blocks in the .BIN (header block_count) */
++    u32 blocks_plan;
++    u32 bytes;           /* payload bytes after the header */
++    u32 file_bytes;      /* whole .BIN including header and block headers */
++    u32 ms;              /* wall clock of the attempt */
++    u32 crc;             /* plan_crc written to the header */
++} ramdump_result;
++
++void ramdump_set_plat(const ramdump_plat *p);   /* host test / diagnostics; target defaults to fs */
++ramdump_result ramdump_get_result(void);        /* last attempt (diagnostics, USB tools) */
++void ramdump_run(void);                         /* the whole protocol; never fails the caller */
+
+--- /dev/null
++++ b/src/ramdump.c
+@@ -0,0 +1,317 @@
++/* NOVA GX9 -- one-shot RAM dump behind a card marker (patch 36-ramdump).
++ *
++ * Read ramdump.h first: protocol, file format, context and the "not for a device yet"
++ * warning are documented there.  This file is the implementation plus the generated block
++ * table.  The table is produced by tools/gen_ramdump_plan.py (from out/ramdump_plan.tsv);
++ * changing it by hand desynchronises the patch from the plan file -- rerun the generator.
++ *
++ * Why a table in the firmware instead of reading the plan from the card:
++ *   - the dump must work on a camera whose card only has the marker file (no plan file);
++ *   - the plan CRC in the .BIN header must be reproducible from what the firmware writes,
++ *     so the offline parser can tell "the firmware inside the camera is the one the plan
++ *     was generated for" from "some other build wrote this file";
++ *   - the card is written by the firmware, never read for configuration: a corrupt or
++ *     foreign file on the card cannot change which RAM addresses are read.
++ *
++ * Everything here runs in NOVA's task.  There is no file system gate (nova_fs_ok) yet at
++ * this point of the boot: the camera has just come up in shooting mode and the card was
++ * mounted by the loader.  A missing card simply makes every file call fail; the failures
++ * are swallowed and the boot continues.
++ */
++#include "ramdump.h"
++
++#define RD_MARK  "a:\\GX9DUMP"          /* the empty marker file that arms the dump */
++#define RD_BIN   "a:\\GX9RAM.BIN"       /* header + blocks */
++#define RD_ERR   "a:\\GX9RAM.ERR"       /* why a dump stopped early */
++#define RD_LOG   "a:\\GX9RAM.LOG"       /* one-line summary of every attempt */
++
++typedef struct { u32 addr, len, covers; } rd_blk;   /* covers_literals: diagnostics only */
++
++/* generated by tools/gen_ramdump_plan.py from out/ramdump_plan.tsv -- do not edit */
++static const rd_blk RAMDUMP_PLAN[] = {
++    { 0x03ea2400u, 0x00000400u, 2u },
++    { 0x03eaf000u, 0x00003c00u, 12u },
++    { 0x03eb5800u, 0x00000400u, 0u },
++    { 0x05eb0000u, 0x00050000u, 68u },
++    { 0x0612b000u, 0x00000400u, 4u },
++    { 0x06137c00u, 0x00000800u, 9u },
++    { 0x0613b000u, 0x00001400u, 23u },
++    { 0x061fdc00u, 0x00012c00u, 1u },
++    { 0x06219000u, 0x00000400u, 3u },
++    { 0x0621a000u, 0x00000400u, 3u },
++    { 0x06293c00u, 0x00000400u, 1u },
++    { 0x0634fc00u, 0x00002000u, 3u },
++    { 0x06352c00u, 0x00000400u, 2u },
++};
++#define RAMDUMP_PLAN_N ((u32)(sizeof RAMDUMP_PLAN / sizeof RAMDUMP_PLAN[0]))
++_Static_assert(sizeof RAMDUMP_PLAN / sizeof RAMDUMP_PLAN[0] == 13u,
++               "plan table does not match out/ramdump_plan.tsv (13 blocks)");
++
++/* ------------------------------------------------------------------ little helpers */
++static void rd_zero(void *d, u32 n) { u8 *p = d; while (n--) *p++ = 0; }
++static void put32(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24); }
++
++static u32 crc_add(u32 c, const u8 *p, u32 n)      /* IEEE CRC-32, reflected, register not inverted */
++{
++    int i;
++    while (n--) {
++        c ^= *p++;
++        for (i = 0; i < 8; i++) c = (c >> 1) ^ (0xedb88320u & (u32)(-(int)(c & 1u)));
++    }
++    return c;
++}
++static u32 plan_crc(u32 nblocks)                    /* over the 8-byte block headers, in file order */
++{
++    u32 c = 0xffffffffu, i;
++    u8 h[8];
++    for (i = 0; i < nblocks; i++) { put32(h, RAMDUMP_PLAN[i].addr); put32(h + 4, RAMDUMP_PLAN[i].len); c = crc_add(c, h, 8); }
++    return ~c;
++}
++static void wr_header(u8 *h, u32 blocks, u32 crc)   /* the 16-byte file header (ramdump.h) */
++{
++    h[0] = 'G'; h[1] = 'X'; h[2] = 'R'; h[3] = 'A'; h[4] = 'M';
++    h[5] = (u8)RAMDUMP_VERSION; h[6] = (u8)(RAMDUMP_VERSION >> 8); h[7] = 0;
++    put32(h + 8, blocks);
++    put32(h + 12, crc);
++}
++
++static const ramdump_plat *g_plat;
++static ramdump_result g_res;
++static u8 bounce[RAMDUMP_CHUNK] __attribute__((aligned(8)));   /* RAM -> card staging, 8 KiB BSS */
++
++/* byte-wise copy of RAM into the bounce buffer: no unaligned access (the build disables it
++ * anyway), no assumptions about the source beyond "readable" */
++static void rd_copy(u8 *d, const volatile u8 *s, u32 n) { while (n--) *d++ = *s++; }
++/* a plan address as a readable pointer: u32 on the target, uintptr_t in the host test (64-bit
++ * pointers), so neither build casts an integer to a pointer of another size */
++#if defined(RAMDUMP_HOST_TEST)
++typedef uintptr_t rd_addr_t;
++#else
++typedef u32 rd_addr_t;
++#endif
++#define RD_PTR(a) ((const volatile u8 *)(rd_addr_t)(a))
++static void rd_read(void *d, u32 a, u32 n)
++{
++    if (g_plat->read) { g_plat->read(d, a, n); return; }
++    rd_copy(d, RD_PTR(a), n);
++}
++
++/* small text writer (no libc): build the .LOG / .ERR lines in a fixed buffer */
++#define RD_TXT 320u
++static u32 app(char *b, u32 n, const char *s) { while (*s && n < RD_TXT - 2u) b[n++] = *s++; return n; }
++static u32 app_u32(char *b, u32 n, u32 v)
++{
++    char t[10]; int k = 0;
++    if (!v) { if (n < RD_TXT - 2u) b[n++] = '0'; return n; }
++    while (v && k < 10) { t[k++] = (char)('0' + v % 10u); v /= 10u; }
++    while (k && n < RD_TXT - 2u) b[n++] = t[--k];
++    return n;
++}
++static u32 app_hex(char *b, u32 n, u32 v)
++{
++    const char *x = "0123456789abcdef";
++    for (int i = 28; i >= 0 && n < RD_TXT - 2u; i -= 4) b[n++] = x[(v >> i) & 15u];
++    return n;
++}
++
++#if !defined(RAMDUMP_HOST_TEST)
++/* ---- the firmware file system (GX9 SDK: fs_open/fs_write/fs_seek/fs_close/fs_remove) ---- */
++static int t_marker(const char *p)
++{
++    fs_file f;
++    if (fs_open(&f, p, 2, 0)) return 0;              /* read-open failed: no marker */
++    fs_close(&f);
++    return 1;
++}
++static int t_open(void **fh, const char *p)
++{
++    static fs_file f;                                /* one dump open at a time */
++    if (fs_open(&f, p, 1, 1)) return -1;             /* write/create */
++    *fh = &f;
++    return 0;
++}
++static int t_write(void *fh, const void *b, u32 n) { return fs_write((fs_file *)fh, b, n); }
++static int t_seek0(void *fh)
++{
++    long long v = fs_seek((fs_file *)fh, 0, 0, 0);   /* fs_seek(f, unused, 0, SEEK_SET) */
++    return ((u32)v == 0 && (u32)((unsigned long long)v >> 32) == 0) ? 0 : -1;
++}
++static int t_close(void *fh) { return fs_close((fs_file *)fh); }
++static int t_remove(const char *p) { return fs_remove(p) == 0 ? 0 : -1; }
++static u32 t_ticks(void) { return sys_ticks(); }
++static const ramdump_plat RD_DEFAULT = { t_marker, t_open, t_write, t_seek0, 0, t_close, t_remove, t_ticks };
++#endif
++
++
++/* write all n bytes; partial writes are retried, 0 or a negative value is an error */
++static int wr(void *fh, const void *b, u32 n, u32 *written)
++{
++    const u8 *p = b;
++    while (n) {
++        int r = g_plat->write(fh, p, n);
++        if (r <= 0) return -1;
++        p += (u32)r; n -= (u32)r;
++        if (written) *written += (u32)r;
++    }
++    return 0;
++}
++static const char *rd_reason(u32 status)
++{
++    switch (status) {
++    case RD_NO_MARKER:   return "no marker";
++    case RD_OPEN_FAILED: return "open";
++    case RD_IO_ERROR:    return "io";
++    case RD_TIMEOUT:     return "timeout";
++    case RD_CAP:         return "cap";
++    default:             return "ok";
++    }
++}
++static void wr_small(const char *path, const void *b, u32 n)
++{
++    void *fh = 0;
++    u32 w = 0;
++    if (!g_plat->open_write) return;
++    if (g_plat->open_write(&fh, path)) return;
++    wr(fh, b, n, &w);
++    if (g_plat->close) g_plat->close(fh);
++}
++
++static void dump_err(const ramdump_result *r)
++{
++    char b[RD_TXT];
++    u32 n = 0;
++    n = app(b, n, "GXRAM ERR ");
++    n = app(b, n, rd_reason(r->status));
++    n = app(b, n, "\nblocks=");
++    n = app_u32(b, n, r->blocks_done);
++    n = app(b, n, "/");
++    n = app_u32(b, n, r->blocks_plan);
++    n = app(b, n, " bytes=");
++    n = app_u32(b, n, r->bytes);
++    n = app(b, n, " ms=");
++    n = app_u32(b, n, r->ms);
++    n = app(b, n, "\nplan_crc=0x");
++    n = app_hex(b, n, r->crc);
++    n = app(b, n, "\n");
++    switch (r->status) {
++    case RD_TIMEOUT: n = app(b, n, "stopped at the RAMDUMP_TIMEOUT_MS limit (20 s)\n"); break;
++    case RD_CAP:     n = app(b, n, "stopped at the RAMDUMP_MAX_BYTES limit (8 MiB)\n"); break;
++    case RD_IO_ERROR: n = app(b, n, "the card or the file system refused a write\n"); break;
++    default:         n = app(b, n, "the dump did not finish\n"); break;
++    }
++    n = app(b, n, "GX9RAM.BIN holds only the complete blocks written before the stop;\n");
++    n = app(b, n, "its header block_count is authoritative (trailing bytes are a partial block).\n");
++    wr_small(RD_ERR, b, n);
++}
++
++static void dump_log(const ramdump_result *r)
++{
++    char b[RD_TXT];
++    u32 n = 0;
++    n = app(b, n, "GXRAM v");
++    n = app_u32(b, n, RAMDUMP_VERSION);
++    n = app(b, n, r->status == RD_OK ? " ok blocks=" : " err:");
++    if (r->status != RD_OK) n = app(b, n, rd_reason(r->status));
++    if (r->status != RD_OK) n = app(b, n, " blocks=");
++    n = app_u32(b, n, r->blocks_done);
++    n = app(b, n, "/");
++    n = app_u32(b, n, r->blocks_plan);
++    n = app(b, n, " bytes=");
++    n = app_u32(b, n, r->bytes);
++    n = app(b, n, " ms=");
++    n = app_u32(b, n, r->ms);
++    n = app(b, n, " crc=0x");
++    n = app_hex(b, n, r->crc);
++    n = app(b, n, "\n");
++    wr_small(RD_LOG, b, n);
++}
++
++static void run_impl(void)
++{
++    ramdump_result r;
++    u32 t0, done = 0, bytes = 0, written = 0, status = RD_OK, crc;
++    u8 hdr[16];
++    void *fh = 0;
++    u32 i;
++
++    rd_zero(&r, sizeof r);
++    r.blocks_plan = RAMDUMP_PLAN_N;
++    t0 = g_plat->ticks();
++
++    /* zero side effect when the marker is absent: one read-open, nothing else */
++    if (!g_plat->marker(RD_MARK)) { r.status = RD_NO_MARKER; r.ms = g_plat->ticks() - t0; g_res = r; return; }
++
++    if (g_plat->open_write(&fh, RD_BIN)) {
++        /* the marker stays on the card: a later boot with a writable card may succeed */
++        r.status = RD_OPEN_FAILED; r.ms = g_plat->ticks() - t0; g_res = r; return;
++    }
++
++    crc = plan_crc(RAMDUMP_PLAN_N);
++    wr_header(hdr, RAMDUMP_PLAN_N, crc);
++    if (wr(fh, hdr, 16, &written)) {
++        status = RD_IO_ERROR;            /* no header: no dump; the marker stays for a later boot */
++    } else {
++        /* The marker is removed HERE, not at the end: the dump reads real RAM, and a bad read
++         * aborts the camera.  If the marker survived such an abort, the next boot would dump
++         * again and the camera would reboot-loop with the card in.  Removing it once the output
++         * file has a header keeps the "one attempt per marker" goal and makes an aborted attempt
++         * harmless: the marker is gone, the .BIN has a header but no .LOG. */
++        if (g_plat->remove) g_plat->remove(RD_MARK);
++    }
++
++    for (i = 0; status == RD_OK && i < RAMDUMP_PLAN_N; i++) {
++        const rd_blk *b = &RAMDUMP_PLAN[i];
++        u32 off = 0;
++        if (g_plat->ticks() - t0 >= RAMDUMP_TIMEOUT_MS) { status = RD_TIMEOUT; break; }
++        if (bytes + b->len > RAMDUMP_MAX_BYTES) { status = RD_CAP; break; }
++        { u8 bh[8]; put32(bh, b->addr); put32(bh + 4, b->len);
++          if (wr(fh, bh, 8, &written)) { status = RD_IO_ERROR; break; } }
++        while (off < b->len) {
++            u32 n = b->len - off;
++            if (n > RAMDUMP_CHUNK) n = RAMDUMP_CHUNK;
++            if (g_plat->ticks() - t0 >= RAMDUMP_TIMEOUT_MS) { status = RD_TIMEOUT; break; }
++            rd_read(bounce, b->addr + off, n);
++            if (wr(fh, bounce, n, &written)) { status = RD_IO_ERROR; break; }
++            off += n;
++        }
++        if (status != RD_OK) break;
++        done++;
++        bytes += b->len;
++    }
++
++    if (status != RD_OK) {
++        /* a stopped dump: rewrite the header so block_count/crc describe exactly what is
++         * complete in the file.  Best effort: if the seek fails the planned count stays and
++         * the parser must trust the file size (documented in reports/ramdump.md). */
++        crc = plan_crc(done);
++        if (g_plat->seek0 && g_plat->seek0(fh) == 0) {
++            u32 w2 = 0;
++            wr_header(hdr, done, crc);
++            wr(fh, hdr, 16, &w2);
++        }
++    }
++    if (g_plat->close) g_plat->close(fh);
++
++    r.status = status;
++    r.blocks_done = done;
++    r.bytes = bytes;
++    r.file_bytes = written;
++    r.ms = g_plat->ticks() - t0;
++    r.crc = crc;
++    g_res = r;
++
++    if (status != RD_OK) dump_err(&r);
++    dump_log(&r);
++}
++
++void ramdump_set_plat(const ramdump_plat *p) { g_plat = p; }
++ramdump_result ramdump_get_result(void) { return g_res; }
++
++void ramdump_run(void)
++{
++#if !defined(RAMDUMP_HOST_TEST)
++    if (!g_plat) g_plat = &RD_DEFAULT;
++#endif
++    if (!g_plat) return;
++    run_impl();
++}

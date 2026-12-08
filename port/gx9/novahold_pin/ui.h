@@ -1,0 +1,35 @@
+/* ui.h -- ONE static NOVA menu page, built out of upstream NOVA's page model and the unchanged
+ * upstream renderer (repo/developer/src/gfx.c + assets.c).
+ *
+ * This is the "text + one menu page" minimum closure of NOVA's UI: the real `page`/`item` structs
+ * of repo/developer/src/menu.h filled like repo/developer/src/pages.c (the Interface page), drawn
+ * with the public gfx.h API.  It does NOT include menu.c / disp.c / hud.c / i18n.c.
+ *
+ * Where everything comes from (paths under repo/developer/src/):
+ *   page model  menu.h:6-15
+ *   content     pages.c:226-242,274  (Interface: Language / Menu style / S9 menu guide line / Accent colour)
+ *   layout      menu.c:28-40,895-983
+ *   colours     menu.c:17-18
+ *   fonts       assets.c (Barlow OFL + Material Symbols Apache-2.0, 4-bit RLE)
+ *   text        gfx.c:157-226
+ *
+ * The page owns the whole 720x480 raster (opaque background), so it can be presented over any
+ * live-view buffer; g_present() converts it to the camera's 0xRRGGBBAA word.  The right 144 px of
+ * the 864-wide panel are deliberately not touched (firmware content stays there).
+ */
+#pragma once
+
+#include "gfx.h"
+
+/* Draw the page in absolute screen coordinates. Safe to call once per band: gfx.c clips every
+ * primitive to the band (g_band), exactly like menu.c's menu_draw(). */
+void ui_draw_page(void);
+
+/* Sum of the advance widths of every string the page draws (gfx.c:g_text_w), used by the unicorn
+ * test as a per-string / per-glyph measurement oracle. Independent of the band loop. */
+unsigned ui_text_width_sum(void);
+
+/* Which row is highlighted (0-based), the row count and the page title, for the log line. */
+int ui_selected_row(void);
+int ui_row_count(void);
+const char *ui_title(void);

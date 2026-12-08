@@ -1,0 +1,64 @@
+--- port/gx9/navanav/navanav.c	2026-12-08 00:14:55.364527000 +0800
++++ port/gx9/navv2/navanav.c	2026-12-08 01:53:10.578791700 +0800
+@@ -99,7 +99,8 @@
+ #include "plat_gx9.h"
+ #include "gfx.h"                 /* upstream renderer API (repo/developer/src/gfx.h)  */
+ #include "sites.h"               /* every firmware address + its evidence, copied      */
+-#include "ui.h"                  /* the one static page (ui.c, copied)                 */
++#include "ui.h"
++#include "nav_store.h"          /* v2: the four persistent settings (a:\NOVAUI.CFG) */                  /* the one static page (ui.c, copied)                 */
+ 
+ /* clean+invalidate, ARM mode (even address): only to drop stale cache lines before READING a
+  * buffer the GPU may have rewritten (the INTACT probe). Never in the paint path. */
+@@ -611,6 +612,20 @@
+     nav_edit_row = ui_selected_row();
+     nav_edit_orig = ui_value_get(nav_edit_row);
+     nav_mode = MODE_EDIT;
++}
++
++/* v2: write the four settings back to a:\NOVAUI.CFG before the hold ends.  One call, no retry:
++ * nav_store_save() is fail-closed (it writes nothing on any error) so a card trouble must not keep
++ * the display frozen -- the values stay dirty in memory and the next open tries again. */
++static void nav_persist(void)
++{
++    if (nav_store_dirty()) (void)nav_store_save();
+ }
+ 
+ static void nav_confirm_edit(void)
+ {
++    if (nav_edit_row >= 0 && (u32)nav_edit_row < NAV_STORE_N)
++        nav_store_set((unsigned)nav_edit_row, (unsigned)ui_value_get(nav_edit_row));
+@@ -752,6 +763,7 @@
+ 
+     /* release: budget exhausted -> restore the funnel and let THIS exchange happen for real */
+     if (st.frames > cfg.frames || (cfg.hold_ms && (p_ticks() - st.t0) >= cfg.hold_ms)) {
++        nav_persist();
+         unhook();
+         log_final();
+         return 0u;
+@@ -769,6 +781,7 @@
+             st.keyword = kw;
+             if (press) {
+                 if (nav_key(press)) {                        /* KEY_BACK: novahold's release path */
++                    nav_persist();
+                     unhook();
+                     log_final();
+                     return 0u;                               /* this exchange runs for real */
+@@ -1255,6 +1268,17 @@
+     if (cfg.val1 < (u32)ui_value_count(1)) ui_value_set(1, (int)cfg.val1);
+     if (cfg.val2 < (u32)ui_value_count(2)) ui_value_set(2, (int)cfg.val2);
+     if (cfg.val3 < (u32)ui_value_count(3)) ui_value_set(3, (int)cfg.val3);
++    /* v2: the four PERSISTENT settings.  nav_store_load() never fails; nav_store_stats[1] counts the
++     * loads that got nothing usable, so "the card carried a file" is stats[1]==0.  When the card has no
++     * a:\NOVAUI.CFG (or it is damaged) the page keeps ITS OWN defaults (Language=1, guide=1) instead of
++     * the store's (0,0,1,0) -- otherwise the very first open would silently switch the language row. */
++    nav_store_load();
++    if (nav_store_stats[1] == 0u) {
++        for (iw = 0; iw < NAV_STORE_N && iw < (u32)ui_row_count(); iw++) {
++            u32 v = nav_store_get(iw);
++            if (v < (u32)ui_value_count((int)iw)) ui_value_set((int)iw, (int)v);
++        }
++    }
+     dly_tsk(cfg.settle_ms);                                  /* let the firmware bring UI/scan-out up */
+ 
+     /* The payload runs from the card-mount callback, which is not ordered against display init, so

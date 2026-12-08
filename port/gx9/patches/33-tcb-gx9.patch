@@ -1,0 +1,67 @@
+# NOVA GX9 -- 33-tcb-gx9: the kernel task-control-block constants for DC-GX9 V1.5.
+#
+# fw.c task_alive() (card re-inserted while NOVA runs) and unhook.h uh_journal_alive()
+# (warm-restart journal: a live NOVA must not be unhooked) both looked up the TCB at
+# 0x01D004B4 + (id-1)*0x144 and accepted ids 1..219, i.e. the GX80 kernel layout.  On a GX9
+# that pointer lands in unrelated RAM, so the "old NOVA still alive" protection silently fails
+# (the 'THRD' test keeps it fail-closed: it cannot mistake a foreign word for a live task).
+#
+# GX9 constants (reports/fwdisp-gx9.md 3 has the evidence chain):
+#   TCB base     0x061FDC00   (GX9 kernel global DAT_03FC2BE4, initialiser in 03_program.bin)
+#   stride       0x144        (acre_tsk 0x03FC2A24: base + (id + id<<4 + id<<6)<<2 - 0x144)
+#   ids          1..237       (array-end global DAT_03FC2BF0 = 0x062107F4 = base + 237*0x144;
+#                              GX80 analogue 0x01D119E0 = 0x01D004B4 + 219*0x144, the 219 fw.c used)
+#   'THRD' @+0   0x54485244   (TCB writer 0x03FA3158 stores it at [r4])
+#   task entry   0xD8         (acre_tsk copies PK_CTSK+8 / TSK.task to block+0xD8)
+# The three GX9 functions are instruction-level twins of their GX80 counterparts (0x0003170C,
+# 0x0002D8F8), which is what proves the field offsets - none of them is guessed.
+#
+# Selection is by MODEL (NOVA_FW == FWID_GX9_ID), not by the unhook table: the same source still
+# builds the GX80 layout with -DFWID_MODEL=12 (checked: cmp #219 / 0x01D004B4 there).
+#
+# The alive test becomes model-exact: t inside [TCB_BASE, TCB_BASE+TCB_MAX*0x144), 4-aligned and
+# on a stride boundary, then magic + task_fn.  On GX80 that accepts exactly the same TCBs as the
+# old 0x01C00000..0x02000000 window.
+#
+# Placement note: the new unhook.h block sits between uh_target() and uh_journal_valid(), i.e.
+# outside every hunk of 31-unhook-gx9.patch, so `apply_patches.sh` can still recognise 31 as
+# already applied when this patch is present (re-running the whole series stays a no-op).
+#
+# NOT proven without the camera (reports/fwdisp-gx9.md 3.5): that the TCB array really starts at
+# 0x061FDC00 at run time (relocation?) and that 237 is the live task limit - verify by reading
+# 0x061FDC00 / 0x062107F4 while tasks exist (breakpoint on acre_tsk 0x03FC2A24).
+#
+# Prerequisites: 30-fwid-gx9.patch (FWID_GX9_ID) and 31-unhook-gx9.patch (it edits that unhook.h).
+# Apply to a rewritten GX9 tree:  cd build/gx9/tree_disp && patch -p1 < .../33-tcb-gx9.patch
+diff --git a/src/fw.c b/src/fw.c
+index 432f930..9c5f6d5 100644
+--- a/src/fw.c
++++ b/src/fw.c
+@@ -585,9 +585,10 @@ static u8 nova_stack[0x6000] __attribute__((aligned(8)));   /* b25: 24 KiB (was
+ static T_CTSK ck;
+ static int task_alive(void)
+ {
+-    if (S.magic != MAGIC || S.task_id - 1 >= 219) return 0;
+-    const u32 *tcb = (const u32 *)(0x01d004b4 + (S.task_id - 1) * 0x144);
+-    return tcb[0] == 0x54485244 && (tcb[0xd8 / 4] == (u32)nova_task || tcb[0xd8 / 4] == (u32)nova_inert_task);
++    /* TCB geometry from unhook.h (GX80 0x01D004B4/219, GX9 0x061FDC00/237, stride 0x144) */
++    if (S.magic != MAGIC || S.task_id - 1 >= TCB_MAX) return 0;
++    const u32 *tcb = (const u32 *)TCB_OF(S.task_id);
++    return tcb[0] == TCB_MAGIC && (tcb[TCB_TASK / 4] == (u32)nova_task || tcb[TCB_TASK / 4] == (u32)nova_inert_task);
+ }
+ /* a word inside the loaded file: it reads 'LOAD' only right after the loader (or the PC) copied the file into RAM */
+ __attribute__((section(".loadmark"), used)) volatile u32 nova_loadmark = 0x44414f4cu;
+@@ -621,9 +622,9 @@ __attribute__((section(".text.entry"))) int nova_entry(void *arg)
+     ck.tskatr = TA_ACT; ck.exinf = (u32)first; ck.task = nova_task; ck.itskpri = 150; ck.stksz = sizeof nova_stack; ck.stk = nova_stack;
+     if (fw != NOVA_FW) { nova_boot.stage = NB_WRONGFW; nova_boot.why = 0x46570000u | (u32)fw; ck.task = nova_inert_task; }
+     int id = acre_tsk(&ck); S.task_id = (u32)id;
+-    if (fw == NOVA_FW && id > 0 && id <= 219) {                         /* b18: a new journal, owned by this task */
++    if (fw == NOVA_FW && id > 0 && (u32)id <= TCB_MAX) {                 /* b18: a new journal, owned by this task */
+         volatile nj_hdr *j = (volatile nj_hdr *)NJ_AT;
+-        j->n = 0; j->overflow = 0; j->gen++; j->tcb = 0x01d004b4u + ((u32)id - 1) * 0x144u; j->task_fn = (u32)nova_task;
++        j->n = 0; j->overflow = 0; j->gen++; j->tcb = TCB_OF((u32)id); j->task_fn = (u32)nova_task;
+         j->inv = ~NJ_MAGIC; j->magic = NJ_MAGIC; nj_on = 1;
+     }
+     return id;                                                          /* nothing else here: no hook, no file, no patch */
+diff --git a/src/unhook.h b/src/unhook.h
+index a19036a..ec51c85 100644

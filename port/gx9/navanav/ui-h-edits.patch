@@ -1,0 +1,27 @@
+--- ..\nova_ui\ui.h
++++ ui.h
+@@ -33,3 +33,24 @@
+ int ui_selected_row(void);
+ int ui_row_count(void);
+ const char *ui_title(void);
++
++/* ---- novanav: row-level drawing (the interaction layer repaints two rows, never the page) ----
++ * ui_nav_sel is novahold's frozen SEL made live: 0 = "Language", ui_row_count()-1 = last row.
++ * ui_draw_row(i) fills the row's own rectangle with the page background first, so a row drawn on
++ * its own is byte-identical to that row of a full ui_draw_page() -- that is what makes a two-row
++ * repaint indistinguishable from a page repaint.  ui_row_box(i) is the exact pixel rect it writes. */
++extern int ui_nav_sel;
++void ui_set_selected_row(int i);                            /* ignored outside 0..n-1 */
++void ui_draw_row(int i);
++void ui_row_box(int i, int *x, int *y, int *w, int *h);
++
++/* ---- navanav EDIT: the value interface the SET/EDIT mode drives --------------------------------
++ * Upstream's page model keeps every value in *item->val (menu.h:8) and menu.c:123-131 change()
++ * cycles it; these three calls are that arithmetic, addressed by row, plus the one drawing call a
++ * value change needs.  ui_draw_preview() is the page's own preview() -- a value change repaints the
++ * preview card as well as the row, because the card shows the item's value list (ui.c:182-203). */
++int ui_value_count(int i);                  /* 0 = the row has no value list */
++int ui_value_get(int i);                    /* the index the row shows */
++int ui_value_set(int i, int v);             /* store a valid index; -1 = refused (not clamped) */
++void ui_draw_preview(void);
++void ui_preview_box(int *x, int *y, int *w, int *h);

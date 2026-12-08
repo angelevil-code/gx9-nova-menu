@@ -1,0 +1,117 @@
+# NOVA GX9 -- 42-lvm-slot33-gx9: put the new 24p full-width LVM in slot 33, not 35.
+#
+# Why (T57): expo.c's PFW group defines a new LVM for the "4K 24p full width" feature by filling one
+# per-LVM slot.  Upstream GX80 V1.2 picked slot 35 because 35 is free there.  On GX9 V1.5 slot 35 is
+# LIVE -- mode 0x0a / nominal 29.97 / fps*100 2997 / pair (3,1) / driver 0x4000000a -- i.e. stock
+# 4K 29.97, and two readout rows (0x0467cda8 and 0x0467cefc, both {lvm 35, nominal 30}) resolve
+# through it.  Filling slot 35 with (mode 9, 24, 2398, (3,1), 0x40000024) makes those two rows ask
+# for a (35, 30) tuple the slot no longer answers: that is the "destroy stock 4K30p" mechanism.
+#
+# Slot 33 is free on GX9: all five per-LVM tables hold the empty marker there, and no readout row
+# (72 x 20 B at 0x0467cb64) names LVM 33:
+#     mode    0x0467d1c0 +4*33 = 0x0467d244 : 0x0000ffff
+#     nominal 0x0467d2dc +2*33 = 0x0467d31e : 0xffff
+#     fps*100 0x0467d36a +2*33 = 0x0467d3ac : 0xffff
+#     pair    0x0467d3f8 +8*33 = 0x0467d500 / 0x0467d504 : 0xffff / 0xffff
+#     driver  0x0467d630 +4*33 = 0x0467d6b4 : 0x0000ffff
+# GX9 writes the empty marker as 0x0000ffff / 0xffff (GX80 used 0xffffffff), and PFW's expect words
+# {0xff,0xff,0,0} / {0xff,0xff} already match that, so only the addresses move.
+#
+# Also changed (same slot, two places outside the table):
+#   * c24_fw_raw()'s c24_full branch and c24_is_full() hard-coded the slot-35 mode field 0x0467d24c;
+#     they now use the slot-33 field 0x0467d244.  (Verifier: out/config-fixes/verify_t57.py.)
+#
+# What this patch does NOT do (each is a separate, still-open porting item -- see reports/config-fixes.md):
+#   * the row-14 sites are still GX80 v1.2 addresses (0x006b5a28 / 0x006b5a2c); the GX9 row is
+#     0x0467d014 (stock 31) / 0x0467d018 (stock 30).  The write value is changed 0x23 -> 0x21 so that,
+#     once ported, the row points at the new slot and never at the live slot 35.
+#   * PFW[0] (camera-id code patch 0x00280a00) is still a GX80 code address (addrmap: REFUSE).
+#   * the slot's sensor-mode value is still 9 (GX80's mode id).  GX9's twin of GX80 mode 9 is mode 4
+#     (same 0x40000024/25 driver ids, same fps set, sub-table h 2720 -> 2984: medium confidence), so
+#     9 -> 4 is the consistent value -- deliberately not changed here because it has to move together
+#     with the timing-row mode and the new 0x3c record.
+#   * the timing-row-25 sites still expect GX80 values (0x0a / 0x006b9794); GX9's sentinel row is
+#     mode 0x0b / rec 0x04681cb8, and c24_fw_raw()/c24_set() still compare against 0x0a.
+# Because of those, first_bad() fails and the whole PFW group stays fail-closed: the slot move alone
+# can never write anything to a GX9.  That is the intended behaviour for a half-ported group.
+#
+# Net effect on stock behaviour: none.  Slot 33 was unreferenced, slot 35 is no longer written or
+# read by NOVA, and the group does not apply at all until the rest is ported.
+#
+# Target: a rewritten GX9 tree (build/gx9/tree*).  Apply with:  patch -p1 < 42-lvm-slot33-gx9.patch
+#
+diff --git a/src/expo.c b/src/expo.c
+--- a/src/expo.c
++++ b/src/expo.c
+@@ -62,23 +62,39 @@
+     { 0x006ba306, 2, 0, {0x7d,0x03}, {0x7c,0x03} },
+     { 0x006ba3c8, 2, 0, {0x7d,0x03}, {0x7c,0x03} },
+ };
+-/* group FW: full width.  F=0 camera id 0x0b -> 0x0d (code, line 0x2809c0), NTSC group-1 row 14 (id 0x0d) -> new LVM 35
+- * delivering 24, LVM 35 = (sensor mode 9, 24, 2398, {3,1}), timing-table row 21 (terminator; row 22 is a second
+- * terminator) = (mode 9, 2398, NEWREC).  The pointer word is filled at run time. */
++/* group FW: full width.  F=0 camera id 0x0b -> 0x0d (code, line 0x2809c0), NTSC group-1 row 14 (id 0x0d) -> new LVM 33
++ * delivering 24, LVM 33 = (sensor mode 9, 24, 2398, {3,1}), timing-table row 21 (terminator; row 22 is a second
++ * terminator) = (mode 9, 2398, NEWREC).  The pointer word is filled at run time.
++ *
++ * [GX9, patch 42] the new LVM lives in slot 33, not 35.  GX9 V1.5 allocates index 35 (mode 0x0a / 29.97 /
++ * driver 0x4000000a) and two readout rows (0x0467cda8 a=8/0x14 and 0x0467cefc a=0x0c/0x14) select it at nominal 30,
++ * so overwriting 35 corrupts stock 4K 29.97.  Index 33 is unallocated in all five per-LVM tables (mode / nominal /
++ * fps*100 / pair / driver all 0x0000ffff or 0xffff) and no readout row names it -- see reports/config-fixes.md.
++ * The per-LVM addresses below are base+index arithmetic on the GX9 tables (0x0467d1c0 +4*i, 0x0467d2dc +2*i,
++ * 0x0467d36a +2*i, 0x0467d3f8 +8*i, 0x0467d630 +4*i).  Sites 1/13/14/15 are still GX80 v1.2 (see the notes there):
++ * first_bad() fails on them first, so this whole group stays fail-closed until they are ported. */
+ static patch_t PFW[] = {
+     { 0x00280a00, 2, 1, {0x0b,0x20},           {0x0d,0x20} },
+-    { 0x006b5a28, 4, 0, {0x21,0,0,0},          {0x23,0,0,0} },        /* row 14 LVM 33 -> 35 */
++    /* [not ported] the row-14 sites are still GX80 v1.2: GX9's row-14 LVM field is 0x0467d014 (stock 31) and its
++     * nominal is 0x0467d018 (stock 30), so this patch writes 0x21 (= new LVM 33) over whatever 0x006b5a28 holds and
++     * first_bad() fails here -- nothing below is applied on a GX9.  Port it as {0x0467d014, {0x1f}->{0x21}} and
++     * {0x0467d018, {0x1e}->{0x18}}.  The 0x23 (35) it used to write would re-point the row at the *stock* slot. */
++    { 0x006b5a28, 4, 0, {0x21,0,0,0},          {0x21,0,0,0} },        /* row 14 LVM -> 33 (was 35) -- site not ported */
+     { 0x006b5a2c, 4, 0, {0x1e,0,0,0},          {0x18,0,0,0} },        /* row 14 f12 30 -> 24 */
+-    { 0x0467d24c, 4, 0, {0xff,0xff,0,0},       {9,0,0,0} },           /* LVM35 sensor mode */
+-    { 0x0467d322, 2, 0, {0xff,0xff},           {24,0} },              /* LVM35 nominal fps */
+-    { 0x0467d3b0, 2, 0, {0xff,0xff},           {0x5e,0x09} },         /* LVM35 fps*100 = 2398 */
+-    { 0x0467d510, 4, 0, {0xff,0xff,0,0},       {3,0,0,0} },
+-    { 0x0467d514, 4, 0, {0xff,0xff,0,0},       {1,0,0,0} },
+-    /* [video-fix] per-LVM sensor drive id table 0x6b5f54 (getter 0x2812b8 -> 0x106156/0x106122): index 35 is 0xffff in
+-     * stock firmware, so LVM 35 had NO sensor drive id -> the night-4 23.98p full-width clip (P1830547) was garbage.
+-     * Give LVM 35 the id of the stock mode-9 29.97 LVM 33 (0x40000024, stock 4K Photo): same readout, only VD longer. */
+-    { 0x0467d6bc, 4, 0, {0xff,0xff,0,0},       {0x24,0,0,0x40} },
+-    { 0x04682a3c, 4, 0, {0x0a,0,0,0},          {9,0,0,0} },           /* timing row 21: mode */
++    { 0x0467d244, 4, 0, {0xff,0xff,0,0},       {9,0,0,0} },           /* LVM33 sensor mode (GX9 twin of GX80 mode 9 = mode 4: medium, not applied) */
++    { 0x0467d31e, 2, 0, {0xff,0xff},           {24,0} },              /* LVM33 nominal fps */
++    { 0x0467d3ac, 2, 0, {0xff,0xff},           {0x5e,0x09} },         /* LVM33 fps*100 = 2398 */
++    { 0x0467d500, 4, 0, {0xff,0xff,0,0},       {3,0,0,0} },           /* LVM33 pair a */
++    { 0x0467d504, 4, 0, {0xff,0xff,0,0},       {1,0,0,0} },           /* LVM33 pair b */
++    /* [video-fix] per-LVM sensor drive id table (GX9 0x0467d630 +4*idx): index 33 is 0x0000ffff in stock firmware, so
++     * LVM 33 has NO sensor drive id -> without this the 23.98p full-width clip is garbage (night-4 P1830547 on GX80).
++     * Give LVM 33 the id of GX9's stock 29.97 full-width LVM 31 (mode 4, driver 0x40000024 -- GX80's twin slot was 33):
++     * same readout, only VD longer. */
++    { 0x0467d6b4, 4, 0, {0xff,0xff,0,0},       {0x24,0,0,0x40} },
++    /* [not ported] timing row 25 (GX9 sentinel row): stock is mode 0x0b / fps 0 / rec 0x04681cb8, but these three
++     * sites still expect the GX80 v1.2 values 0x0a / 0 / 0x006b9794, so first_bad() fails here too.  Port = mode 9->4
++     * (GX9 mode id of the same readout, medium) or keep the sentinel and append a row instead. */
++    { 0x04682a3c, 4, 0, {0x0a,0,0,0},          {9,0,0,0} },           /* timing row 21: mode (NOT ported) */
+     { 0x04682a40, 4, 0, {0,0,0,0},             {0x5e,0x09,0,0} },     /* fps*100 2398 */
+     { 0x04682a44, 4, 0, {0x94,0x97,0x6b,0x00}, {0,0,0,0} },           /* -> NEWREC (filled in c24_set) */
+ };
+@@ -441,14 +457,14 @@
+     r = (u32)newrec;
+     PFW[N(PFW) - 1].val[0] = (u8)r; PFW[N(PFW) - 1].val[1] = (u8)(r >> 8); PFW[N(PFW) - 1].val[2] = (u8)(r >> 16); PFW[N(PFW) - 1].val[3] = (u8)(r >> 24);
+     for (i = 1; i < N(PFW); i++) put(&PFW[i], PFW[i].val);
+-    if (c24_full) {                                   /* LVM 35 and timing row 21: sensor mode 9 -> 1 (D) / 4 (E) */
++    if (c24_full) {                                   /* LVM 33 (slot-33 mode field) and timing row 21: sensor mode 9 -> 1 (D) / 4 (E) */
+         static const u8 m[4] = { 1, 0, 0, 0 };
+-        p_code_patch(0x0467d24c, m, 4); p_code_patch(0x04682a3c, m, 4);
++        p_code_patch(0x0467d244, m, 4); p_code_patch(0x04682a3c, m, 4);
+     }
+     put(&PFW[0], PFW[0].val);
+     return 0;
+ }
+-int c24_is_full(void) { return p_peek32(0x04682a3c) == 1 && p_peek32(0x0467d24c) == 1; }
++int c24_is_full(void) { return p_peek32(0x04682a3c) == 1 && p_peek32(0x0467d244) == 1; }
+ int c24_reason_get(void) { int r = c24_reason; c24_reason = 0; return r; }
+ /* call from NOVA's slow loop: if the user picks another quality while a C24 mode is active, undo (prevents e.g.
+  * 4K 30p being recorded from a 24 fps readout under C24_*_FW, which re-points the shared id-0x0d row) */

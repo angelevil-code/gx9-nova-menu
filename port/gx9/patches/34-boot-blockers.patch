@@ -1,0 +1,176 @@
+# NOVA GX9 -- 34-boot-blockers: the two GX80 constants that still stop a GX9 boot.
+#
+# 1) fw.c nova_entry() + nova_task(): the safe-start check read the GX80 raw key-scan word
+#    ST_KS = 0x01FC88BC.  A wrong address is a boot blocker, not a missing feature: the entry
+#    returns -100 on every load (NOVA never starts) if the DISP bit happens to be set, and an
+#    unmapped word aborts the payload.  The GX9 twin is derived from disassembly, but only at
+#    candidate level (no RAM readback), so the address is NOT hard-coded as truth:
+#      - GX80: unchanged (ST_KS is high-confidence, gx80_state.h);
+#      - GX9: up to 4 run-time probe attempts in the wait loop (key_word_probe; the key task may
+#        start after the loader).  A probe proves that a periodic writer owns the word (it
+#        overwrites a sentinel within >= 20 ms = two key-scan periods) and that the writer writes
+#        a key-mask shape.  Only then is the word read.  If no attempt succeeds, safe start is
+#        disabled (nova_boot.flags bit 1) and NOVA boots normally: a wrong address can never keep
+#        NOVA out.  The entry gate is disabled on GX9 for the same reason; the 1 s DISP. hold in
+#        nova_task still works once the probe has verified the word.
+#    The v3 candidate 0x621933C is NOT used.  Disassembly (reports/boot-blockers.md 3.2) shows the
+#    same-offset match is a false alignment: 0x621933C is the key_scan-internal struct, the twin
+#    of GX80 0x1FC89D8 (= ST_KS + 0x11C); the caller of key_scan actually passes 0x062191A8, the
+#    twin of ST_KS, and key_scan stores the 32-bit mask at [0x062191A8] (0x41B59F0: str r1,[r4]).
+#    A _Static_assert pins that the candidate is not 0x621933C.
+#
+# 2) fw.c monitor block / USB mailbox: the payload zeroed 0x3F140..0x3F1C0 and wrote the 'DOOM'
+#    marker at 0x3F140 (mailbox struct at 0x3F180) -- the GX80 loader block.  A GX9 payload
+#    writing 0x3F140 either faults (unmapped low RAM) or corrupts 128 B of unknown RAM; it is
+#    paid on the first entry of every card boot (nova_standalone).  Mechanical GX9 derivation:
+#      loader slot      0x03E9F000  = GX9 program base 0x03E80000 + 0x1F000 (reports/loader-hook.md 2.3)
+#      loader_status    0x03E9F100  = slot + 0x100 (port/gx9/loader_gx9.S; same relation as GX80
+#                                    0x3F000 -> 0x3F100; recorded by patches 31/32)
+#      monitor block    0x03E9F140  = loader_status + 0x40 (the GX80 relation 0x3F100 -> 0x3F140)
+#      USB mailbox      0x03E9F180  = block + 0x40 (the GX80 layout 0x3F140 -> 0x3F180)
+#    The 0x80-byte block sits inside the loader slot's 4 KiB FF hole (03_program.bin file offset
+#    0x1F000..0x20000 is FF on GX9 and GX80) and after the 288-byte loader stub (0x03E9F000..
+#    0x03E9F120), so it neither overwrites the running loader nor any image byte.  _Static_asserts
+#    pin the +0x40 relations, the GX9 values and the FF-hole bound.  NOT proven on hardware: that
+#    0x03E9F000 is writable RAM at run time (the same assumption every GX9 loader patch already
+#    makes) and that a GX9 PC tool will use this block.
+#
+# Evidence: reports/boot-blockers.md (semantics, disassembly, evidence chain, hardware steps).
+# Prerequisites: 30-fwid-gx9.patch (FWID_GX9_ID), 31-unhook-gx9.patch / 32-fwdisp-gx9.patch
+# (the loader geometry this patch cites).  Apply with:  cd <tree> && patch -p1 < .../34-boot-blockers.patch
+diff --git a/src/fw.c b/src/fw.c
+--- a/src/fw.c
++++ b/src/fw.c
+@@ -413,7 +413,32 @@
+ }
+ /* ---- USB mailbox (same protocol as the SD monitor, so live/mon.py and memtool.py keep working when NOVA runs alone) ---- */
+ typedef struct { u32 req, done, cmd, a[4], ret; } mailbox;
+-#define MB ((volatile mailbox *)0x3f180)
++/* Monitor block (PC-tool mailbox) geometry.  GX80: loader_status 0x3F100 + 0x40 = block 0x3F140,
++ * mailbox at block + 0x40 = 0x3F180; the whole 0x80-byte block is cleared and gets the 'DOOM'
++ * marker (reports/nova-port-spec.md 4.2).  GX9: the loader slot is 0x03E9F000 (program base
++ * 0x03E80000 + 0x1F000, reports/loader-hook.md 2.3) and loader_status is slot + 0x100 =
++ * 0x03E9F100 (port/gx9/loader_gx9.S; the same +0x100 relation used by patches 31/32), so the
++ * same +0x40 relation gives block 0x03E9F140 and mailbox 0x03E9F180.  The block stays inside the
++ * slot's 4 KiB FF hole (03_program.bin file offset 0x1F000..0x20000 is FF on GX9 and GX80) and
++ * clear of the 288-byte loader stub (code to +0x100, loader_status to +0x120).
++ * Evidence chain: reports/boot-blockers.md 2. */
++#if NOVA_FW == FWID_GX9_ID
++#define MB_LOADER_STATUS 0x03e9f100u
++#define MB_BLOCK         0x03e9f140u
++#else
++#define MB_LOADER_STATUS 0x003f100u
++#define MB_BLOCK         0x003f140u
++#endif
++#define MB_BLOCK_END     (MB_BLOCK + 0x80u)
++#define MB_ADDR          (MB_BLOCK + 0x40u)
++#define MB ((volatile mailbox *)MB_ADDR)
++_Static_assert(MB_BLOCK == MB_LOADER_STATUS + 0x40u, "monitor block = loader_status + 0x40 (GX80 relation)");
++_Static_assert(MB_ADDR == MB_BLOCK + 0x40u, "mailbox = monitor block + 0x40 (GX80 layout)");
++_Static_assert(MB_BLOCK >= MB_LOADER_STATUS + 0x20u, "monitor block must not overlap loader_status");
++#if NOVA_FW == FWID_GX9_ID
++_Static_assert(MB_BLOCK == 0x03e9f140u && MB_ADDR == 0x03e9f180u, "GX9 monitor block / mailbox address");
++_Static_assert(MB_BLOCK_END <= 0x03ea0000u, "monitor block must stay inside the 4 KiB loader slot FF hole");
++#endif
+ int nova_standalone;                       /* set when NOVA is the GX80LDR.BIN payload itself: it then owns the mailbox */
+ static void mailbox_service(void)
+ {
+@@ -476,21 +501,74 @@
+     if (first) feat_boot_apply();                                        /* settings from NOVA.CFG (feat.c: what is and is not re-applied) */
+     boot_progress(3); boot_led(NB_RUNNING);                             /* done: "NOVA ready" chip, LED on for 0.6 s */
+ }
++/* ---- safe start: the raw key-scan word (reports/boot-blockers.md 3) --------------------------
++ * GX80: ST_KS = 0x01FC88BC (gx80_state.h).  key_scan 0x164F7A stores the 32-bit mask at [arg+0]
++ * (0x16503A: str r1,[r4]) and the accessor 0x1651B2 passes 0x1FC88BC to it; NOVA reads ks[0] in
++ * its key hook and the same word at the two boot sites.
++ * GX9: the same BL site is 0x41B5C12 (bl 0x41B58A6, symbol_map "key_scan", high) and the caller's
++ * r0 literal is 0x062191A8; key_scan 0x41B58A6 stores the 32-bit mask at [r4] (0x41B59F0).
++ * That address is still candidate-level: there is no RAM readback (out/ram_reads has no
++ * 0x06219000 block).  It is therefore never trusted as a constant: key_word_probe() first proves
++ * that a periodic writer owns the word and that the writer writes a key-mask shape.  Any doubt
++ * disables safe start (NOVA boots normally) instead of gating the boot on a value read from the
++ * wrong address.  The v3 candidate 0x621933C is NOT used: disassembly shows it is the
++ * key_scan-internal struct (twin of GX80 0x1FC89D8 = ST_KS + 0x11C), not the key word
++ * (reports/boot-blockers.md 3.2). */
++#if NOVA_FW == FWID_GX9_ID
++#define KEY_WORD_GX9    0x062191a8u        /* candidate: caller's r0 literal at 0x41B5F04 */
++#define KEY_PROBE_BAD   0x80000000u        /* outside every K_* mask: harmless while the probe holds it */
++#define KEY_PROBE_TRIES 4                  /* the key task may start after the loader: retry in the wait loop */
++static u32 nova_key_word;                  /* 0 = no verified address -> safe start disabled */
++static u32 key_probe_last; static u8 key_probe_tries;
++static int key_mask_shape_ok(u32 v) { return !(v & 0x80000000u) && !(v & ~0x0008bdfbu); }
++/* the address when a periodic writer replaced the sentinel with a key-mask shape, else 0 */
++static u32 key_word_probe(u32 a)
++{
++    volatile u32 *p = (volatile u32 *)a;   /* mapped at run time: the firmware itself passes this literal to key_scan */
++    u32 v0 = *p;
++    *p = KEY_PROBE_BAD;
++    for (int i = 0; i < 5; i++) dly_tsk(4);        /* >= 20 ms: two key-scan periods (~10 ms each) */
++    u32 v1 = *p;
++    if (v1 == KEY_PROBE_BAD) { *p = v0; return 0; } /* no periodic writer -> not the key word */
++    dly_tsk(4);
++    u32 v2 = *p;
++    if (!key_mask_shape_ok(v1) || !key_mask_shape_ok(v2)) return 0;
++    return a;                                      /* the writer owns it and writes key masks */
++}
++_Static_assert(KEY_WORD_GX9 >= 0x05000000u && KEY_WORD_GX9 < 0x06500000u, "GX9 key-word candidate outside the RAM window");
++_Static_assert(KEY_WORD_GX9 != 0x0621933cu, "0x621933C is the key_scan-internal struct, not ST_KS");
++#endif
+ static void nova_task(u32 exinf)
+ {
+     int first = (int)exinf;
++#if NOVA_FW == FWID_GX9_ID
++    nova_boot.flags &= ~3u;                /* 0 = not verified yet, 1 = verified, 2 = disabled (diag) */
++#endif
+     nova_boot.stage = NB_WAIT; nova_boot.t_task = sys_ticks(); boot_led(NB_WAIT);
+     u32 stable_since = 0, disp_since = 0;
+     for (;;) {                                                           /* 1. wait for the firmware */
+         S.loops++; S.heartbeat = 0; mailbox_service(); nova_boot.polls++;
+         u32 t = sys_ticks();
++#if NOVA_FW == FWID_GX9_ID
++        /* the loader may run before the firmware's key task: retry a few times during the wait, then disable. */
++        if (!nova_key_word && key_probe_tries < KEY_PROBE_TRIES && (!key_probe_last || t - key_probe_last >= 120u)) {
++            key_probe_last = t ? t : 1; key_probe_tries++;
++            nova_key_word = key_word_probe(KEY_WORD_GX9);
++            nova_boot.flags = (nova_boot.flags & ~3u) | (nova_key_word ? 1u : (key_probe_tries >= KEY_PROBE_TRIES ? 2u : 0u));
++        }
++        S.raw_keys_boot = nova_key_word ? p_peek32(nova_key_word) : 0;   /* safe start: only a probed address is read */
++#else
+         S.raw_keys_boot = p_peek32(0x01fc88bc);                          /* safe start: DISP. held for 1 s while NOVA waits */
++#endif
+         if (S.raw_keys_boot & K_DISP) { if (!disp_since) disp_since = t ? t : 1; if (t - disp_since >= 1000) { nova_boot.safe = 1; nova_boot.stage = NB_SAFE; boot_led(NB_SAFE); break; } }
+         else disp_since = 0;
+         if (fw_ready()) { if (!stable_since) stable_since = t ? t : 1; if (t - stable_since >= READY_STABLE_MS) break; }
+         else stable_since = 0;
+         boot_led_tick(t); dly_tsk(20);
+     }
++#if NOVA_FW == FWID_GX9_ID
++    if (!nova_key_word) nova_boot.flags = (nova_boot.flags & ~3u) | 2u;   /* loop ended (e.g. fw ready) without a verified word */
++#endif
+     nova_boot.t_lv = sys_ticks();
+     if (nova_boot.stage != NB_SAFE) {
+         int mk = first ? boot_marker() : 0;
+@@ -599,8 +677,14 @@
+     int fresh = nova_loadmark == 0x44414f4cu; nova_loadmark = 0;
+     if (task_alive()) return 1;                                         /* card re-inserted: the loader copied the file again;
+                                                                            live .data / BSS sit outside the file image (nova.ld) */
++#if NOVA_FW == FWID_GX9_ID
++    /* GX9: the key-scan word address is candidate-level (reports/boot-blockers.md 3).  Gating the boot on it
++     * before nova_task's key_word_probe() would let a wrong address stop NOVA for good (-100 on every boot);
++     * the 1 s DISP. hold is still honoured by nova_task once the probe has verified the word. */
++#else
+     if ((*(volatile u32 *)0x01fc88bc) & K_DISP) return -100;            /* safe start: hold DISP. while the card mounts (also checked
+                                                                            later, while NOVA waits for the camera: see nova_task) */
++#endif
+     int first = fresh || S.magic != MAGIC;
+     int fw = fwid_detect();                                             /* port13: built for NOVA_FW; anything else -> inert */
+     /* b18: power-switch restart: RAM (and every patch of the previous NOVA instance) survived, its task did not. Put the
+@@ -613,7 +697,7 @@
+         for (u32 *p = __bss_start; p < __bss_end; p++) *p = 0;          /* word-wise: ~0.5 ms */
+         for (u32 *p = __data_start, *q = __data_load; p < __data_end; ) *p++ = *q++;
+         extern const u32 nova_is_payload; nova_standalone = (int)nova_is_payload;
+-        if (nova_standalone) { for (volatile u32 *q = (volatile u32 *)0x3f140; q < (volatile u32 *)0x3f1c0; q++) *q = 0; *(volatile u32 *)0x3f140 = 0x4d4f4f44u; }
++        if (nova_standalone) { for (volatile u32 *q = (volatile u32 *)MB_BLOCK; q < (volatile u32 *)MB_BLOCK_END; q++) *q = 0; *(volatile u32 *)MB_BLOCK = 0x4d4f4f44u; }
+         S.magic = MAGIC; S.version = 2;
+     }
+     nova_boot.magic = 0x544f4f42u; nova_boot.stage = NB_ENTRY; nova_boot.t_entry = sys_ticks();

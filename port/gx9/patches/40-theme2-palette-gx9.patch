@@ -1,0 +1,44 @@
+# NOVA GX9 -- 40-theme2-palette-gx9: the four palette-0 stock values that GX9 V1.5 changed.
+#
+# theme2.c's palette-0 part (T2_F_PALETTE) is fail-closed: every write is preceded by
+#     if (p_peek32(addr) != expect) return -1;      (jpoke(), src/theme2.c:33)
+# and every entry carries the GX80 V1.2 "stock" word it expects to find.  In GX9 V1.5 four of the
+# thirteen entries were rewritten by Panasonic: gold 0xffedc414 -> blue 0xffffb316 (alphas kept).
+# With the GX80 expectations the four entries never match, so jpoke() returns -1 and
+# apply_palette() does `if (rc == -1) continue;` -- the entry is skipped, the rest of the palette is
+# applied, and theme2_apply() still reports success.  Silent hole, not a loud failure (this corrects
+# the T59 wording; the *loud* gate on this path is fw_ok(), see 41-theme2-fwok-pal-gx9.patch).
+#
+# Evidence (out/gx9_dec/03_program.bin, runtime base 0x03e80000; identical to the numbers in
+# reports/lvm-4k.md 6.2, re-read for this patch):
+#     index    6 @0x0467b8a4 : 0xffffb316   (GX80 0xffedc414)
+#     index  248 @0x0467bc6c : 0x80ffb316   (GX80 0x80edc414)
+#     index  254 @0x0467bc84 : 0xffffb316   (GX80 0xffedc414)
+#     index  284 @0x0467bcfc : 0xe6ffb316   (GX80 0xe6edc414)
+#   descriptor 0x0467be4c = {0, 0x0467b88c, 0x170, 0}; indices 0..302 are index-identical to GX80,
+#   so the remaining 9 entries keep their GX80 stock words.
+#
+# The S9 target values are NOVA's design and are unchanged: only the "expect" column moves.
+#
+# Target: a rewritten GX9 tree (build/gx9/tree*).  Apply with:  patch -p1 < 40-theme2-palette-gx9.patch
+# The same four lines exist unchanged in repo/developer/src/theme2.c; this patch is deliberately NOT
+# applied there (repo/ is read-only for this work, and the GX80 build must keep its GX80 stock words).
+#
+diff --git a/src/theme2.c b/src/theme2.c
+--- a/src/theme2.c
++++ b/src/theme2.c
+@@ -60,10 +60,10 @@
+     { 132, 0, 0xffff00ffu, 0xffb4b4b4u },  /* NEW: S9 value text (dimmer)                                      */
+     { 133, 0, 0xffff00ffu, 0xff6e6e6eu },  /* NEW: disabled text                                               */
+     { 134, 0, 0xffff00ffu, 0xff5a4a00u },  /* NEW: disabled text on the selection bar                          */
+-    {   6, 0, 0xffedc414u, 0xffffc400u },  /* gold highlight text -> S9 yellow                          LIKELY  */
+-    { 254, 0, 0xffedc414u, 0xffffc400u },
+-    { 248, 0, 0x80edc414u, 0x80ffc400u },
+-    { 284, 0, 0xe6edc414u, 0xe6ffc400u },
++    {   6, 0, 0xffffb316u, 0xffffc400u },  /* GX9 stock is blue 0xffffb316 (GX80 v1.2: gold 0xffedc414) -> S9 yellow */
++    { 254, 0, 0xffffb316u, 0xffffc400u },
++    { 248, 0, 0x80ffb316u, 0x80ffc400u },
++    { 284, 0, 0xe6ffb316u, 0xe6ffc400u },
+     { 269, 0, 0xff262521u, 0xff000000u },  /* menu tab column / panel colour of theme 2 (0x9f0ada: 0x10b+theme) */
+     { 267, 0, 0xff0d0d0du, 0xff000000u },  /* panel colour theme 0                                     LIKELY  */
+     { 268, 0, 0xff131418u, 0xff000000u },  /* panel colour theme 1                                     LIKELY  */

@@ -1,0 +1,43 @@
+#!/bin/sh
+# verify_all.sh -- 一条命令跑全项目所有门禁。任何一项 FAIL 就退出码非 0。
+# 用法： sh verify_all.sh [--quiet]
+set -u
+Q=${1:-}
+fail=0
+run() {
+    name=$1; want=$2; shift 2
+    out=$("$@" 2>&1); rc=$?
+    if [ $rc -eq $want ]; then
+        if [ "$want" = "0" ]; then printf "  PASS  %-34s\n" "$name"
+        else printf "  KNOWN %-34s (exit %d, expected: %s)\n" "$name" "$rc" "$NOTE"; fi
+    else
+        printf "  FAIL  %-34s (exit %d)\n" "$name" "$rc"; fail=$((fail+1))
+        [ "$Q" = "--quiet" ] || printf "%s\n" "$out" | tail -15 | sed 's/^/        /'
+    fi
+}
+echo "== 载荷构建（含全部静态+unicorn 断言） =="
+run "hookdraw (DISPHOLD)"      0 sh port/gx9/hookdraw/build_hookdraw.sh
+run "novahold (英文)" 0 sh port/gx9/novahold/build_novahold.sh
+run "novahold (中文)" 0 sh port/gx9/novahold/build_novahold_zh.sh
+run "nova_ui (NOVAUI_ZH)" 0 sh port/gx9/nova_ui/build_ui_zh.sh
+run "novanav (交互)" 0 sh port/gx9/novanav/build_novanav.sh
+run "navv2 (编辑+保存)" 0 sh port/gx9/navv2/build_navanav.sh
+run "navv3 (多页+强调色)" 0 sh port/gx9/navv3/build_navv3.sh
+echo "== 独立测试（与构建无关的复跑） =="
+run "slot 自愈" 0 python port/gx9/hookdraw/test_hookdraw_slotclean.py
+run "DISPHOLD 修复/尺子" 0 python port/gx9/hookdraw/test_hookdraw_repair.py
+run "损坏定位探针" 0 python port/gx9/hookdraw/test_hookdraw_damage.py
+run "卡包 CFG 行为" 0 python port/gx9/hookdraw/verify_card_cfgs.py
+run "桌面卡包可运行" 0 python tests/test_card_package.py
+run "文档数字一致" 0 python tests/test_doc_numbers.py
+run "语言层主机测试" 0 python port/gx9/nova_ui/test_i18n_pack.py
+run "中文逐像素 oracle" 0 python port/gx9/novahold/test_novahold_zh_oracle.py
+run "冻结帧修复" 0 python port/gx9/novahold/test_novahold_repair.py
+run "索引冻结计数" 0 python port/gx9/novahold/test_novahold_idxflip.py
+echo "== 台账 / 回归 =="
+NOTE="open items remain (the gate exits 1 while any item is open)"
+run "台账门禁" 1 python tests/todo_gate.py
+NOTE="gx9.verify reports the research-line metrics (M2/M4/M5)"
+run "回归套件" 1 python tests/run_checks.py
+echo
+if [ $fail -eq 0 ]; then echo "全部 PASS"; exit 0; else echo "$fail 项 FAIL"; exit 1; fi

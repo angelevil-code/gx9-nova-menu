@@ -1,0 +1,123 @@
+# NOVA GX9 -- 32-fwdisp-gx9: let the card dispatcher accept DC-GX9 V1.5 (fw=15).
+#
+# Before: fwid_detect() (patch 30) returns 15 on a GX9, but fwdisp_entry() rejects anything
+# other than 12/13 with -199, prepares the GX80 file API (FWID_FS_V12/V13) and the GX80 stub
+# slot 0x0090FF00 / payload 0x800000.  On a GX9 that makes the whole SD-card path dead.
+#
+# After (selected by NOVA_FW == FWID_GX9_ID, i.e. the GX9 tree; a GX80 build keeps the
+# upstream code path):
+#   fw == 15 accepted;  file API  fs_open 0x04209A2C / fs_read 0x04209BEA / fs_close 0x04209BDC
+#   dispatcher stub  0x00B1EF00  (out/gx9_memplan.json layout.stub: above journal
+#                                 0x00B1D800..0x00B1EF00, below slot_end 0x00B33000)
+#   payload          0x00A13000, entry 0x00A13009 (GXLD +8, Thumb), card file a:\\NOVA15.BIN
+#   loader geometry  0x03E9F000 slot / 0x03E9F100 loader_status: recorded and asserted, NOT
+#                    used as the stub address.  The 288-byte loader (port/gx9/loader_gx9.S) is
+#                    still executing when the dispatcher runs; after `blx <payload>` it must
+#                    still run 0x03E9F056..0x03E9F062 and read its pool 0x03E9F064..0x03E9F097,
+#                    so writing the stub over the slot would destroy that return path.
+#   _Static_asserts pin: stub+params <= slot_end, stub outside the loader's 1 MiB payload
+#                    window, stub not overlapping the loader stub.
+#
+# One card = GX9LDR.BIN (this dispatcher, must be linked at 0x00A13000) + NOVA15.BIN.
+# The linker base lives in fwdisp.ld, not src/: reports/fwdisp-gx9.md 5 has the one-line change
+# (and the verified GX9 link script used to check the binary in this task).
+#
+# Prerequisite: 30-fwid-gx9.patch (FWID_GX9_ID).  33-tcb-gx9.patch is the other half.
+# Evidence: reports/fwdisp-gx9.md, reports/loader-hook.md, reports/loader-stub.md,
+#           out/gx9_memplan.json, out/equivalents.json, port/gx9/sdk/gx9.h.
+#
+# Apply to a rewritten GX9 tree:  cd build/gx9/tree_disp && patch -p1 < .../32-fwdisp-gx9.patch
+diff --git a/src/fwdisp.c b/src/fwdisp.c
+index ef6e79d..23c53b8 100644
+--- a/src/fwdisp.c
++++ b/src/fwdisp.c
+@@ -18,13 +18,54 @@
+  * RAM and therefore every patch survive, NOVA's task does not).
+  * If the matching NOVA file is missing, the stub returns before anything was overwritten except 0x800000.. by a failed
+  * read (nothing is called then).  Version-independent file: port13 never rewrites it. */
++/* ---- DC-GX9 V1.5 (this tree): same dispatcher, GX9 geometry -------------------------------
++ * GX9 SD-boot chain (reports/loader-hook.md, reports/loader-stub.md, out/gx9_memplan.json):
++ *   installer hook 0x0407D030 -> loader stub 0x03E9F000 (port/gx9/loader_gx9.S; loader_status
++ *   0x03E9F100) -> reads a:\GX9LDR.BIN to 0x00A13000 and enters +9 -> THIS dispatcher, linked at
++ *   0x00A13000 -> copies the stub below to 0x00B1EF00 -> the stub reads a:\NOVA15.BIN to
++ *   0x00A13000 and enters +9 -> nova_entry (fw.c).
++ * The GX9 dispatcher is model-specific: fwid_detect() reads the GX9 vector (fwid.h, NOVA_FW 15);
++ * the GX80 12/13 vectors are never read on a GX9 (0xa0080 is not mapped there).  A GX9 card
++ * therefore carries GX9LDR.BIN + NOVA15.BIN; one dispatcher binary cannot serve both families.
++ *
++ * Why the dispatch stub does NOT go into the loader slot 0x03E9F000:
++ *   that slot holds the 288-byte loader (0x03E9F000..0x03E9F120), which is *executing* when this
++ *   dispatcher is entered and still needs its epilogue after `blx <payload>` (str r0,[r4,#8],
++ *   add sp, pop, ldr.w pc at 0x03E9F056..0x03E9F062, plus its literal pool 0x03E9F064..0x03E9F097)
++ *   `blx <payload>` returns; copying a 0xF0-byte stub over it would destroy that return path.
++ *   The memplan reserves 0x00B1EF00 for the dispatch stub - above the journal
++ *   (0x00B1D800..0x00B1EF00) and below slot_end 0x00B33000; NOVA's image ends at <=0x00B07BAC. */
+ #include "fwid.h"
+ #include "unhook.h"                                /* b18: warm restart (power switch keeps RAM) */
+ typedef unsigned int u32;
+ typedef struct { u32 fs_open, fs_read, fs_close, dst, max, entry, arg, magic; char path[16]; } disp_par;
++#if NOVA_FW == FWID_GX9_ID
++#define FWDISP_GX9 1
++#endif
++#ifdef FWDISP_GX9
++#define STUB_AT            0x00b1ef00u        /* out/gx9_memplan.json layout.stub */
++#define GX9_PAYLOAD_BASE   0x00a13000u        /* layout.payload_base */
++#define GX9_PAYLOAD_ENTRY  0x00a13009u        /* GXLD header +0/+4, entry +8, Thumb bit */
++#define GX9_PAYLOAD_PATH   "a:\\NOVA15.BIN"   /* card file name: our convention, not a firmware fact */
++#define GX9_LOADER_SLOT    0x03e9f000u        /* the installer's loader slot (not ours) */
++#define GX9_LOADER_STATUS  0x03e9f100u        /* its loader_status block (not ours) */
++#define GX9_SLOT_END       0x00b33000u
++#else
+ #define STUB_AT 0x0090ff00u                 /* b25: stub (<= 0xc0) + parameters at +0xc0, up to 0x90fff0 (b18-b24: 0x90f800 / +0x400;
+                                                the warm-restart journal now runs up to 0x90ff00, unhook.h) */
++#endif
+ #define PAR_OFF 0xc0u
++#ifdef FWDISP_GX9
++/* stub (<=0xc0) + disp_par (0x30) must fit the slot, must not land in the payload window and
++ * must not overwrite the loader stub that is still on the stack when this runs */
++_Static_assert(STUB_AT + PAR_OFF + 0x30u <= GX9_SLOT_END, "dispatch stub crosses memplan slot_end 0xB33000");
++_Static_assert(STUB_AT >= GX9_PAYLOAD_BASE + 0x100000u, "dispatch stub inside the loader's 1 MiB payload window");
++_Static_assert(STUB_AT + 0x100u <= GX9_LOADER_SLOT || STUB_AT >= GX9_LOADER_SLOT + 0x120u, "dispatch stub overwrites the running loader stub");
++/* GX9 file API: the same three calls port/gx9/loader_gx9.S uses (port/gx9/sdk/gx9.h;
++ * out/equivalents.json: fs_read 0x04209BEA exact 62 B, fs_close 0x04209BDC exact 14 B,
++ * fs_open 0x04209A2C 0.867 structural). */
++static const u32 FWID_FS_GX9[3] = { 0x04209a2cu, 0x04209beau, 0x04209bdcu };
++#endif
+ extern const char fwdisp_stub_start[], fwdisp_stub_end[];
+ /* the stub: r0 = disp_par *.  Position independent (no literal pool, no absolute address). */
+ __attribute__((naked, section(".text.stub"))) void fwdisp_stub(void)
+@@ -67,21 +108,32 @@ static void cache_sync(u32 a, u32 n)
+ __attribute__((section(".text.entry"))) int fwdisp_entry(void *arg)
+ {
+     int fw = fwid_detect();
++#ifdef FWDISP_GX9
++    if (fw != FWID_GX9_ID) return -199;                                /* unknown firmware: stay out */
++#else
+     if (fw != 12 && fw != 13) return -199;                             /* unknown firmware: stay out */
++#endif
+     if (uh_run(fw) < 0) return 1;                  /* b20: a journalled NOVA task is alive (card re-inserted / swapped while NOVA
+                                                       runs): load NOTHING (b18 re-read the payload over the running image;
+                                                       a different build on a swapped card would have crashed the camera) */
+     /* b18: undo every hook of the previous NOVA while its code is still intact
+                                                       (the loader only overwrote 0x800000.. with this file); no-op while a
+                                                       journalled NOVA task is alive (card re-inserted), see unhook.h */
++#ifdef FWDISP_GX9
++    const u32 *fs = FWID_FS_GX9;
++    u32 dst = GX9_PAYLOAD_BASE, ent = GX9_PAYLOAD_ENTRY;
++    const char *name = GX9_PAYLOAD_PATH;
++#else
+     const u32 *fs = fw == 12 ? FWID_FS_V12 : FWID_FS_V13;
++    u32 dst = 0x800000u, ent = 0x800009u;
++    const char *name = fw == 12 ? "a:\\NOVA12.BIN" : "a:\\NOVA13.BIN";
++#endif
+     u32 n = (u32)(fwdisp_stub_end - fwdisp_stub_start);
+     volatile char *d = (volatile char *)STUB_AT; const char *s = fwdisp_stub_start;
+     for (u32 i = 0; i < n; i++) d[i] = s[i];
+     disp_par *p = (disp_par *)(STUB_AT + PAR_OFF);
+     p->fs_open = fs[0] | 1; p->fs_read = fs[1] | 1; p->fs_close = fs[2] | 1;
+-    p->dst = 0x800000u; p->max = 0x100000u; p->entry = 0x800009u; p->arg = (u32)arg; p->magic = 0x444c5847u;
+-    const char *name = fw == 12 ? "a:\\NOVA12.BIN" : "a:\\NOVA13.BIN";
++    p->dst = dst; p->max = 0x100000u; p->entry = ent; p->arg = (u32)arg; p->magic = 0x444c5847u;
+     for (int i = 0; i < 16; i++) { p->path[i] = name[i]; if (!name[i]) break; }
+     cache_sync(STUB_AT, PAR_OFF + sizeof *p);
+     return ((int (*)(disp_par *))(STUB_AT | 1))(p);

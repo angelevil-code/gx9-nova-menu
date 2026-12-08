@@ -1,0 +1,18 @@
+# 构建产物（用 verify_all.sh 重建）
+*.o
+*.elf
+*.su
+*.pyc
+__pycache__/
+out/
+build/
+
+# 绝不入库
+secrets/
+fw/
+*.BIN.bak
+gh_cookies.json
+
+# 系统
+Thumbs.db
+.DS_Store

@@ -1,0 +1,18 @@
+payload=NOVA-GX9 NOVAHOLD_ZH -- freeze the exchange + the CHINESE NOVA Interface page on the frozen frame
+merges=out/GX9LDR_DISPHOLD.BIN (hook/funnel 0x0480A442) + out/GX9LDR_NOVAUI.BIN (page)
+file=/d/deepseek-harness/default-workspace/nova-gx9/out/GX9LDR_NOVAHOLD_ZH.BIN
+size=196404
+sha256=7a5a43b395219da82485e4ebf07a384534bc8a0d4ffcb381b5fe81f03737aab5
+gfx_c_sha256=2456996961ad2f01d7a3b9b9d5dfbc007cc7aa81be046be5a4bb26b73a86b180
+assets_c_sha256=71a41f48c6fea5d90ac613aa77deb4b2a6c7798bd7f462d27820eecf287b5de7
+entry=0x00A13009 (GXLD +8, Thumb)
+hook_site=0x0480A442 (swap funnel; 40 4a 70 b5 unique in postboot1)
+stub_bytes=48 at 0x03E9F098 (104 B padding of the loader slot)
+_end=0x00a75d5c
+sizes= 195268	   1136	 207353	 403757	  6292d	out_zh/novahold_zh.elf
+framebuffer=the surface record's front, and ONLY the measured pair {0x09DB0800,0x09A2C800}
+config=a:\NOVAHOLD.CFG (fallback a:\HOOKDRAW.CFG)
+log=a:\NOVAHOLD.LOG
+i18n=port/gx9/nova_ui/i18n_pack.c reading a:\NOVALANG.BIN (no file = English, exactly the stub)
+render=once by default; RERENDER=N re-paints every Nth suppressed exchange
+built=2026-12-07T18:41:18Z

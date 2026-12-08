@@ -1,0 +1,117 @@
+# NOVA GX9 -- 30-fwid-gx9: merge the DC-GX9 V1.5 fingerprint into src/fwid.h.
+#
+# Keeps the upstream GX80 V12/V13 arrays and detect branch; adds FWID_GX9_ADDR /
+# FWID_GX9 (4 BL sites, port/gx9/fwid_gx9.h) and a GX9 detect branch.  FWID_MODEL
+# selects the model (15 = GX9, 12/13 = GX80); NOVA_FW is derived from it because
+# build.sh passes -DNOVA_FW=$FW and build-tree.sh still exports FW=12 for output
+# naming.  Evidence: reports/fwinteg.md, reports/tree-integrate.md.
+#
+# Apply to a rewritten GX9 tree:  cd build/gx9/tree_integ && patch -p1 < .../30-fwid-gx9.patch
+--- a/src/fwid.h
++++ b/src/fwid.h
+@@ -1,35 +1,91 @@
+-/* fwid.h -- which firmware is this camera running?  (port13, 21 Nov 2026)
++/* fwid.h -- which firmware is this camera running?  (port13 + GX9 port, Dec 2026)
+  *
+- * NOVA is built per firmware version (default v1.2; FW=13 ./build.sh -> v1.3, -DNOVA_FW=13). At start-up nova_entry
+- * reads four program words that differ between v1.2 and v1.3 and refuses to install anything when the camera's firmware
+- * is not the one this binary was built for (fw.c: NB_WRONGFW, inert task: PC mailbox only, no hook, no patch, no file,
+- * no firmware call except the kernel calls below, which are byte-identical in both versions).
++ * One header, two model families.  In both cases the camera's firmware identity is
++ * four program words read through the same two-halfword shape.
+  *
+- * The four sites are BL instructions in code that did not move between v1.2 and v1.3 (shift 0) whose callee moved, so
+- * the encoded word differs: v1.2 and v1.3 are told apart by the same reads, and any other version (v1.0, v1.1, a future
+- * one) matches neither -> inert. None of the sites is patched by NOVA or by the SD loader. Values checked against
+- * decrypted_v12/ and decrypted_v13/ and against the v1.2 RAM dump (port13/fwreloc.py, map/port-v13-feasibility.md).
++ * GX80 (upstream port13, 21 Nov 2026) -- unchanged arrays and detect branch below:
++ *   NOVA is built per firmware version (default v1.2; FW=13 ./build.sh -> v1.3).  At start-up
++ *   nova_entry reads four program words that differ between v1.2 and v1.3 and refuses to install
++ *   anything when the camera's firmware is not the one this binary was built for (fw.c:
++ *   NB_WRONGFW, inert task: PC mailbox only, no hook, no patch, no file, no firmware call except
++ *   the kernel calls below, which are byte-identical in both versions).
++ *   The four sites are BL instructions in code that did not move between v1.2 and v1.3 (shift 0)
++ *   whose callee moved, so the encoded word differs: v1.2 and v1.3 are told apart by the same
++ *   reads, and any other version (v1.0, v1.1, a future one) matches neither -> inert.  None of
++ *   the sites is patched by NOVA or by the SD loader.  Values checked against decrypted_v12/ and
++ *   decrypted_v13/ and against the v1.2 RAM dump (port13/fwreloc.py, map/port-v13-feasibility.md).
+  *
+- * THIS FILE IS VERSION-INDEPENDENT: port13/extract_addrs.py skips it, mkv13.py never rewrites it.
++ * GX9 (port/gx9/fwid_gx9.h, DC-GX9 firmware V1.5) -- added here:
++ *   The GX9 program is linked at 0x03E80000.  The four sites are Thumb-2 BL in four quartiles of
++ *   the GX9 code span (0x03E80000..0x042EB610); each 4-byte word occurs exactly once in the whole
++ *   GX9 plaintext and zero times in GX80 V1.3, and none is a NOVA hook site or the loader
++ *   hook/stub.  Evidence per site (address / word / BL target):
++ *     0x03f60030 0xfad2f0b4 bl 0x040145d8   0x0402842a 0xfe67f0be bl 0x040e70fc
++ *     0x041431b8 0xfd90f6dd bl 0x04020cdc   0x0425dde0 0xfa7bf7e5 bl 0x042432da
++ *   reports/fwinteg.md sections 2-3, out/fwid_gx9_evidence.tsv, port/gx9/test_fwid.py.
++ *
++ * MODEL SELECTION (the reason this merge is not just "replace the file")
++ *   FWID_MODEL is the firmware this binary installs on: 12, 13 or 15.  The GX9 tree defaults
++ *   to 15.  Upstream build.sh passes -DNOVA_FW=$FW, and port/gx9/build-tree.sh still exports the
++ *   upstream output-naming value FW=12; on a GX9 that value would select the GX80 sites (0xa0080
++ *   lies outside the GX9 program image) and NOVA would be inert forever or fault -- the exact bug
++ *   this merge closes.  NOVA_FW is therefore derived from FWID_MODEL, never from the build's
++ *   output flavour:
++ *       GX9 tree (default)        FWID_MODEL=15    GX9 vector
++ *       GX80 v1.2 build           -DFWID_MODEL=12  GX80 V12 vector
++ *       GX80 v1.3 build           -DFWID_MODEL=13  GX80 V13 vector
++ *   The GX80 arrays and the GX80 detect branch stay in the file, so one header still serves both
++ *   models; only the selected vector is ever read (reading the other model's sites can fault).
++ *
++ * THIS FILE IS VERSION-SPECIFIC for GX9 V1.5; any other GX9 image returns 0 (inert).
+  * Also used by the card dispatcher (fwdisp.c), which needs the file API of both versions. */
+ #pragma once
+-#ifndef NOVA_FW
+-#define NOVA_FW 12
++#ifndef FWID_MODEL
++#define FWID_MODEL 15                 /* this is the DC-GX9 tree */
+ #endif
++#ifdef NOVA_FW
++#undef NOVA_FW                        /* build.sh's -DNOVA_FW=$FW is the output flavour, not the model */
++#endif
++#define NOVA_FW FWID_MODEL
++#define FWID_GX9_ID 15
+ #define FWID_N 4
++#define FWID_GX9_N 4
++
++/* ---- GX80 v1.2 / v1.3 (upstream, unchanged) ---- */
+ static const unsigned int FWID_ADDR[FWID_N] = { 0x000a0080u, 0x000ac160u, 0x000d0208u, 0x000e2204u };
+ static const unsigned int FWID_V12[FWID_N]  = { 0xfc36f0b4u, 0xf939f209u, 0xfafff0e8u, 0xfa12f17bu };   /* bl 0x1548f0 / 0x2b53d6 / 0x1b880a / 0x25d62c */
+ static const unsigned int FWID_V13[FWID_N]  = { 0xfc32f0b4u, 0xf98ff209u, 0xfb45f0e8u, 0xfa54f17bu };   /* bl 0x1548e8 / 0x2b5482 / 0x1b8896 / 0x25d6b0 */
+-/* 12, 13, or 0 (unknown firmware) */
++
++/* ---- DC-GX9 V1.5 (port/gx9/fwid_gx9.h, generated by gen_fwid_gx9.py) ---- */
++static const unsigned int FWID_GX9_ADDR[FWID_GX9_N] = { 0x03f60030u, 0x0402842au, 0x041431b8u, 0x0425dde0u };
++static const unsigned int FWID_GX9[FWID_GX9_N]      = { 0xfad2f0b4u, 0xfe67f0beu, 0xfd90f6ddu, 0xfa7bf7e5u };
++
++/* the exact read shape of both vectors; a host test can substitute a memory model */
++#ifndef FWID_READ_WORD
++#define FWID_READ_WORD(a) (*(volatile const unsigned short *)(a) | ((unsigned int)*(volatile const unsigned short *)((a) + 2) << 16))
++#endif
++
++/* 15 (GX9 V1.5), 12 / 13 (GX80 v1.2 / v1.3), or 0 (unknown firmware -> inert) */
+ static inline int fwid_detect(void)
+ {
++#if NOVA_FW == FWID_GX9_ID
++    int m = 1;
++    for (int i = 0; i < FWID_GX9_N; i++) m &= FWID_READ_WORD(FWID_GX9_ADDR[i]) == FWID_GX9[i];
++    return m ? FWID_GX9_ID : 0;
++#else
+     int m12 = 1, m13 = 1;
+     for (int i = 0; i < FWID_N; i++) {
+-        unsigned int w = *(volatile const unsigned short *)FWID_ADDR[i] | ((unsigned int)*(volatile const unsigned short *)(FWID_ADDR[i] + 2) << 16);
++        unsigned int w = FWID_READ_WORD(FWID_ADDR[i]);
+         m12 &= w == FWID_V12[i]; m13 &= w == FWID_V13[i];
+     }
+     return m12 ? 12 : m13 ? 13 : 0;
++#endif
+ }
++/* explicit name used by port/gx9/test_fwid.py and the build overlay */
++static inline int fwid_detect_gx9(void) { return fwid_detect(); }
+ /* file API per version (fwdisp.c only): fs_open, fs_read, fs_close  (v1.3 = v1.2 + 0xd4, hash-matched functions) */
+ static const unsigned int FWID_FS_V12[3] = { 0x0031777cu, 0x00317888u, 0x0031787au };
+ static const unsigned int FWID_FS_V13[3] = { 0x00317850u, 0x0031795cu, 0x0031794eu };
++/* NOTE: GX9's file API (out/equivalents.json: fs_open/fs_read/fs_close) is a separate task line
++ * and is deliberately NOT invented here; fwdisp.c still rejects fw=15 (returns -199) until the
++ * GX9 dispatcher is specified.  The payload entry (fw.c) does not use FWID_FS_*. */

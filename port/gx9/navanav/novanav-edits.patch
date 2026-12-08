@@ -1,0 +1,254 @@
+--- ..\novanav\novanav.c
++++ navanav.c
+@@ -1,3 +1,27 @@
++/* navanav.c -- novanav.c (novahold's frozen page made interactive) plus the EDIT mode: SET locks
++ * the selected row and UP/DOWN cycle that row's value, SET confirms, BACK cancels; a value change
++ * repaints the row AND the preview card (the card shows the value list), while a selection move
++ * still repaints only the two rows.  Provenance: this file is port/gx9/novanav/novanav.c plus the
++ * EDIT section (search "EDIT mode"), and everything else -- the freeze, the stub, the fail-closed
++ * install ladder, the band renderer, the page, the log, the card contract, the key poll -- is that
++ * payload's code, unchanged.  With KEYADDR absent (or 0) the interaction section is not entered at
++ * all: no load, no branch into it, pixel-identical output (novahold's own three suites prove it).
++ * check_navanav.py rebuilds this file from novanav.c by applying the documented hunks and compares
++ * bytes, so "novanav + EDIT, nothing else" is a hash, not a promise.
++ *
++ * WHY TWO MODES (and not upstream's left/right change):
++ *   menu.c:569 changes an item with LEFT/RIGHT while UP/DOWN move the list, i.e. upstream needs two
++ *   axis pairs.  The GX9 payload has ONE measured direction pair (UP=0x08, DOWN=0x10) plus MENU/SET
++ *   (0x1000) and Fn2 (0x80), so the same two keys have to do both jobs.  SET latches which job they
++ *   do: NAV moves the selection, EDIT cycles the locked row's value.  BACK in EDIT cancels (the
++ *   value at SET is restored) and never releases the hold, so an operator cannot fall out of the
++ *   menu while cancelling; only a BACK in NAV runs novahold's release path.
++ *
++ * WHAT AN EDIT COSTS (measured by the test, reported in the log):
++ *   one value step recomposes the bands the edited row and the preview card cross and presents
++ *   exactly two rectangles (row: 12..480; card: 492..708).  It never touches the other rows, the
++ *   top bar, the hint row, the rail (x < 12) or the panel strip (x >= 720).
++ */
+ /* novanav.c -- NOVAHOLD's frozen page, made INTERACTIVE: one key word per suppressed exchange,
+  * decoded through card-configurable bit masks, moves the selection and repaints exactly the two
+  * rows a move touches.  Provenance: this file is port/gx9/novahold/novahold.c plus the interaction
+@@ -132,6 +156,22 @@
+ #define MAX_KEYADDR   0xFFFFFFFFu
+ #define MAX_SEL       15u
+ 
++/* ---- EDIT mode (navanav) ----
++ * Two modes, one key word.  NAV is novanav's selection move; SET latches the selected row and EDIT
++ * cycles its value with menu.c:123-131 change()'s arithmetic (a wrap, not a clamp: `% nch`).
++ * SET confirms, BACK cancels (the value read at SET is restored and repainted), and only a BACK in
++ * NAV releases the hold.  Mask 0 is still "this key does not exist", so a card can ship SET-less.
++ * The state is file-scope (not inside hstate) on purpose: the test reads nav_mode / nav_edit_row
++ * straight out of RAM, i.e. the live mode, not the log snapshot taken at install/release. */
++#define MODE_NAV      0
++#define MODE_EDIT     1
++int nav_mode;                                /* 0 = NAV, 1 = EDIT                                  */
++int nav_edit_row;                            /* the row SET locked; -1 outside EDIT                */
++int nav_edits;                               /* UP/DOWN steps in EDIT that changed a value          */
++int nav_fullval;                             /* value index of the last FULL page composition      */
++static int nav_edit_orig;                    /* the value at SET, restored by BACK (cancel)          */
++static int nav_editbands;                    /* bands those value repaints recomposed (log)          */
++
+ /* ---- the measured key word (2026-12-07, eight hardware dumps) ----
+  * 0x062191A8 is the first word of the firmware's key-scan structure.  It read 0 in five idle dumps;
+  * holding UP gave 0x08, DOWN 0x10, MENU/SET 0x1000 and AE-LOCK 0x400, and only +0x00/+0x01 of the
+@@ -221,6 +261,8 @@
+     u32 hook, frames, hold_ms, settle_ms, wait_ms, panel_w, probe, draw, intact, pattern, inv, rerender, repair, keys, file;
+     /* novanav: the key word, its five masks, and the row the page starts on */
+     u32 keyaddr, key_up, key_down, key_set, key_back, key_afae, sel0, keybad;
++    /* navanav: the four start values (the analogue of SEL=, and the full-page oracle knob) */
++    u32 val0, val1, val2, val3;
+ } cfg_t;
+ 
+ static hstate st;
+@@ -440,6 +482,7 @@
+ {
+     u32 band, h0 = 0;
+     st.fullsel = (u32)ui_selected_row();          /* which sel bands=/band0= belong to (log) */
++    nav_fullval = ui_value_get(ui_selected_row());/* ... and which value they belong to (log) */
+     for (band = 0; band < BANDS; band++)
+         if (compose_band(base, stride, band) && band == 0) h0 = st.hb[0];
+     return h0;
+@@ -514,17 +557,104 @@
+     if (st.composed) nav_redraw_rows(old, nw);
+ }
+ 
++/* ---- EDIT mode (navanav) ---------------------------------------------------------------------
++ * Entering EDIT paints nothing (the page does not change when the mode does -- the operator sees the
++ * first value step, and the log records mode=), so nav_redraw_edit below is the only new drawing. */
++
++/* Repaint the edited row AND the preview card, and not one pixel more.
++ * A value change moves the big value text, the highlight inside the 5-item list window and (for a
++ * long list) the window itself, all inside the card (ui.c:182-203), so the card must follow; the row
++ * shows the short value text (ui.c:177).  Both rectangles are presented separately: the 12 px gap
++ * between them (480..492) and everything else in the band is never written.  hb_osd is refreshed for
++ * every band we touch, otherwise the INTACT sampler would call our own repaint third-party damage. */
++static void nav_redraw_edit(int r)
++{
++    int ax, ay, aw, ah, px, py, pw, ph, b;
++    ui_row_box(r, &ax, &ay, &aw, &ah);
++    ui_preview_box(&px, &py, &pw, &ph);
++    for (b = 0; b < BANDS; b++) {
++        int dy = (int)b * BAND_H;
++        int rlo = ay > dy ? ay : dy;
++        int rhi = (ay + ah) < dy + BAND_H ? (ay + ah) : dy + BAND_H;
++        int plo = py > dy ? py : dy;
++        int phi = (py + ph) < dy + BAND_H ? (py + ph) : dy + BAND_H;
++        if (rhi <= rlo && phi <= plo) continue;
++        g_band(band_buf, dy, BAND_H);
++        ui_draw_row(r);                       /* same order as ui_draw_page(): rows, then the card */
++        ui_draw_preview();
++        if (rhi > rlo) present_rect(st.front, st.stride, ax, ax + aw, rlo, rhi, dy);
++        if (phi > plo) present_rect(st.front, st.stride, px, px + pw, plo, phi, dy);
++        if (cfg.intact) st.hb_osd[b] = hash_fb_band(st.front, st.stride, (u32)b);
++        nav_editbands++;
++    }
++}
++
++/* one value step: menu.c:127's `(*val + d + nch) % nch`, written as a wrap so no runtime division
++ * (and therefore no __aeabi_uidivmod) is linked in.  A row with no value list, or a step that lands
++ * on the same index, writes nothing and repaints nothing -- same rule as a clamped nav_move(). */
++static void nav_edit_step(int delta)
++{
++    int n = ui_value_count(nav_edit_row), old, nw;
++    if (n <= 1) return;
++    old = ui_value_get(nav_edit_row);
++    nw = old + delta;
++    if (nw < 0) nw = n - 1; else if (nw >= n) nw = 0;
++    if (nw == old) return;
++    ui_value_set(nav_edit_row, nw);
++    nav_edits++;
++    if (st.composed) nav_redraw_edit(nav_edit_row);
++}
++
++static void nav_enter_edit(void)
++{
++    if (nav_mode == MODE_EDIT) return;
++    nav_edit_row = ui_selected_row();
++    nav_edit_orig = ui_value_get(nav_edit_row);
++    nav_mode = MODE_EDIT;
++}
++
++static void nav_confirm_edit(void)
++{
++    nav_mode = MODE_NAV;
++    nav_edit_row = -1;
++}
++
++static void nav_cancel_edit(void)
++{
++    int r = nav_edit_row;
++    if (nav_mode != MODE_EDIT) return;
++    nav_mode = MODE_NAV;
++    nav_edit_row = -1;
++    if (r < 0 || ui_value_get(r) == nav_edit_orig) return;   /* nothing to put back */
++    ui_value_set(r, nav_edit_orig);
++    if (st.composed) nav_redraw_edit(r);       /* the card must show the value we went back to */
++}
++
++/* one direction step: the mode decides what the same physical key does */
++static void nav_step(int delta)
++{
++    if (nav_mode == MODE_EDIT) nav_edit_step(delta);
++    else nav_move(delta);
++}
++
+ /* Decode the press edges that hit a configured mask.  Returns 1 when the hold must be released
+- * (KEY_BACK) -- the caller then runs novahold's own release path.  SET and AF/AE are decoded and
+- * counted but do not change the page yet: editing an item's value repaints the preview card, which
+- * is out of this framework's scope (reports/novanav.md 6.2).  A mask of 0 is never an event, so a
+- * card can switch one key off without touching the others. */
++ * (KEY_BACK in NAV) -- the caller then runs novahold's own release path.  A mask of 0 is never an
++ * event, so a card can switch one key off without touching the others.  Order is novanav's: BACK
++ * first (the only release), then UP/DOWN, then SET, then AF/AE (counted, unused).  BACK in EDIT is
++ * a cancel, not a release: the operator asked to undo, not to leave the menu. */
+ static u32 nav_key(u32 press)
+ {
+-    if (cfg.key_back && (press & cfg.key_back)) { st.keyev++; return 1u; }
+-    if (cfg.key_up && (press & cfg.key_up)) { st.keyev++; nav_move(-1); }
+-    if (cfg.key_down && (press & cfg.key_down)) { st.keyev++; nav_move(1); }
+-    if (cfg.key_set && (press & cfg.key_set)) { st.keyev++; }
++    if (cfg.key_back && (press & cfg.key_back)) {
++        st.keyev++;
++        if (nav_mode == MODE_EDIT) { nav_cancel_edit(); return 0u; }
++        return 1u;
++    }
++    if (cfg.key_up && (press & cfg.key_up)) { st.keyev++; nav_step(-1); }
++    if (cfg.key_down && (press & cfg.key_down)) { st.keyev++; nav_step(1); }
++    if (cfg.key_set && (press & cfg.key_set)) {
++        st.keyev++;
++        if (nav_mode == MODE_EDIT) nav_confirm_edit(); else nav_enter_edit();
++    }
+     if (cfg.key_afae && (press & cfg.key_afae)) { st.keyev++; }   /* AF/AE: counted, unused */
+     return 0u;
+ }
+@@ -842,7 +972,7 @@
+     else { if (st.logged_entry) return; st.logged_entry = 1u; }
+ 
+     s.p = log; s.n = (u32)sizeof log - 1u;
+-    sb_s(&s, "NOVA-GX9 NOVANAV v1 gxld=0x"); sb_x8(&s, p_peek32(0x00A13000u + 4u));
++    sb_s(&s, "NOVA-GX9 NOVANAV-EDIT v1 gxld=0x"); sb_x8(&s, p_peek32(0x00A13000u + 4u));
+     sb_s(&s, " when="); sb_s(&s, final ? "final" : "install");
+     sb_s(&s, " verdict=");
+     if (st.verdict == V_HOOKED) { sb_s(&s, st.done ? "HOOKED-THEN-RELEASED" : "HOOKED"); }
+@@ -896,9 +1026,17 @@
+     sb_s(&s, " keys="); sb_d(&s, st.keyev);
+     sb_s(&s, " sel="); sb_d(&s, (u32)ui_selected_row());
+     sb_s(&s, " fullsel="); sb_d(&s, st.fullsel);
++    sb_s(&s, " fullval="); sb_d(&s, (u32)nav_fullval);
+     sb_s(&s, " keyreads="); sb_d(&s, st.keyreads);
+     sb_s(&s, " redraws="); sb_d(&s, st.redraws);
+     sb_s(&s, " navbands="); sb_d(&s, st.navbands);
++    /* navanav EDIT: the live mode, the value index of the selected row, and what editing cost.
++     * edits= counts value steps that were applied (a cancel puts the value back but is history, like
++     * keys=/redraws=); editbands= is how much of the page those steps recomposed. */
++    sb_s(&s, " mode="); sb_s(&s, nav_mode ? "EDIT" : "NAV");
++    sb_s(&s, " val="); sb_d(&s, (u32)ui_value_get(ui_selected_row()));
++    sb_s(&s, " edits="); sb_d(&s, (u32)nav_edits);
++    sb_s(&s, " editbands="); sb_d(&s, (u32)nav_editbands);
+     sb_s(&s, " m_up=0x"); sb_x8(&s, cfg.key_up);
+     sb_s(&s, " m_down=0x"); sb_x8(&s, cfg.key_down);
+     sb_s(&s, " m_set=0x"); sb_x8(&s, cfg.key_set);
+@@ -982,6 +1120,10 @@
+     cfg.key_up = DEF_KEY_UP; cfg.key_down = DEF_KEY_DOWN; cfg.key_set = DEF_KEY_SET;
+     cfg.key_back = DEF_KEY_BACK; cfg.key_afae = DEF_KEY_AFAE;
+     cfg.sel0 = 0u; cfg.keybad = 0u;
++    /* navanav: the values the page starts on are pages.c's defaults (ui.c:61), so an empty card
++     * shows exactly the novahold screenshot; VAL0..VAL3 are the CFG knobs, VALn unchanged from
++     * here is a no-op because ui.c already starts on these indices. */
++    cfg.val0 = 1u; cfg.val1 = 0u; cfg.val2 = 1u; cfg.val3 = 0u;
+ }
+ 
+ static u32 cfg_num(const char *buf, u32 i, u32 k, u32 lo, u32 hi, u32 *out)
+@@ -1051,6 +1193,14 @@
+             if (cfg_num(cfgbuf, i, k, 0u, 0xFFFFFFFFu, &cfg.key_afae)) { cfg.keys++; got = 1; }
+         } else if ((k = key_match(cfgbuf, i, "SEL")) != 0) {
+             if (cfg_num(cfgbuf, i, k, 0u, MAX_SEL, &cfg.sel0)) { cfg.keys++; got = 1; }
++        } else if ((k = key_match(cfgbuf, i, "VAL0")) != 0) {
++            if (cfg_num(cfgbuf, i, k, 0u, 19u, &cfg.val0)) { cfg.keys++; got = 1; }
++        } else if ((k = key_match(cfgbuf, i, "VAL1")) != 0) {
++            if (cfg_num(cfgbuf, i, k, 0u, 1u, &cfg.val1)) { cfg.keys++; got = 1; }
++        } else if ((k = key_match(cfgbuf, i, "VAL2")) != 0) {
++            if (cfg_num(cfgbuf, i, k, 0u, 1u, &cfg.val2)) { cfg.keys++; got = 1; }
++        } else if ((k = key_match(cfgbuf, i, "VAL3")) != 0) {
++            if (cfg_num(cfgbuf, i, k, 0u, 3u, &cfg.val3)) { cfg.keys++; got = 1; }
+         }
+         while (cfgbuf[i] && cfgbuf[i] != '\n') i++;
+         if (cfgbuf[i]) i++;
+@@ -1094,10 +1244,17 @@
+     rec_t r;
+     (void)status;
+     init_mem();
++    nav_edit_row = -1;                                       /* -1 = no row locked (init_mem zeroes it) */
+     st.magic = 0x4E564E56u;                                  /* "NVNV" (novahold: "NVHD") */
+     cfg_load();
+     key_setup();                                             /* validate + latch; 0 = no load ever */
+     if (cfg.sel0 && cfg.sel0 < (u32)ui_row_count()) ui_set_selected_row((int)cfg.sel0);
++    /* navanav: the start values (VAL0..VAL3).  Range-checked against each row's list, so a CFG that
++     * says VAL0=99 leaves the default in place instead of faking an index. */
++    if (cfg.val0 < (u32)ui_value_count(0)) ui_value_set(0, (int)cfg.val0);
++    if (cfg.val1 < (u32)ui_value_count(1)) ui_value_set(1, (int)cfg.val1);
++    if (cfg.val2 < (u32)ui_value_count(2)) ui_value_set(2, (int)cfg.val2);
++    if (cfg.val3 < (u32)ui_value_count(3)) ui_value_set(3, (int)cfg.val3);
+     dly_tsk(cfg.settle_ms);                                  /* let the firmware bring UI/scan-out up */
+ 
+     /* The payload runs from the card-mount callback, which is not ordered against display init, so

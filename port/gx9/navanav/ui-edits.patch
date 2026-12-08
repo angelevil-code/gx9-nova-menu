@@ -1,0 +1,114 @@
+--- ..\nova_ui\ui.c
++++ ui.c
+@@ -50,10 +50,19 @@
+ #define HINTS_BASE 467                  /* ui.c:34 HINTS_Y 444 + ui.c:101 +23 */
+ 
+ #define PAGE_CLOCK "21:07"              /* ui.c:69 would read p_state_text(5); not ported */
+-#define SEL       0                     /* the highlighted row: "Language" */
++
++/* novanav: SEL is runtime state now (novahold froze the screenshot at 0).  Upstream keeps the same
++ * field per page (menu.c:72 `frame.sel`) and its pages read it live; this is that field, one page
++ * deep.  Every drawing line below is unchanged -- only where SEL points changed. */
++int ui_nav_sel;                          /* .bss: 0 = "Language" (the row novahold highlighted) */
++#define SEL ui_nav_sel
+ 
+ /* ---- the page content: pages.c:226-242, one-for-one ---- */
+-static int v_lang = 1, v_style = 0, v_guide = 1, v_accent = 0;
++/* navanav EDIT: the four values are LIVE state.  Upstream keeps them in ordinary ints too (pages.c
++ * points every item->val at a config field) and menu.c:123-131 change() writes *item->val in place;
++ * novahold simply froze the screenshot at these defaults.  Non-static on purpose: the value index a
++ * row shows is then readable by name, exactly as ui_nav_sel is. */
++int v_lang = 1, v_style = 0, v_guide = 1, v_accent = 0;
+ 
+ /* i18n.c:24-33 LANGS[].ename -- English names, because this payload has no NOVALANG.BIN glyph
+  * packs (i18n.c loads them per language; non-ASCII names would fall back to '?' here). */
+@@ -162,6 +171,7 @@
+ {
+     const item *it = &PG.items[i];
+     int y = LIST_Y + i * ROW_H, cy = y + ROW_H / 2, base = cy + 8;
++    g_fill(LIST_X, y, LIST_W, ROW_H, U_BG);  /* novanav: a row is also drawn on its own (see ui_draw_row) */
+     if (i) g_fill(LIST_X + 20, y, LIST_W - 40, 1, U_LINE);
+     if (i == SEL) {
+         g_rrect(LIST_X, y + 2, LIST_W, ROW_H - 4, 12, U_ROW_SEL);       /* ui.c:118 */
+@@ -178,6 +188,11 @@
+ {
+     const item *it = &PG.items[SEL];
+     int cx = PV_X + PV_W / 2;
++    /* navanav: the card is also drawn on its own (ui_draw_preview) into a band buffer whose other
++     * pixels are a previous band's leftovers.  Filling the card's rectangle with the page background
++     * first makes the result identical to the same card inside a full ui_draw_page() -- the rrect
++     * itself only paints its rounded shape, so its four corners would otherwise keep stale pixels. */
++    g_fill(PV_X, PV_Y, PV_W, PV_H, U_BG);
+     g_rrect(PV_X, PV_Y, PV_W, PV_H, 16, U_ROW);                          /* menu.c:979 C_CARD */
+     if (it->icon >= 0) g_icon(icons_M, it->icon, cx - 14, PV_Y + 44, U_ACCENT);   /* menu.c:927 */
+     g_textb_c(&F_LG, cx, PV_Y + 112, value_of(it), U_TEXT, 0);           /* menu.c:930 */
+@@ -276,3 +291,69 @@
+     for (int i = 0; i < NTW; i++) n += (unsigned)g_text_w(TW[i].f, TW[i].s);
+     return n;
+ }
++
++/* ---- novanav: the row-level interface the interaction layer uses ------------------------------
++ * The framework must never repaint the page for a selection move (menu.c re-draws its whole list
++ * band by band; here two adjacent rows are 5 bands of a 10-band page, and the swap hook cannot afford the
++ * full page every press).  row(i) is the same function the page uses, so a row redrawn on its own
++ * is pixel-identical to that row in a full composition -- ui_nav_redraw() relies on exactly that.
++ */
++void ui_set_selected_row(int i) { if (i >= 0 && i < PG.n) SEL = i; }
++
++void ui_draw_row(int i) { if (i >= 0 && i < PG.n) row(i); }
++
++/* the exact pixel rectangle ui_draw_row(i) writes (no other row, no preview card, no hint row) */
++void ui_row_box(int i, int *x, int *y, int *w, int *h)
++{
++    if (x) *x = LIST_X;
++    if (y) *y = LIST_Y + i * ROW_H;
++    if (w) *w = LIST_W;
++    if (h) *h = ROW_H;
++}
++
++/* ---- navanav EDIT: the value and preview interface the SET/EDIT mode drives --------------------
++ * Upstream's page model keeps every value in *item->val (menu.h:8) and menu.c:123-131 change()
++ * cycles it with `(*val + d + nch) % nch` -- a wrap, not a clamp.  These are that arithmetic,
++ * addressed by row, plus the one drawing call a value change needs: a value change also repaints
++ * the preview card, because the card shows the item's value list and the list window follows the
++ * index (ui.c:182-203).  No layout, colour or text line is touched.
++ */
++int ui_value_count(int i)
++{
++    if (i < 0 || i >= PG.n) return 0;
++    const item *it = &PG.items[i];
++    return (it->type == IT_CHOICE && it->choices) ? it->nch : 0;
++}
++
++int ui_value_get(int i)
++{
++    int n = ui_value_count(i), v;
++    if (n <= 0 || !PG.items[i].val) return 0;
++    v = *PG.items[i].val;
++    if (v < 0 || v >= n) v = 0;                         /* menu.c:119 clampi(*val, 0, nch-1) */
++    return v;
++}
++
++int ui_value_set(int i, int v)
++{
++    int n = ui_value_count(i);
++    if (n <= 0 || !PG.items[i].val) return -1;
++    /* The wrap itself is the caller's (navanav's nav_edit_step does menu.c:127's (v + d + nch) with
++     * a two-branch wrap, so no runtime division -- and no __aeabi_uidivmod -- enters the image).
++     * Here an out-of-range index is REFUSED rather than clamped: a caller bug must not fake a value
++     * a row would then show. */
++    if (v < 0 || v >= n) return -1;
++    *PG.items[i].val = v;
++    return v;
++}
++
++void ui_draw_preview(void) { preview(); }
++
++/* the exact pixel rectangle preview() writes: the card only (menu.c:921-948 PV_X/PV_Y/PV_W/PV_H) */
++void ui_preview_box(int *x, int *y, int *w, int *h)
++{
++    if (x) *x = PV_X;
++    if (y) *y = PV_Y;
++    if (w) *w = PV_W;
++    if (h) *h = PV_H;
++}
