@@ -28,6 +28,7 @@ run "slot 自愈" 0 python port/gx9/hookdraw/test_hookdraw_slotclean.py
 run "DISPHOLD 修复/尺子" 0 python port/gx9/hookdraw/test_hookdraw_repair.py
 run "损坏定位探针" 0 python port/gx9/hookdraw/test_hookdraw_damage.py
 run "卡包 CFG 行为" 0 python port/gx9/hookdraw/verify_card_cfgs.py
+run "v2 持久化链路" 0 python port/gx9/navv2/test_navv2_persist.py
 run "桌面卡包可运行" 0 python tests/test_card_package.py
 run "文档数字一致" 0 python tests/test_doc_numbers.py
 run "语言层主机测试" 0 python port/gx9/nova_ui/test_i18n_pack.py

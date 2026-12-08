@@ -48,6 +48,12 @@ SD 卡                     闪存（一次性刷）                       RAM
 3. **显示接管**：载荷钩住 EGL 交换漏斗 `0x0480A442`，冻结上屏、按自己的内容合成，
    并写回调用者的 `*out`（索引语义保持）。退出时写回原 4 字节 + 清 I-cache。
 
+
+> **基线固件**：官方 **Ver.1.5**（2020-07-21），下载包 `GX9__V15.zip` 100,196,752 B，
+> 解出的 `GX9__V15.bin` 102,538,240 B，sha256 `c08354c9…b801`；
+> 头部版本字 `0x0151`（BCD，读作 1.5.1，**不是**官方版本号"1.51"）。
+> 本项目所有改动的基线就是这个镜像。
+
 ## 仓库结构
 
 ```
@@ -98,7 +104,7 @@ python port/gx9/hookdraw/test_hookdraw_keycap.py    # 按键捕获 12 条断言
 ## 兼容与许可
 
 - 目标机型：**DC-GX9（国行实测）**；同代 GX 系可能适用但**未验证**。
-- 界面层来自 [NOVA](https://github.com/niuiic/nova)（Commons Clause），移植代码与产物
+- 界面层来自 [NOVA](https://github.com/frxncyyy/nova)（Commons Clause），移植代码与产物
   **沿用同一许可**，见 [`LICENSE-NOVA.md`](LICENSE-NOVA.md)。**禁止商业售卖**。
 - 仓库**不包含**官方固件镜像、固件解密密钥或 EEPROM/内存转储。
 
@@ -110,7 +116,7 @@ python port/gx9/hookdraw/test_hookdraw_keycap.py    # 按键捕获 12 条断言
 # English
 
 This project takes over the camera's own display (864×480 panel, 1:1, no scaling) with the
-[NOVA](https://github.com/niuiic/nova) UI, with a Chinese localization, row navigation,
+[NOVA](https://github.com/frxncyyy/nova) UI, with a Chinese localization, row navigation,
 value editing that persists, multiple pages and accent colours.
 
 It **never writes flash at runtime**, never patches the firmware in memory, and never touches
@@ -149,6 +155,12 @@ SD card                    flash (one-time flash)                RAM
 3. **Display takeover**: the payload hooks the EGL swap funnel at `0x0480A442`, freezes the
    presentation, composites its own frame, and writes back through the caller's `*out`
    (preserving index semantics). On exit it restores the original 4 bytes and invalidates I-cache.
+
+
+> **Baseline firmware**: official **Ver.1.5** (2020-07-21). The download `GX9__V15.zip` is
+> 100,196,752 bytes; the extracted `GX9__V15.bin` is 102,538,240 bytes,
+> sha256 `c08354c9…b801`, with header version word `0x0151` (BCD — an internal 1.5.1 stamp,
+> **not** an official "1.51" release). Every change here is a delta against that image.
 
 ## Repository layout
 
@@ -206,7 +218,7 @@ Current state: **17 PASS + 2 KNOWN + 0 FAIL**.
 
 - Target: **DC-GX9 (verified on the China-market unit)**. Other GX-series bodies may work but are
   **unverified**.
-- UI layer from [NOVA](https://github.com/niuiic/nova) (Commons Clause); the port and its build
+- UI layer from [NOVA](https://github.com/frxncyyy/nova) (Commons Clause); the port and its build
   outputs **carry the same licence**, see [`LICENSE-NOVA.md`](LICENSE-NOVA.md).
   **Commercial sale is not permitted.**
 - This repository **does not contain** official firmware images, firmware decryption keys, or
