@@ -1,6 +1,6 @@
 # navset — GX9 原生设置闭环载荷（读旧值 → 写新值 → 再读 → 还原）
 
-> 产物：`out/GX9LDR_NAVSET.BIN`（GXLD，**10,048 B**，入口 `0x00A13009`，Thumb，`_end=0x00A19A00`）
+> 产物：`out/GX9LDR_NAVSET.BIN`（GXLD，**10,188 B**，入口 `0x00A13009`，Thumb，`_end=0x00A19AC0`）
 > 构建：`sh port/gx9/navset/build_navset.sh`（约 20 秒，全部离线）
 > 证据：`port/gx9/navset/out/build-info.txt`、`navset.disasm.txt`、`navset.readelf.txt`、
 > `navset-readonly-unicorn.log`、`navset-loop-unicorn.log`
@@ -200,6 +200,7 @@ R11 writing 0x100 back with the same recipe restores 0x0613811C to 0x100
 [set] l2restore item=000C v0p=0100 try=1 ok=1
 [set] l2ok=1 take=1 restore=1 calls=2 attempted=1
 [set] gblock_restore ok=1 same=44/44
+[set] gblock_restore ok=1 same=44/44 skipped=1 note=no_poke   （固件身份/页表闸门失败时：一次都没 poke，就不写回）
 [set] footer gblock_restore=1 same=44 ovf=0 logfail=0 flushes=9 why=0x00
 [set] log=a:\NAVSET.LOG bytes=4269
 [set] done=1 l2set=1 l2ok=1

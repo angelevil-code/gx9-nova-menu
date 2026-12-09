@@ -1343,8 +1343,14 @@ def main() -> int:
     for tok in ("modebands=", "hintbands=", "toasts="):
         ck(tok.encode() in raw, f"H3/L1: the log carries {tok}")
 
-    group("20. P0 hook-recovery: navv6 carries navsafe's 2026-12-09 fix for navv4/navv5")
+    group("20. P0 hook-recovery: navv8 still carries navsafe's 2026-12-09 fix (navv6 -> navv8)")
+    # the P0 regions are compared against navv5's, where navsafe wrote them: navv6 carried them
+    # unchanged and navv8's patch does not touch them, so "same text as navv5" is still the claim.
+    V5DIR = HERE.parent / "navv5"
     v5nav = (V5DIR / "navanav.c").read_text(encoding="utf-8")
+    # the region comparison below is TEXTUAL, comments and blank lines included, so it needs the
+    # file as written -- `nav` (used by group 19b) is comment-stripped.
+    nav_src = (HERE / "navanav.c").read_text(encoding="utf-8")
     # the five P0 behaviours, by their source spelling.  The behavioural proof is H1-H7 of
     # ../navv4/test_navv4_hooksafe.py, which build_navv8.sh runs against THIS binary.
     ck("if (st.done) return 0u;" in nav,
@@ -1395,14 +1401,14 @@ def main() -> int:
             ("    iw = install();", "    st.rr = cfg.rerender;",
              "entry()'s install-refusal path")):
         r5 = region(v5nav, a, b, what)
-        r6 = region(nav, a, b, what)
+        r6 = region(nav_src, a, b, what)
         ck(r5 is not None and r6 is not None and r5 == r6,
            f"{what} is byte-identical to the P0-fixed navv5's", first_line_diff(r5 or "", r6 or ""))
     # the two release sites that used to wipe the trampoline: same text in navv5 and navv6, and the
     # wipe call is gone from both (H1/H2/H5 prove the behaviour under unicorn).
     for line in ("            unhook();        /* fail closed: give the site back; the trampoline STAYS (P0-1) */",
                  "                unhook();             /* fail closed; the trampoline STAYS (P0-1) */"):
-        ck(nav.count(line) == 1 and v5nav.count(line) == 1,
+        ck(nav_src.count(line) == 1 and v5nav.count(line) == 1,
            "the P0 release site is the fixed navv5's: " + line.split("/*")[1].strip()[:28])
 
 
@@ -1430,7 +1436,7 @@ def main() -> int:
        "build_navv8.sh compiles ../common/payload_verify.c with the selftest off")
     ck("payload_seal.py" in bsrc and ' --fw-ver 0x0151 --abi 1 --flags 1' in bsrc,
        "build_navv8.sh seals with --fw-ver 0x0151 --abi 1 --flags 1")
-    ck('verify "$OUT/navv6.sealed.bin"' in bsrc, "build_navv8.sh verifies the sealed artefact")
+    ck('verify "$OUT/navv8.sealed.bin"' in bsrc, "build_navv8.sh verifies the sealed artefact")
     ck("-DPAYLOAD_FW_EXPECTED" not in bsrc,
        "the build does not override the firmware word (the header's 0x0151 applies)")
     pvh = (HERE.parent / "common" / "payload_verify.h").read_text(encoding="utf-8")

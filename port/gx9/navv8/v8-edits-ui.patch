@@ -218,7 +218,7 @@
  }
  
  /* ui.c:83-97 keycap width, ui.c:99-110 hint row. */
-@@ -384,23 +488,73 @@
+@@ -384,23 +488,79 @@
      return g_textb_w(&F_XS, k, 16) + 14;
  }
  
@@ -278,6 +278,12 @@
 -        x += w + 8;
 -        x += g_textb(&F_SM, x, HINTS_BASE - 1, L[i], U_DIM, 0);          /* ui.c:107 */
 -        x += gap;
++    /* navv8: fill the strip first.  row() and preview() do the same for their own rectangles, and
++     * it is what makes "draw the hint row alone" equal "draw the whole page": without it a toast
++     * would be painted OVER the legend instead of replacing it, and a full-page draw would leave a
++     * toast's glyphs under the legend.  (gfx's primitives CLAMP a rectangle to the band instead of
++     * rejecting it, so leaving the fill out is not a no-op -- it is stale text.) */
++    g_fill(0, HINTS_Y0, SCR_W, HINTS_H, U_BG);
 +    if (ui_toast_s) {
 +        g_textb_cfit(&F_SM, SCR_W / 2, HINTS_BASE - 1, ui_toast_s, accent(), 0, SCR_W - 96);
 +        return;
@@ -307,7 +313,7 @@
      }
  }
  
-@@ -412,6 +566,19 @@
+@@ -412,6 +572,19 @@
      for (int i = ui_first; i < PG.n && i < ui_first + VIS_ROWS; i++) row(i);
      preview();
      hints();
@@ -327,7 +333,7 @@
  }
  
  /* Every string of the page, once, for the width oracle (gfx.c g_text_w: glyph advances + kerning).
-@@ -424,10 +591,11 @@
+@@ -424,10 +597,11 @@
   * rather than a call into the model it is checking.  Pages 1..8 have no such history, so their sum
   * is computed from the model itself. */
  typedef struct { const font *f; const char *s; } twitem;
@@ -341,7 +347,7 @@
      { &F_ROW, "Language" },
      { &F_ROW, "Menu style" },
      { &F_ROW, "S9 menu guide line" },
-@@ -440,32 +608,31 @@
+@@ -440,32 +614,31 @@
      { &F_SM,  "Chinese" },
      { &F_SM,  "Read-only. This build's pack carries Chinese (Simplified) only; another language needs its own NOVALANG.BIN block" },
      { &F_XS,  "LANGUAGE" },
@@ -388,7 +394,7 @@
          n += (unsigned)g_text_w(&F_MDB, value_of(it));
          if (it->help) n += (unsigned)g_text_w(&F_SM, it->help);
          if (it->type == IT_CHOICE && it->val && it->choices) {
-@@ -478,10 +645,6 @@
+@@ -478,10 +651,6 @@
                  n += (unsigned)g_text_w(&F_SM, it->choices[first + k]);
          }
      }
@@ -399,7 +405,7 @@
      return n;
  }
  
-@@ -491,6 +654,7 @@
+@@ -491,6 +660,7 @@
      ensure();
      if (ui_page != 0) return page_width_sum();
      for (int i = 0; i < NTW; i++) n += (unsigned)g_text_w(TW[i].f, TW[i].s);

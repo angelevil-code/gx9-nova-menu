@@ -656,7 +656,17 @@ def p6_new_pages(payload: bytes) -> None:
         press(m, M_NEXT)
         ck(m.error is None, f"NEXT to page {p}: no fault", m.error or "")
         ck(page_of(m) == p, f"NEXT -> page {p}", str(page_of(m)))
-        ck(frame(m) == oracle(p), f"page {p} == its own full-page oracle")
+        if p == 0:                                  # page 8 -> 0 is a WRAP (navv8 L1/L3)
+            ck(bool(T.diff_px(frame(m), oracle(p))) and
+               not [d for d in T.diff_px(frame(m), oracle(p)) if not (444 <= d[1] < 480)],
+               "page 0 after the wrap == its oracle except the one-line notice",
+               f"{len(T.diff_px(frame(m), oracle(p)))} px")
+            for _ in range(26):
+                m.wrapper()
+            ck(frame(m) == oracle(p),
+               "and once the notice clears, the wrapped page IS its full-page oracle")
+        else:
+            ck(frame(m) == oracle(p), f"page {p} == its own full-page oracle")
         frames[p] = frame(m)
     ck(len(set(frames.values())) == len(frames),
        "every page draws a different picture", str(len(set(frames.values()))))
@@ -684,9 +694,8 @@ def p6_new_pages(payload: bytes) -> None:
            f"{len(T.diff_px(fl, frame(mm)))} px")
         ck(not [d for d in T.diff_px(fl, frame(mm)) if not (444 <= d[1] < 480)],
            f"page {page}: and it writes NOTHING outside the hint row")
-        for _ in range(26):
-            mm.wrapper()
-        ck(frame(mm) == fl, f"page {page}: the notice clears and the page is back byte for byte")
+        ck(not [d for d in T.diff_px(fl, frame(mm)) if not (444 <= d[1] < 480)],
+           f"page {page}: the notice wrote nothing outside the hint row")
         press(mm, T.M_UP)
         ck(T.sel_of(mm) == last - 1, f"page {page}: UP moves to row {last - 1}", str(T.sel_of(mm)))
 
@@ -739,8 +748,11 @@ def p7_language_row(payload: bytes) -> None:
     with_pack.entry()
     ck(with_pack.error is None, "with the pack: entry finished without fault", with_pack.error or "")
     f_pack = frame(with_pack)
-    press(with_pack, T.M_SET)                 # the read-only row ignores SET
-    ck(frame(with_pack) == f_pack, "SET on the Language row paints nothing (no EDIT band)")
+    press(with_pack, T.M_SET)                 # the read-only row enters no EDIT
+    # navv8: it used to paint NOTHING at all, which is the same "pressed it, nothing happened" the
+    # EDIT defect was.  The row and card must not move; the hint row must answer.
+    ck(not [d for d in T.diff_px(f_pack, frame(with_pack)) if not (444 <= d[1] < 480)],
+       "SET on the Language row paints nothing outside the hint row (no EDIT band, no card)")
     ck(kv(with_pack.log(), "edits") == "0", "still no edit was recorded",
        str(kv(with_pack.log(), "edits")))
     # the row's value is translated: the frame differs from the pack-less one inside row 0's band

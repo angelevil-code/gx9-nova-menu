@@ -350,6 +350,10 @@ def main() -> int:
     ck("presit=0480A442:404A70B5" in t2 and "skip=1" in t2 and "reason=0x31" in t2,
        "N2.2 the log carries presit and skip=1 reason=0x31")
     ck(m2.writes == [], "N2.3 no writes")
+    m2i = boot(binp, b"PROBE=1\nDUMPMENU=0\nINJECT=1\nREVERT=1\n", gxrm, tpl)
+    t2i = m2i.log().decode("latin-1")
+    ck("[inject] revert=skipped" in t2i and m2i.writes == [],
+       "N2.4 INJECT=1 + DUMPMENU=0 still takes the release path (revert=skipped, zero writes)")
 
     # ------------------------------------------------------------------ N3 INJECT=1 REVERT=0
     print("\nN3 INJECT=1 REVERT=0: three stores in the v2 order, the row stays")

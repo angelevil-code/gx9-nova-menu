@@ -179,6 +179,8 @@ def mute_log_is_sane(log: bytes, req: int, mute: str, test: str, q: str, l: str)
 # render paths, release -- must still be navv4's.
 MODEL_FIELDS = ("gxld", "tw", "val", "fullval", "pages")
 ROW0 = {"x": (12, 480), "y": (86, 172)}
+HINT8 = {"x": (0, 720), "y": (444, 480)}      # ui_hints_box(): HINTS_Y0 444, 36 px tall
+CLOCK8 = {"x": (640, 712), "y": (4, 36)}      # g_textb_r(&F_MDB, 696, 25, <page index>)
 CARD = {"x": (492, 708), "y": (86, 438)}
 
 
@@ -203,9 +205,11 @@ def t1_mutekey0_is_navv6(payload: bytes, navv4: bytes) -> None:
 
     f5, f4 = m5.rd(H.FB_A, FRAME), m4.rd(H.FB_A, FRAME)
     d = T.diff_px(f5, f4)
-    outside = [(x, y) for (x, y, _, _) in d if not T.inside_any(x, y, [ROW0, CARD])]
-    ck(bool(d), f"the frozen frame differs from navv4 only at the changed Language row ({len(d)} px)")
-    ck(not outside, "every differing pixel is inside page 0 row 0 / the preview card",
+    # navv8: four documented rectangles differ from navv4's page, not two -- the Language row and
+    # its card (navv6), and now the per-mode hint legend + the page position (navv8 H3/M2/M3).
+    outside = [(x, y) for (x, y, _, _) in d if not T.inside_any(x, y, [ROW0, CARD, HINT8, CLOCK8])]
+    ck(bool(d), f"the frozen frame differs from navv4 only inside the documented rectangles ({len(d)} px)")
+    ck(not outside, "every differing pixel is inside row 0 / the card / the hint row / the page slot",
        str(outside[:3]))
     ck(V4.shadow0(m5) == V4.shadow0(m4),
        "the 0x400-byte display shadow block is byte-identical to navv4's", "0x400 B")
@@ -218,7 +222,10 @@ def t1_mutekey0_is_navv6(payload: bytes, navv4: bytes) -> None:
     size5, size4 = "0x%08X" % len(payload), "0x%08X" % len(navv4)
     ck(f5.get("gxld") == [size5] and f4.get("gxld") == [size4],
        "gxld= is each image's own size word", f"{size5}/{size4}")
-    model = [k for k in f4 if k in MODEL_FIELDS or (k[:1] == "h" and k[1:].isdigit())]
+    # band0 is an FNV over sampled pixels of band 0, which now holds the page position instead of the
+    # literal 21:07 -- so it belongs to the "runtime state that legitimately differs" set.
+    model = [k for k in f4
+             if k in MODEL_FIELDS or k == "band0" or (k[:1] == "h" and k[1:].isdigit())]
     diff = [(k, f4[k], f5.get(k)) for k in f4
             if k not in model and f5.get(k) != f4[k]]
     ck(not diff, "every log field OUTSIDE the page-model set equals navv4's",

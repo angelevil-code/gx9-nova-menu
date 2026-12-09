@@ -62,7 +62,7 @@
      if (nw == old) return;
      scrolled = ui_set_selected_row(nw);
      if (!st.composed) return;
-@@ -686,17 +709,108 @@
+@@ -686,17 +709,114 @@
   * one-page model never repaints). */
  static void nav_page_step(int delta)
  {
@@ -161,9 +161,15 @@
 +        int phi = (py + ph) < (dy + BAND_H) ? (py + ph) : (dy + BAND_H);
 +        if (rhi <= rlo && hhi <= hlo && phi <= plo) continue;
 +        g_band(band_buf, dy, BAND_H);
-+        ui_draw_row(r);
-+        if (with_card) ui_draw_preview();
-+        ui_draw_hints();
++        /* ONLY the elements that really cross this band.  gfx.c's g_fill/g_rrect/g_text CLAMP a
++         * rectangle to the band instead of rejecting it, so drawing row(1) into the band that holds
++         * the hint row would paint a clamped copy of the row ON TOP of the hint strip -- the pixels
++         * exist in band_buf and this function then presents that very rectangle.  (Measured: it put
++         * 12,213 px of U_ROW_SEL in the hint band and made "confirm without editing" differ from the
++         * NAV frame by 15,296 px.) */
++        if (rhi > rlo) ui_draw_row(r);
++        if (with_card && phi > plo) ui_draw_preview();
++        if (hhi > hlo) ui_draw_hints();
 +        if (rhi > rlo) present_rect(st.front, st.stride, ax, ax + aw, rlo, rhi, dy);
 +        if (phi > plo) present_rect(st.front, st.stride, px, px + pw, plo, phi, dy);
 +        if (hhi > hlo) present_rect(st.front, st.stride, hx, hx + hw, hlo, hhi, dy);
@@ -174,7 +180,7 @@
  
  /* Repaint the edited row AND the preview card, and not one pixel more.
   * A value change moves the big value text, the highlight inside the 5-item list window and (for a
-@@ -731,27 +845,40 @@
+@@ -731,27 +851,40 @@
   * on the same index, writes nothing and repaints nothing -- same rule as a clamped nav_move(). */
  static void nav_edit_step(int delta)
  {
@@ -222,7 +228,7 @@
  }
  
  /* v2: write the four settings back to a:\NOVAUI.CFG before the hold ends.  One call, no retry:
-@@ -767,25 +894,36 @@
+@@ -767,25 +900,36 @@
  static void nav_confirm_edit(void)
  {
      /* navv3 A: only page 0's four rows are the persistent settings (nav_store owns LANG_IDX /
@@ -267,7 +273,7 @@
  }
  
  /* one direction step: the mode decides what the same physical key does */
-@@ -974,6 +1112,10 @@
+@@ -974,6 +1118,10 @@
              }
          }
      }
@@ -278,7 +284,7 @@
  
      /* is the frozen frame still ours? (8 cache-line drops + 64 reads, every 8th exchange) */
      if (cfg.intact && st.composed && (st.frames & 7u) == 0u) {
-@@ -1337,6 +1479,13 @@
+@@ -1337,6 +1485,13 @@
      sb_s(&s, " val="); sb_d(&s, (u32)ui_value_get(ui_selected_row()));
      sb_s(&s, " edits="); sb_d(&s, (u32)nav_edits);
      sb_s(&s, " editbands="); sb_d(&s, (u32)nav_editbands);

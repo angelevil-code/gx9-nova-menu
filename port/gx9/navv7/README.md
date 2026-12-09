@@ -227,7 +227,7 @@ sh port/gx9/navv7/build_navv7.sh
 | navv6 的 `test_navv6_seal.py` | 85 |
 | navv4 的 `test_navv4_osdoff.py`（受保护只读） | 43 |
 | navv4 的 `test_navv4_hooksafe.py`（受保护只读，P0 恢复） | 57 |
-| `test_navv7_guard.py`（9 个已发布 BIN + navv6） | 16 |
+| `test_navv7_guard.py`（9 个已发布 BIN + navv6，573 个受保护文件） | 25 |
 
 产物（构建后由 `build-info.txt` 给出精确值）：
 

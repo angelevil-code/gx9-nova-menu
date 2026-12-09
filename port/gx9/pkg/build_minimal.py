@@ -24,8 +24,9 @@ the first place.  No new container logic is introduced here:
 Offline only
 ------------
 This script never opens a USB device, never writes to a camera, never spawns a
-process.  It reads two local files and writes one local file plus a JSON
-manifest.  It refuses to overwrite the base package or the official image.
+process.  It reads three local files (base package, official image, key) and
+writes one local file plus a JSON manifest.  It refuses to overwrite the base
+package or the official image.
 
 Usage
 -----
