@@ -32,6 +32,10 @@ RANGES = {
     "SCANLO": (0x04000000, 0x0FFFFFFF), "SCANHI": (0x04000000, 0x0FFFFFFF), "PANELW": (0, 2048), "PATTERN": (0, 1), "INV": (0, 1),
     # navset 新增（port/gx9/navset/navset.c 的 cfg_num() 一一对应）
     "L2SET": (0, 1),
+    # navv10 新增（port/gx9/navv10/navanav.c 的 cfg_num() 一一对应）：
+    #   REAL=0/1  默认 1；0 = 行为与 navv9 逐字节等价（回退开关）
+    #   P0L1=0/1/2 默认 1；SET 落在不能写的行时：0 只说一句 / 1 开固件原生界面并交还屏幕 / 2 开了但继续冻结
+    "REAL": (0, 1), "P0L1": (0, 2),
     # nandbak 新增（port/gx9/nandbak/nandbak.c 的 cfg_num() 一一对应）
     "NANDBAK": (0, 1), "FULL": (0, 1),
     "OFFSET": (0x40000000, 0x470BFFFF), "LEN": (1, 0x01000000),
