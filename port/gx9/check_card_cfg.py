@@ -25,8 +25,6 @@ RANGES = {
     "KEY_PREV": (0, 0xFFFFFFFF), "KEY_NEXT": (0, 0xFFFFFFFF),
     # navv4 新增
     "OSDOFF": (0, 1), "MUTEKEY": (0, 2),
-    # navv7+ 新增：SMP 广播开关 / 选择性静音的位掩码（navv9 的卡显式写 SMPSYNC=1）
-    "SMPSYNC": (0, 1), "MUTE_MASK": (0, 0xFFFFFFFF),
     # navprobe 新增
     "DUMPMENU": (0, 1), "INJECT": (0, 1), "MYMENU": (0, 1), "WATCH": (0, 20000),
     "REVERT": (0, 1),

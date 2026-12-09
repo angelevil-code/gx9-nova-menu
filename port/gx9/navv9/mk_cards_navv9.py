@@ -51,7 +51,6 @@ PAGE=0
 SEL=3
 OSDOFF={osdoff}
 MUTEKEY={mutekey}
-SMPSYNC=1
 KEYADDR=0x062191A8
 KEY_UP=0x08
 KEY_DOWN=0x10
@@ -137,7 +136,7 @@ NOVA navv9 —— 9 页 / 47 行 / 147 值 · {osd_line} · MUTEKEY={mutekey} ·
   edits= / modebands= / hintbands= / toasts=   改值态和底部提示各画了多少次
   smpsync=N         SMP 广播发布了几次（安装/恢复的每一次代码写都算一次）
   smplock=N         IRQ_LOCK/IRQ_RESTORE 配对次数（应与 smpsync 相等）
-  smplocal=N        SMPSYNC=0 回退路径走了几次（本卡 SMPSYNC=1，应为 0）
+  smplocal=N        SMPSYNC=0 回退路径走了几次（本卡不写 SMPSYNC，默认 1 → 应为 0）
   smpbit=0/1        ACTLR 的 SMP 位（Cortex-A7 bit6）——**这是实机答案**
   actlr=0x........  进入时读到的 ACTLR
   mutereq= / mute= / mutemask= / mute2c= / mute2f=   选择性静音的实际状态与清位次数
@@ -149,7 +148,7 @@ NOVA navv9 —— 9 页 / 47 行 / 147 值 · {osd_line} · MUTEKEY={mutekey} ·
 【如果卡上没有 NOVAHOLD.LOG —— install 阶段就崩了】
   日志是 entry() 跑完安装之后才第一次写的。**没有日志 + 菜单没出来** = 崩在安装里，
   最常见的就是 ICIALLUIS/BPIALLIS 这条跨核广播（本版的 SMP 发布）。
-  急救：把 NOVAHOLD.CFG 里 `SMPSYNC=1` 改成 **`SMPSYNC=0`**，重飞一次。
+  急救：在 NOVAHOLD.CFG 末尾**加一行 `SMPSYNC=0`**（默认是 1），重飞一次。
   SMPSYNC=0 回到 navv6 的「只失效本核 I-cache」老路径，不执行广播指令；
   日志里会看到 smpsync=0 / smplocal=N，证明走了回退。然后关机重开 → 拔卡即恢复原厂。
   （RAM 断电即复原；这张卡不会写任何非易失的固件。）
@@ -240,7 +239,7 @@ def main() -> int:
         (d / "怎么用.txt").write_bytes(txt)
         print(f"=== {spec['name']}")
         print(f"  GX9LDR.BIN   {len(blob):,} B  sha256={sha(d / 'GX9LDR.BIN')}")
-        print(f"  NOVAHOLD.CFG {len(cfg)} B  OSDOFF={spec['osdoff']} MUTEKEY={spec['mutekey']} SMPSYNC=1")
+        print(f"  NOVAHOLD.CFG {len(cfg)} B  OSDOFF={spec['osdoff']} MUTEKEY={spec['mutekey']} (SMPSYNC default 1)")
         print(f"  NOVALANG.BIN {len(pack):,} B  sha256={sha(d / 'NOVALANG.BIN')}")
         print(f"  怎么用.txt    {len(txt):,} B")
         r = subprocess.run([sys.executable, "-B", str(ROOT / "port" / "gx9" / "check_card_cfg.py"),

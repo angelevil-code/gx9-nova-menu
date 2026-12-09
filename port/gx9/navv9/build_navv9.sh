@@ -228,7 +228,7 @@ echo "build_navv9.sh: navv7's improvements under unicorn (V1-V9: SMP publish + M
 echo "build_navv9.sh: MUTEKEY=0/1 byte-equivalence with navv8 (E1-E5)"
 "$PY" -B test_navv9_equiv.py --bin "$OUT/navv9.bin" --navv8 "$PARENT8" --readelf "$OUT/navanav.readelf.txt"
 
-echo "build_navv9.sh: navv6's MUTEKEY contract (T1-T6) still holds against THIS binary"
+echo "build_navv9.sh: navv8's MUTEKEY suite (T1-T6, navv6 contract) still holds against THIS binary"
 "$PY" -B ../navv8/test_navv8_mutekey.py --bin "$OUT/navv9.bin" --navv4 "$NOVA/out/GX9LDR_NAVV4.BIN" --readelf "$OUT/navanav.readelf.txt"
 
 echo "build_navv9.sh: navv8's persistence suite (S1-S8) against THIS binary"

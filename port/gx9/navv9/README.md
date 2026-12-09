@@ -3,18 +3,18 @@
 本目录是**纯新增**产物：`port/gx9/navv7/`（SMP 发布 + `MUTEKEY=2`）与 `port/gx9/navv8/`（UX 修复）
 两个兄弟版本的合并。`navv2/`…`navv8/`、`novahold/`、`novanav/`、`hookdraw/`、`repo/` 全部是**只读输入**；
 `build_navv9.sh` 在构建前后各校验一次受保护目录清单（`out/protected-before.txt`，路径/大小/mtime，
-`out*` 与 `__pycache__` 剪掉）与 **14 个 BIN 的 sha256**（9 个已发布 + navv6 + navv7 + navv8 + 两个语言包），
+`out*` 与 `__pycache__` 剪掉）与 **12 个 BIN 的 sha256**（9 个已发布 + navv6 + navv7 + navv8；`test_navv9_guard.py` 另钉住两个语言包，共 14 个哈希），
 任一变化即拒绝出包。所以"没动 navv7/navv8 及以下"是**构建关卡**，不是承诺。
 
 - 产物：`out/GX9LDR_NAVV9.BIN`（GXLD + **40 B GX9S 自校验尾**，**214,440 B**；裸包 **214,400 B**
   `9df85643…`；封尾 `1df755df…`；入口符号 `0x00A13008`，刷入的 stub 调 `base+9` 即 Thumb）
 - 语言包：`out/NOVALANG_NAVV9.BIN`（**75,008 B**，`7a5365dd…`，navv8 的 86 词条版本，构建时钉哈希）
-- 构建：`sh port/gx9/navv9/build_navv9.sh`（全离线，约 5 分钟，**PASS**；两次完整构建产物逐字节相同）
+- 构建：`sh port/gx9/navv9/build_navv9.sh`（全离线，约 5 分钟，**PASS**；连续三次完整构建 `build-run1/2/3.log` 产物逐字节相同）
 - 断言：**2102 条 / 13 组，0 failed**（navv7 是 1352，navv8 是 1842；并集下限 1640）
 - 桌面卡：`GX9卡-navv9-全开`（`OSDOFF=1`、`MUTEKEY=2`）与 `GX9卡-navv9-只关屏`（`OSDOFF=1`、`MUTEKEY=0`），
   各含封尾 BIN + `NOVALANG.BIN` + `NOVAHOLD.CFG`（`check_card_cfg.py` PASS）+ `怎么用.txt`
 - 逐像素证据：`out/navv9/navv8-nav-state.png`、`navv8-edit-state.png`、`navv8-nav-vs-edit-diff.png`
-  （与 navv8 的 `out/navv8/*.png` **逐字节相同**，见 §4.4）
+  （与 navv8 的 `out/navv8/*.png` **逐字节相同**，见 §3.4）
 
 ## 1. 合并了哪两项
 
@@ -72,7 +72,7 @@ navv7 与 navv8 都建立在 navv6 上，各做了一个产品级改进，但**�
 | navv8 的 `test_navv8_seal.py` | 85 | 封尾/翻一位就拒绝/相机侧策略 |
 | navv4 的 `test_navv4_osdoff.py` | 43 | OSDOFF 契约（真实 builder/applier） |
 | navv4 的 `test_navv4_hooksafe.py` | 57 | P0 钩子恢复 |
-| `test_navv9_guard.py` | **33** | 14 个 BIN + 共享语言目录 + 受保护树清单 |
+| `test_navv9_guard.py` | **33** | 12 个 BIN + 2 个语言包（14 个哈希）+ 共享语言目录 + 受保护树清单 |
 | **合计** | **2102** | **0 failed** |
 
 ### 3.1 `MUTEKEY=0` 与 navv8 逐字节等价（除 navv7 新增的 `smp*` 日志字段）
@@ -131,8 +131,14 @@ navv7 与 navv8 都建立在 navv6 上，各做了一个产品级改进，但**�
 `if (rhi > rlo)` 守卫就是把"每 band 只画真正跨过该 band 的元素"钉死的那两个修复之一（navv8 README §5）。
 
 **PNG 对照**：`out/navv9/navv8-nav-state.png`、`navv8-edit-state.png`、`navv8-nav-vs-edit-diff.png`
-由同一个测试、同一个绘制路径生成；与 navv8 的 `out/navv8/*.png` **sha256 逐字节相同**
-（`53d6327f…` / `…` 见 §5），即 navv9 的界面就是 navv8 的界面。
+由同一个测试、同一个绘制路径生成（同时在仓库级 `out/navv8/` 留一份镜像）；与 navv8 的
+`port/gx9/navv8/out/navv8/*.png` **sha256 逐字节相同**，即 navv9 的界面就是 navv8 的界面：
+
+| PNG | sha256（navv9 生成 == navv8 原图） |
+|---|---|
+| `navv8-nav-state.png` | `97ffcc55a41adfdd7fb1a915e37ff63edddf0e90f93742c4a847e0547b59d6be` |
+| `navv8-edit-state.png` | `fb43b6c566130c676fb27042f0905a092d524da2c3539904efc60659fc48efc9` |
+| `navv8-nav-vs-edit-diff.png` | `1c62d9caf2883bfdc8d2d68168bd2bc00f3a5e0580dbc671882b4333698106b3` |
 
 ### 3.5 预览标记只加在该加的行（第 1 页四行无 `*`）
 
@@ -187,7 +193,7 @@ python port/gx9/navv9/mk_cards_navv9.py --force     # 两张桌面卡（PYTHONIO
 - `out/GX9LDR_NAVV9.BIN`：封尾 **214,440 B**，`sha256=1df755dfcc1569a56ff0728730420c41d58b874c646cf2807cefa2c60972eae2`
   （裸包 **214,400 B**，`sha256=9df85643d51a1f9c023b4fa3e5d8aabc1a9331a876bcc0f205aac0785b2c8701`）；
   `kit/payload_seal.py seal --fw-ver 0x0151 --abi 1 --flags 1`；`verify` PASS；
-  **两次独立链接 + 两次独立封尾逐字节相同**（构建里 `cmp`），并且**两次完整构建**产物相同。
+  **两次独立链接 + 两次独立封尾逐字节相同**（构建里 `cmp`），并且**连续三次完整构建**（`out/build-run1/2/3.log`）产物相同。
 - `out/NOVALANG_NAVV9.BIN`：**75,008 B**，`sha256=7a5365ddbfe3e0af16aaef0f54019302056936efe5754f8178d4f1df9c51fc1f`
   —— 与 navv8 的 `NOVALANG_NAVV8.BIN` **完全相同**（同一份 `mklang_v8.py` + 同一份 lang 文本）。
 - 单板加载上限 1 MiB，本包 ~214 KB。
@@ -203,8 +209,9 @@ python port/gx9/navv9/mk_cards_navv9.py --force     # 两张桌面卡（PYTHONIO
    "按 mask 清位、别位不动"，不能证明"bit3=UP"这类语义。
 4. **发布者还有第二个调用点 `0x041B60E8`**，本钩子只覆盖 `0x041B5C2C` 之后那次发布（竞态窗口，非常态）。
 5. **navv8 的 UX 是"代码 + 像素契约"**，不是用户实机反馈；`怎么用.txt` 里的"应该看到"是待验证的预期。
-6. `check_card_cfg.py` 本轮**被扩展**了两个键（`SMPSYNC` 0..1、`MUTE_MASK` 0..0xFFFFFFFF）——这是加性的：
-   旧卡不含这两个键，行为不变；扩展前它会把这轮卡上的 `SMPSYNC=1` 报成"未知键"。
+6. 共享校验器 `check_card_cfg.py` **本轮未改**（它的键表不含 `SMPSYNC`/`MUTE_MASK`，这是既有局限，navv7 的卡也一样）。
+   所以本卡不写 `SMPSYNC`（payload 默认 1）；急救时手动加 `SMPSYNC=0` 是 payload 接受的键，但那个共享校验器会把它当"未知键"——
+   是校验器旧，不是卡错。
 
 ## 7. 出处
 
