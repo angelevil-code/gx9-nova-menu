@@ -15,4 +15,4 @@ config=a:\NOVAHOLD.CFG (fallback a:\HOOKDRAW.CFG)
 log=a:\NOVAHOLD.LOG
 i18n=port/gx9/nova_ui/i18n_pack.c reading a:\NOVALANG.BIN (no file = English, exactly the stub)
 render=once by default; RERENDER=N re-paints every Nth suppressed exchange
-built=2026-12-09T11:52:06Z
+built=2026-12-09T12:57:45Z
