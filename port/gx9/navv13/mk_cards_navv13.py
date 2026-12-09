@@ -100,6 +100,12 @@ READ_ME = """════════ navv13：实时 3D LUT（NOVA 的 Looks/Fi
   「GX9卡-navv13-LUT探针」  同一份 BIN + LUTPROBE=1 LUTHOOK=0。只读；**第一次真机先跑这张**。
   两张卡都保留 navv12 的默认：UIHOOK=0 UIQ=0 UITEST=0（不装 UI 钩子，不改变 UI 消息路径）。
 
+【回退旧版（重要）】
+  跑过 navv13 之后，若要回到 navv11/navv12 的卡：**先关机重启，再插旧卡**。
+  原因：旧版的主钩子安装会检查 loader 槽 `+76..+103` 必须全 FF，它不认识 navv13 在 +84 的
+  8 字节 LUT 跳板，会 fail-closed REFUSE（不写任何字节，安全但 SWAP 冻结不生效）。
+  反向（旧版先跑 → 再跑 navv13）没问题：navv13 会 adopt 旧槽。
+
 【出问题第一件事】
   · UI 卡顿/菜单不稳 → CFG 里 UIHOOK=0（本来就是 0）
   · LUT 颜色不对 → 先跑探针卡看 lutk*：mode 是否为 7、flags 是否为 7

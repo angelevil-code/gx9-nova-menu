@@ -10,12 +10,13 @@
 
 ## 0. 一页纸
 
-1. **27 个 commit 核实无误**：HEAD `1efef2fa`，最后一条提交 14:27:36Z；上一轮我们只读到 `e6eb72a`，因此今天**新读 22 条**：20 条凌晨批次（01:13–08:19）+ 1 条 12:02 的 chore（`2c91d1f`）+ 1 条 14:27 的新证据（`1efef2f`）。
-2. **今天最硬的真机结果**：`1efef2f` 把 Cb/Cr 修正表（`cef15d2a…`）上机，`PANA4263` 木桌从蓝恢复暖橙。**但这条用的是 `flags=0x05`**（日志 `apwflags=5`），按上游 NOVA 代码与第三方 14:55Z 的 GX9 A/B，**0x05 只走 Cb/Cr、跳过 Y** ⇒ 他们验证的是**色度**，不是完整 LUT。**这是今天最重要的一条冲突。**
+1. **27 个 commit 核实无误**：HEAD `1efef2fa`，最后一条提交 14:27:36Z；上一轮我们只读到 `e6eb72a`，因此今天**实质新读 21 条**（20 条凌晨批次 01:13–08:19 + 1 条 14:27 新证据 `1efef2f`），另加 12:02 的 chore `2c91d1f`。
+2. **今天最硬的真机结果**：`1efef2f` 把 Cb/Cr 修正表（`cef15d2a…`）上机，`PANA4263` 木桌从蓝恢复暖橙。**但这条用的是 `flags=0x05`**（日志 `apwflags=5`），按上游 NOVA 代码与第三方 14:55Z 的 GX9 A/B，**0x05 只走 Cb/Cr、跳过 Y** ⇒ 他们验证的是**色度**，不是完整 LUT。**这是今天最重要的一条冲突。**（Muyky 14:55Z 已用 0x05/0x07 真机 A/B 定案 0x07，并明说我们的分析帮他们修掉一个潜伏 bug。）
 3. **727/729 节点序：我们错了，他们对**。我们的 727/729 是拿 **打包后的 729×4 输出**和 **打包前的 729×3 源序**比，属于跨阶段比较；FuchaZ 的源表布局与 NOVA `cube.c` 完全相同，运行时又走 NOVA 8 子格打包。真机暖橙也反证了错位不存在。**必须撤回**，而且我们自己的 `navv13` 里也埋了同一个错误断言（见 §6.2）。
 4. **他们今天踩的新坑比新功能多**：把 `0x8405056C` 函数入口换掉 → 相机自己关机 / 死机（两次）；builder 钩点根本不跑；BL 编到 `0x84758000` 成了 2.15 GB 偏移；kind=1 槽全是垃圾；CFG 超 1023 B 被截断；`LUTKEEP=1` 关机不清、只有拔电池能清。这些每条都直接适用我们。
 5. **采纳情况：四条主建议（L2 / SMP / 节点序 / flags）里只落实 1 条** —— SMP 广播 I-cache **采纳**；另外签名 shadow 语义与 `r0+0x14E4` 两条也**采纳**（这两条主要来自 Muyky 的信息、我们复核转述）；L2 分派器**他们本来就有**（navv10 用 `p_call(0x04270043)`），我们给的 6 个坑还没进树；节点序**没采纳（正确）**；`flags=0x07` **没采纳（错误）**。
 6. **navv10/navv11 只是计划**：他们要把 LUT 塞进**我们的 navv10**（新建 navv11 = navv10 + LUT），5 步移植、relay `0x04758010`、不改 navv10 本体；**没有代码、没有构建、没有上机**。且**名字与我们的 navv11（页 9）撞车**。
+7. **我方 15:04Z 已在同一 issue 回帖**：更正 `ui_wake` 的 `0xE8003`→`0xE8004`（B 级），并附页 0 四行的根因（item `0x7C`/`0x07`/`0x36`/`0x1A`）。**还差两条 P0**：撤回 727/729、让 FuchaZ 用 flags 0x07 重飞（见 §6.3）。
 
 ---
 
@@ -136,8 +137,9 @@ Muyky 在 **DC-GX9 v1.5 真机**上把 `sec[4]` 从 `0x05` 改到 `0x07` 做了�
 | **section 基址用 `r0 = image+0x14E4`，不按 `+0x205C` 硬编码** | ✅ **采纳** | 10:16Z 回复“以 r0 为准”；PROGRESS §1.16 采用 | 与 Muyky 的更正一致 |
 | **L2 提交分派器 `0x04270042` + `G_BLOCK` + 每页 commit 表** | 🟡 **本来就有 / 未新增采纳** | navv10 早就用 `p_call(0x04270043)`（`analysis-navv10-integration` §1）；我们 14:28Z 给的 6 个坑（行表必须是该页的、level 必须 2、未实现 case 静默成功、返回值无意义、level 0 不读值、闸门查 state==4）**没有对应 commit** | 他们自己新做的是**另一条路**：上游 natmenu 的 `p_ui_call` 排 job 进 UI 任务（PROGRESS §1.9/§1.11），不是直调分派器 |
 | **节点顺序 727/729** | ❌ **没采纳** | 无回应、无修复；HEAD 仍是 `1efef2fa` | **这条是我们错**，见 §5.1；他们不采纳是正确的 |
-| **`flags` 用 `0x07`** | ❌ **没采纳** | F2B3b/LUT-FIX 用 `0x05`（`apwflags=5`）；只有 F2B/F2B2 用过 `0x07`（当时表是错的） | **这条是我们对**，见 §5.2；Muyky 14:55Z 的真机 A/B 已定案 |
-| （反向）`ui_wake`：UI 任务阻塞在 `msg_recv(0xC1,sp,-1)`，必须投 `{0xC1,0xE8,0xE8003,0,0}` | ✅ **我们采纳了他们的** | 我们 14:28Z 评论明确“会照做”；`navv13`/UI 原型已用 | 双向交流里这是唯一一条我们拿到的实质新东西 |
+| **`flags` 用 `0x07`** | ❌ **FuchaZ 没采纳** | F2B3b/LUT-FIX 用 `0x05`（`apwflags=5`）；只有 F2B/F2B2 用过 `0x07`（当时表是错的） | **这条是我们对**，见 §5.2；Muyky 14:55Z 的真机 A/B 已定案 |
+| （第三方）**`flags` 用 `0x07`** | ✅ **Muyky 采纳并真机验证** | 14:55Z 留言明说“帮我们修掉潜伏 bug”；给出 0x05/0x07 对照数据 | 我们的分析在第三方落地了 |
+| （反向）`ui_wake`：UI 任务阻塞在 `msg_recv(0xC1,sp,-1)`，必须投 `{0xC1,0xE8,0xE8003,0,0}` | ✅ **我们采纳了他们的，但 15:04Z 又更正了字节** | 我们 14:28Z 评论明确“会照做”；15:04Z 我们在同一 issue 回帖：固件 `0x03F6D638` 实际写的是 **`0xE8004`**，`0xE8003` 只是 `0x03F6D5C2` 的分派比较常量（B 级，unicorn 复算） | 双向交流里这是唯一一条我们拿到的实质新东西；但按“与固件逐字节一致”的口径，块里该用 `0xE8004` |
 | （双向）我们替他们复核了 UI 钩的 BL `0xF534F3EA` 与 12 B relay | 已给结论，**未见回应** | 14:29Z 评论；他们无新 commit | 他们也没提出异议 |
 
 **净结论**：4 条主建议里，**SMP 采纳、L2 本来就有、节点序不采纳（正确）、flags 不采纳（错误）**。不算“听劝”，但关键的安全项（SMP/签名/`r0`）都落实了。
@@ -161,7 +163,7 @@ Muyky 在 **DC-GX9 v1.5 真机**上把 `sec[4]` 从 `0x05` 改到 `0x07` 做了�
 
 - `repo/developer/src/cube.c:87` `node_rgb(i)`：`icr=i%9, icb=(i/9)%9, iy=i/81` ⇒ 索引 `(iy*9+icb)*9+icr`；
 - `cube2novaluts.py` docstring 与 `out[3*n+…]`：同一索引、同一 `[Y,Cb,Cr]` 字节序；
-- 他们的 writer 文档写“`nav_lut_apply()` 的节点写入（`sec+0xC`，**8 组**）” ⇒ 运行时确实走 NOVA 子格打包。
+- 他们的 writer 文档写“`nav_lut_apply()` 的节点写入（`sec+0xC`，**8 组**）”；f2b 源码未公开，但按文档 + 真机端到端结果是走 NOVA 子格打包（未逐行读，见 §7）。
 
 **真机也反证**：如果 727/729 真错位，换成非对称胶片 LUT 后画面不可能回到“暖橙”，只会是随机错色。`PANA4263` 暖橙 ⇒ 端到端顺序一致。
 
@@ -178,6 +180,8 @@ Muyky 在 **DC-GX9 v1.5 真机**上把 `sec[4]` 从 `0x05` 改到 `0x07` 做了�
 1. **反汇编（我们）**：`0x8403E990` 把 `[r4,#4]` 拆成 bit0 / bit1 / bit3（bit2 从不读）；`0x840466C4` 拼 `control = b0 | b1<<1 | b0<<2 | b3<<3` 写 `0x7C028E00`。0x05 与 0x07 只差 bit1。
 2. **上游代码（NOVA）**：`repo/developer/src/feat.c:918` 原注释——“absolute output: **with 0x05 the camera applies only the chroma part (hardware result)**”；Live LUT 固定 `lut_flags = 7`；`DEVELOPERS.md §5.5` 也写 “mode 7, flags 0x07 absolute”。
 3. **真机 A/B（Muyky，14:55Z，GX9 v1.5）**：0x05 黑位不动（Y 跳过）；0x07 抬黑/暗部反差在取景和 JPEG 都出现。用重度抬黑 LUT 做的对照，正是“决定性测试”。
+
+> Muyky 在同一条留言开头明说：“这轮讨论里关于 `flags=0x05` vs `0x07` 的细节直接帮我们修掉了一个潜伏好几个版本的隐藏画质 bug。” ⇒ **我们 13:55Z 的分析被第三方 GX9 真机采纳并验证**（FuchaZ 没有采纳，见下）。
 
 **FuchaZ 今天的状态**：
 
@@ -238,6 +242,8 @@ Muyky 在 **DC-GX9 v1.5 真机**上把 `sec[4]` 从 `0x05` 改到 `0x07` 做了�
 
 ### 6.3 要不要再给他们留言：**要，而且优先级明确**
 
+> **先更正现状**：15:04:33Z 我们已经在 issue #1 发过一条（第 10 条评论）——`ui_wake` 块的 `0xE8003` 应为 **`0xE8004`**（`0xE8003` 是分派比较常量），并附了页 0 item `0x7C` 派生字段（`eep+0x88` bit9）、item `0x07`（`eep+0x6A`）、item `0x36`（`eep+0x84` bit19）、item `0x1A` 单调闸门与 `0x0613B717=0x2B` 单字节写。所以下面 P2 的“给不给三行根因”已经是**已发生**，不再是选项；还剩 P0 两条没发。
+
 | 优先级 | 内容 | 为什么现在发 |
 |---|---|---|
 | **P0** | **撤回 727/729**：说明我们比的是“打包后 vs 打包前”，他们的 `cube2novaluts.py` 源序与 NOVA `cube.c` 一致，writer 的 8 组打包正确，**不需要任何修改**；附 `verify_nodeorder.py` 的复现 | 我们已经在公开 issue 上说了重话，不撤回会误导他们（和 Muyky）去改一个不存在的 bug |
@@ -245,6 +251,7 @@ Muyky 在 **DC-GX9 v1.5 真机**上把 `sec[4]` 从 `0x05` 改到 `0x07` 做了�
 | **P1** | **`why=0x16` 是我们的守卫**：给出 `front_looks_like_pixels()` 的四个拒绝条件、`SETTLE` 不是重试、`waited` 是 scan-out 记录；告诉他们我们会在下一版加“重试 + 四计数”，并把 `FORCE=1` 的测试卡给他们 | 他们三次 REFUSE，已经在这上面耗了一天；这是我们的锅，应该主动说明 |
 | **P2** | **navv11 名字撞车**：我们的 navv11 = navv10 + 页 9（229,840 B `08d1b7c0`）；他们的 navv11 = navv10 + LUT。建议他们改名 `navv10-lut` / `navv14-lut`，或明确只在他们的 worktree 用 | 两边都在公开仓库说“navv11”，迟早对不上 |
 | **P2** | **L2 分派器 6 个坑**（如果他们以后走直调）：行表必须是该页的、level=2、未实现 case 静默成功、返回值无意义、level 0 不读值、闸门查 `state==4` | 他们现在走 `p_ui_call`，不急；但 navv10/navv11 合并时会用到 |
+| **P2（已发生）** | **页 0 四行根因已在 15:04Z 发给他们**：item `0x07`→`eep+0x6A`、item `0x36`→`eep+0x84` bit19、item `0x1A` 单调闸门（`0x0613B717=0x2B` 单字节）、item `0x7C`→`eep+0x88` bit9 | 已发；省他们 navv10 三飞，但也把我们 A 级根因资产交出去了——**差异化窗口按天计**，后续要靠“谁先飞通”而不是“谁先解释” |
 
 **不要发**：任何“你们的 LUT 没生效/颜色不对”的泛泛判断；他们的 apply 路径是对的，问题只在 flags 与表。也不要再提“节点顺序”作为风险。
 
@@ -259,7 +266,7 @@ Muyky 在 **DC-GX9 v1.5 真机**上把 `sec[4]` 从 `0x05` 改到 `0x07` 做了�
 | 3 | “先拔电池 10 s → 取景 → 插卡 → 拍 JPEG → 拔电池 → 拷到电脑看文件”的测试流水 | 2B3b 卡说明 | 我们 navv13 的 LUT 验收同样需要“看文件本身”，不能只看回放 |
 | 4 | 触摸签名的“稳定部分”设计（entry + 邻字 + 窗口扫 `0x0102EBA9`） | `0006` patch | 我们的 `fwid` 式自校验也不要绑定 BL 半字 |
 | 5 | `LUTKEEP` + `LUTSEL` 的强制选表 | F2B2 | 测试时绕开菜单 store 的 `apsel=1` 问题 |
-| 6 | Muyky 的 OSD/按键四条（uncached 别名 `|0x10000000`、`0xRRGGBBAA`、离屏合成、watchdog） | 14:55Z 评论 | 若做 HUD/菜单叠层直接用；与我们的 OSD 结论一致 |
+| 6 | Muyky 的 OSD/按键四条（uncached 别名：地址或上 `0x10000000`、`0xRRGGBBAA`、离屏合成、watchdog） | 14:55Z 评论 | 若做 HUD/菜单叠层直接用；与我们的 OSD 结论一致 |
 
 **避**：
 
@@ -279,9 +286,9 @@ Muyky 在 **DC-GX9 v1.5 真机**上把 `sec[4]` 从 `0x05` 改到 `0x07` 做了�
 ## 7. 方法与限制
 
 - **commit 列表**：`GET /repos/FuchaZ/gx9-firmware-lab/commits?since=2026-12-09T00:00:00Z&until=2026-12-10T00:00:00Z&per_page=100` → **27 条**，HEAD `1efef2fa`；14:28Z 之后再查一次 → **0 条**（截至 15:05Z）。
-- **代码/文档读取**：`git clone` 全量 1.7 MB（`out/fuchaz-latest/repo`），避免 27 次 commit API 的 60/h 限速；共读 11 份 `out/hwlogs/20261209/*.LOG` + 4 份 `.CFG`、7 份分析文档、README/PROGRESS/交接文档、`port/gx9_lut.h`、`tools/cube2novaluts.py`、`patches/gx9-nova-menu/0006/0008`。
-- **issue 线程**：`GET /issues/1/comments` 两次 → 8 条（截至 14:29Z）+ 14:55:40Z Muyky 新评论（9 条）。第二次 API 是在写报告前做的，**没有漏读**。
-- **API 用量**：core 约 7 次（repo meta 1、commits 2、comments 2、clones 0）；远低于未认证 60/h。
+- **代码/文档读取**：`git clone` 全量 1.7 MB（`out/fuchaz-latest/repo`），避免 27 次 commit API 的 60/h 限速；共读 11 份 `out/hwlogs/20261209/*.LOG` + 5 份 `.CFG`、7 份分析文档、README/PROGRESS/交接文档、`port/gx9_lut.h`、`tools/cube2novaluts.py`、`patches/gx9-nova-menu/0006/0008`。
+- **issue 线程**：`GET /issues/1/comments` 三次 → 截至 15:04:33Z 共 **10 条**（FuchaZ 1 / Muyky 2 / angelevil-code 7）。最后一条是我方 15:04Z 的 `ui_wake` 字节更正 + `0x7C`/三行根因；本报告写稿前已读。
+- **API 用量**：core 约 5 次（repo meta 1、commits 2、comments 2；clone 不计 API）；远低于未认证 60/h。
 - **未获取/未证**：
   1. FuchaZ 的 f2b 分支源码（`nav_lut_img.c`/`nav_lut_apply`）不在公开仓库，只有 patch 0008 的调用点；我们据“8 组”文档 + 真机结果推断其打包正确，**未逐行读**。
   2. `LUT-FIX` 只有 `when=install`（+57 ms）日志，**没有 `when=final`**；`apu1=0` 不能证明 still 路径。
@@ -293,19 +300,19 @@ Muyky 在 **DC-GX9 v1.5 真机**上把 `sec[4]` 从 `0x05` 改到 `0x07` 做了�
 
 ## 附录 A · 证据索引（可复跑）
 
-**仓库缓存**：`out/fuchaz-latest/repo/`（`1efef2f`）
-**commit 原始 JSON**：`out/fuchaz-latest/commits.json`、`commits_late.json`
-**issue 线程**：`out/fuchaz-latest/comments.json`、`comments2.json`、`comments.txt`、`last_comment.txt`
-**复算脚本**：`out/fuchaz-latest/verify_nodeorder.py`（本报告 §5.1 的 727/729 复现）
+**仓库缓存（工作区）**：`out/fuchaz-latest/repo/`（`1efef2f`）
+**commit 原始 JSON（工作区）**：`out/fuchaz-latest/commits.json`、`commits_late.json`
+**issue 线程（工作区）**：`out/fuchaz-latest/comments.json`、`comments2.json`、`comments.txt`、`last_comment.txt`
+**复算脚本（工作区）**：`out/fuchaz-latest/verify_nodeorder.py`（本报告 §5.1 的 727/729 复现）
 
-**今天 11 份日志 + 4 份 CFG（真机）**：
+**今天 11 份日志 + 5 份 CFG（真机）**：
 `NAVV5-12pages-SW0` · `NAVV5-12pages-SW3` · `NAVV5-trim-SW3-kw3` · `pre-lut` · `LUTWRITE2-086a1c62` · `FLIGHT0-5ec62ebd` · `FLIGHT2A-3349ca0a` · `FLIGHT2B-80352f11` · `FLIGHT2B2-76bc4bfe` · `F2B3-REFUSE-9f20d762` · `LUT-FIX-cef15d2a`
 **照片**：`PANA4258-evidence.jpg`（蓝）· `PANA4260-evidence.jpg`（原色）· `PANA4263-LUT-FIX-evidence.jpg`（暖橙）
 
-**今天读的关键文档**：
+**今天读的关键文档（FuchaZ 仓库内）**：
 `README.md` §2 · `PROGRESS.md` §1.12–§1.22/§2.4–§2.7/§4 · `GX9-交接文档-当前状态.md` · `out/analysis-lut-cbcr-swap-2026-12-09.md` · `out/analysis-navv10-integration-2026-12-09.md` · `out/analysis-muyky-gx9-film-test-2026-12-09.md` · `out/analysis-route-review-2026-12-09.md` · `out/analysis-gx9-ui-task-p_ui_call-2026-12-09.md` · `GX9-地址表-v0.md` §8.1b · `patches/gx9-nova-menu/README.md` + `0006/0008`
 
-**上游对照**：
+**上游对照（工作区 `repo/`，即 frxncyyy/nova）**：
 `repo/developer/src/lut3d.c`（`grp_order`/`lut3d_pack`）· `repo/developer/src/cube.c:87`（`node_rgb` 索引）· `repo/developer/src/feat.c:918`（`lut_flags=7` 原注释）· `repo/developer/src/lut3d.h:38-42`（bit1 语义未证）· `repo/developer/DEVELOPERS.md §5.5`
 
 ## 附录 B · 一句话给主线程

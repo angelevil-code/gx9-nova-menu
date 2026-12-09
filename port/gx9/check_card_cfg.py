@@ -50,6 +50,13 @@ RANGES = {
     #   LUTPROBE=0/1 默认 0；1 = 只读探针，把四个已知 3D-LUT 槽的 unit/flags/value/mode/签名打进日志
     #   LUTHOOK=0/1  默认 0；1 = 装 0x0403F31E 的单点 BL（写 section 后调固件自己的 apply）
     "LUTPROBE": (0, 1), "LUTHOOK": (0, 1),
+    # navv14 新增（port/gx9/navv14/navanav.c 的 cfg_num() 一一对应）：
+    #   L1A2STEP=0/1 默认 0；1 = 0x1A ISO 上限两步配方（先单字节 poke 0x0613B717=0x2B 再提交）
+    "L1A2STEP": (0, 1),
+    # navsub 新增（port/gx9/navsub/navsub.c 的 cfg_num() 一一对应）
+    #   SUB0=0/1   默认 0；1 = 合成 sub 值表实验（会写相机 RAM）
+    #   SUBVAL=0/1 默认 0；0 = 表值 0（净变化 0），1 = 表值 3（eep+0x88 bit9 客观回读）
+    "SUB0": (0, 1), "SUBVAL": (0, 1),
     # nandbak 新增（port/gx9/nandbak/nandbak.c 的 cfg_num() 一一对应）
     "NANDBAK": (0, 1), "FULL": (0, 1),
     "OFFSET": (0x40000000, 0x470BFFFF), "LEN": (1, 0x01000000),

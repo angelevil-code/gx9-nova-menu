@@ -286,7 +286,7 @@ echo "build_navv13.sh: navv12 sealed ($now12) and raw ($raw12) are the artefacts
   echo "ui_relay=df f8 04 c0 60 47 00 bf <nv_ui_recv|1>"
   echo "ui_bl=ea f3 34 f5 (word 0xF534F3EA, offset 0x8301160)"
   echo "ui_wake=msg_send(0xC1,0xC1,0xE8,0,0xE8003,0,0,10) = {0xC1,0xE8,0xE8003,0,0}"
-  echo "tests=check_navv13(47) + test_lut3d_pack(39) + test_lut3d_hook(88) + test_navv13_lut(50) + navv12_equiv vs navv12(101) + navv12/navv11 release guards(165)"
+  echo "tests=check_navv13(47) + test_lut3d_pack(39) + test_lut3d_hook(91) + test_navv13_lut(50) + navv12_equiv vs navv12(101) + navv12/navv11 release guards(165)"
   RELAY_SYM=$(grep -E " [Tt] lut3d_relay$" "$OUT/navanav.nm.txt" | cut -d' ' -f1)
   echo "lut_site=0x0403F31E orig=0xFB37F7FF stub=0x03E9F0EC relay=0x$RELAY_SYM"
   echo "lut_sec=0x14E4 flags=0x07 mode=7 packer=NOVA lut3d_pack (2916 B byte-equal)"

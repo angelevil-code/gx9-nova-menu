@@ -230,6 +230,10 @@ def plant_card(m: M, data: bytes):
 def a_gates():
     print("\nA: fail-closed install gates")
     m = M()
+    # navv11/navv12's slot rule: STUB_SLOT +76..+103 (0x03E9F0E4..0x03E9F0FF) must be all FF.
+    # An untouched slot satisfies it; navv13's 8-byte trampoline at +84 will break it (see below).
+    ck(m.rd(0x03E9F0E4, 20) == b"\xFF" * 20,
+       "baseline: an untouched slot satisfies navv12's +76..+103 all-FF rule")
     # the four neighbour/site words as they really are
     ck(m.u32(LUT_SITE) == LUT_SITE_ORIG, "site 0x0403F31E holds the analysed BL (ff f7 37 fb)")
     ck(m.u32(LUT_SITE - 6) == 0x40E4F241, "neighbour -6 is movw r0,#0x14E4")
@@ -289,6 +293,13 @@ def a_gates():
     ck(m.call("lut3d_hook_rel") == 0x00, "the release verdict getter says OK")
     rc = m.call("lut3d_hook_release")
     ck(rc == 0x73, "second release -> LUT_REL_NONE", hex(rc))
+    # one-way compatibility: navv12 checks +76..+103 all FF and does NOT know our +84 trampoline,
+    # so after a navv13 flight it will fail-closed on its own swap-hook install.  navv13 accepts
+    # navv12's untouched slot, so the other direction is fine.
+    ck(m.rd(0x03E9F0E4, 20) != b"\xFF" * 20,
+       "after navv13, navv12's +76..+103 all-FF rule would REFUSE (reboot before an older card)")
+    ck(m.call("lut_hook_slot_matches") == 1,
+       "navv13's own matcher still accepts the leftover trampoline (adopt, never wipe)")
 
     # a foreign site at release time must not be touched
     m.call("lut3d_hook_install")

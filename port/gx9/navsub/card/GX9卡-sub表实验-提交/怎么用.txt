@@ -1,0 +1,58 @@
+NOVA-GX9 NAVSUB —— 提交档（SUB0=1 SUBVAL=0，首飞：表值 0，净变化 0）
+====================================================================
+
+一、这张卡上有什么（卡根目录，8.3 文件名）
+------------------------------------------
+  GX9LDR.BIN      = out/GX9LDR_NAVSUB.BIN 改名而来
+  NOVAHOLD.CFG    本目录这份（PROBE=1 SUB0=1 SUBVAL=0 SETTLE=3000）
+  NOVALANG.BIN    沿用以前那张卡的
+  跑完卡根会多出 NOVAHOLD.LOG。
+
+二、它做什么（严格按 reports/sub-zero-revive-2026-12-09.md §3 的顺序，一步一日志）
+-------------------------------------------------------------------------------
+  1. 纯读预检 p_call(0x0413F891, 2, 0x05EB08E0, 0x7C, 0)  期望 0（gate_pre）
+  2. 0x03E9F200 先写 32 B 0xFF，再写 24 B 表 {0,4},{3,4},{FFFF}；回读 24 B
+  3. 0x05EB0994 = 0x03E9F200；回读
+  4. 再预检，期望 1（gate_post）
+  5. G_BLOCK {page 0,item 0x7C,value 0,level 2,table 0x05EB08E0} -> p_call(0x04270043)
+     成功收尾 0x41AFE5E 会把闩锁 0x061293F8 置 1：调用前清 0，调用后读 1 = case 体真的跑了
+     拒的副作用 0x41A555E 不应进入：调用前一步用同样的参数查过闸门=1，且行/表逐字节复核
+  6. 读 0x03EAF088 bit9：value 0 -> 应保持 0（净变化 0）；随后立即复核
+  7. 恢复：0x05EB0994 -> 0、表区 -> 32 B FF、eep/mirror 位回基线、G_BLOCK 复原；全部复核
+
+三、怎么跑
+----------
+  1. 先跑“安全档”，确认 gate_pre=0、eep_bit9=0。
+  2. 换这张卡，开机，等 8～10 秒（settle 3 秒 + 七步，约 1 秒内跑完）。
+  3. 关机，取卡，拷 NOVAHOLD.LOG。
+  4. 解析：python port/gx9/navsub/parse_navsub.py NOVAHOLD.LOG
+
+四、PASS 判据（全部满足）
+------------------------
+  [sub] gate_pre=0 ...                改前闸门是关的
+  [sub] step3 sub_wr=1 rb=1 sub=03E9F200
+  [sub] step4 gate_post=1 expect=1
+  [sub] step5 ... apply=00000001 rej=0 via=gate_equiv   success 收尾真的跑了、拒的路径没跑
+  [sub] step6 ... bit9=0 expect=0 obj=1                 value 0 净变化为 0
+  [sub] step7 row_ok=1 sub=00000000 hole_ff=1 eep_eq=1 mirror_eq=1 gb_eq=1
+  [sub] abort=none done=1
+
+  出现任一条即 FAIL，载荷会走恢复并记 abort=step_N：
+  * abort=pre_row / pre_sub / pre_eep / pre_apply / hole_dirty  —— 预检拒绝，零写
+  * abort=pre_ok —— 改前 gate_pre 已经是 1（别的路已经打开），实验主动放弃，零写
+  * abort=step_2/3/4/5/6/7 —— 对应步骤失败，已写的都恢复；把日志带回来
+
+五、第二飞（客观回读，可选）
+----------------------------
+  把 NOVAHOLD.CFG 改成 SUBVAL=1（其余不变）再跑一次：
+    表值变成 3；case 体写 eep+0x88 bit9=1，期望
+      [sub] step6 ... bit9=1 expect=1 obj=1 clear=1 rb=0
+    随后载荷立即把 bit9 清回 0，step7 eep_eq=1。
+  值 1/7 是屏幕命令分支（0x0426E92E 的 A 级反汇编），不写 bit9，所以不能拿 value=1 做客观回读。
+
+六、安全边界
+------------
+  * 只改 RAM：0x03E9F200 表区、0x05EB0994 sub、eep/mirror 的 bit9、G_BLOCK（调用前后复原）。
+  * 无 hook、不接管屏幕、不改代码、不写闪存；重启后启动期 memcpy 会把菜单模型还原。
+  * 任何一步校验失败 -> 不继续 -> 恢复 -> abort=step_N。释放前 sub 与表区都已还原。
+  * 相机黑屏/卡死：直接断电（只改了 RAM），重启后先只读复核页 0 行与 eep 位。

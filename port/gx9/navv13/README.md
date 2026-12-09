@@ -23,10 +23,10 @@ python tools/gen_lut_bin.py --cube my.cube --out a:\\NOVALUT.BIN   # 卡上的�
 | 哈希 | 封尾 `d5100dfe…650e9e`；裸包 `c15cfde1…b92528f`；入口符号 `0x00A13008` |
 | 语言包 | `out/NOVALANG_NAVV13.BIN` **75,008 B** `7a5365dd…c51fc1f`，与 navv10/11/12 **逐字节相同**（navv13 不加词条；三个新行在中文包里回落英文） |
 | 父级 | navv12 封尾 `f575485f…0ded021` / 裸包 `74eb284a…591e5b69`（构建门禁钉死） |
-| 新断言 | **224 条**（静态 47 + 打包/格式 39 + 钩子/relay 88 + 整机 50），**0 failed** |
+| 新断言 | **227 条**（静态 47 + 打包/格式 39 + 钩子/relay 91 + 整机 50），**0 failed** |
 | 父级等价基线 | navv12 自己的 `test_navv12_equiv.py` 直接对拍 navv13↔navv12：**101 条全过**（8,388,608 B 帧逐字节、日志、6 补丁字、store 审计、文件集、8 场景） |
 | 父级门禁 | navv12 发布 guard 57 + navv11 发布 guard 51 + 收尾再跑 navv12 guard 57 = **165 条**，0 failed |
-| 构建检查合计 | **490 条，0 failed** |
+| 构建检查合计 | **493 条，0 failed** |
 | packer 与 NOVA | **逐字节一致**：同一张表（恒等 / 非对称渐变 / 随机 / 平表 / 全 63 / 稀疏单节点）在 armv7 目标码上 2916 B 完全相同；第三方轴主序在同一张表上 **727/729 节点不同** |
 | flags | **0x07**（GX9 的 apply 把 flags 拆成 bit0/bit1/bit3；0x05 与 0x07 只差 bit1，0x05 = 只出色度） |
 | 钩子 | 站点 `0x0403F31E`（`bl 0x0403E990`，apply 唯一的 `bl` 调用点）→ 8 B 跳板 `0x03E9F0EC` → 载荷里的 `lut3d_relay` |
@@ -232,6 +232,7 @@ lutk0i1=… lutk1i0=… lutk1i1=…
 | 轴名 a=Y / b=Cr / c=Cb、9 级输入域 BT.601 full range | C | 上游 LIKELY/假设；判定实验见 `reports/lut-debug-2026-12-09.md` §6.3 |
 | `0x0403F31E` 单点钩在 GX9 取景+JPEG 双生效 | C（他人真机） | 第三方 GX9 路线有 JPEG 证据；我们**未**真机复验 |
 | 菜单直接写 section（LUTHOOK=0 时）的持续性 | C | 固件下一次 build 会重写；要“每帧生效”必须 LUTHOOK=1 |
+| **navv13 → 旧版（navv11/12）同一 boot 回退** | 已知限制 | 旧版的 `slot_is_our_stub()` 要求 `STUB_SLOT+76..+103` 全 `FF`，不认我们在 +84 的 8 B 跳板；先跑过 navv13 再插旧卡，旧版会在主钩子 install 处 **fail-closed REFUSE（不写任何字节）**。反向（旧版→navv13）没问题，navv13 会 adopt。**回退旧版请先关机重启**（RAM 清空） |
 | 段数据写与 AVIO 读的并发撕裂 | C | 钩子路径与固件 apply 同上下文（NOVA 同构做法）；UI 上下文的一次性菜单写未验证撕裂窗口 |
 
 **第一次真机建议**：先跑 `GX9卡-navv13-LUT探针`（`LUTPROBE=1`，LUTHOOK=0）——它零写、只读，
