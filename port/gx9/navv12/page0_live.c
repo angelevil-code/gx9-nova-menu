@@ -41,7 +41,7 @@ static char p0_hex[P0_N][32][7];           /* the raw-code strings (0x0000..0xFF
 /* the event ring: one line each.  p0rd/p0wr/p0l1 are the three things a reader must be able to
  * grep; 16 lines is more than one flight needs (a refresh adds <= 5) and keeps .bss tiny. */
 #define P0_EVN 16
-#define P0_EVL 48
+#define P0_EVL 56
 static char p0_ev[P0_EVN][P0_EVL];
 static int p0_evn, p0_evw;
 

@@ -30,7 +30,7 @@ static u32 p9_wr, p9_wrok, p9_l1;          /* cumulative since entry()          
 static char p9_hex[P9_N][32][7];           /* raw-code strings (0x0000..0xFFFF), built lazily   */
 
 #define P9_EVN 16
-#define P9_EVL 48
+#define P9_EVL 56
 static char p9_ev[P9_EVN][P9_EVL];
 static int p9_evn, p9_evw;
 

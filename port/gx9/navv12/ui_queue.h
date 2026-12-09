@@ -49,9 +49,14 @@
 #define UI_MSG_RECV    0x0421AE16u
 #define UI_MSG_SEND    0x0421ACF4u
 #define UI_MAILBOX     0x000000C1u
-#define UI_TICK_W0     0x000000C1u         /* the idle tick, as 0x03F6D638 builds it      */
+/* The idle tick, byte for byte as 0x03F6D638 synthesises it.  NOTE the third word: the literal
+ * the firmware loads (0x03F6D70C) is 0x000E8004, while the *dispatch compare* at 0x03F6D5C2 tests
+ * for 0x000E8003 (sub.w #0xE8000 ; subs #3).  They are two different words; sending 0xE8003 would
+ * take the 0x03F6D5E4 shortcut, which the timeout path itself never takes (0x03F6D64A branches to
+ * 0x03F6D5CA).  We copy the block the firmware really synthesises -> 0xE8004 (README "the 3 vs 4"). */
+#define UI_TICK_W0     0x000000C1u
 #define UI_TICK_W1     0x000000E8u
-#define UI_TICK_W2     0x000E8003u
+#define UI_TICK_W2     0x000E8004u
 
 /* ui_install()/ui_release() verdicts: 0 = ok, 0x5x = refused (the site was NOT left patched). */
 #define UI_OK           0u
@@ -109,6 +114,7 @@ u32  ui_test_rc(void);
 u32  ui_test_self(void);
 int  ui_noop_job(u32 a0, u32 a1, u32 a2, u32 a3);   /* marks a0; returns 0x5E1F              */
 u32  ui_noop_runs(void);
+u32  ui_noop_self(void);       /* the no-op job's own stack-identity verdict */
 
 /* test surface: the queue itself (the suites drive it and inject a simulated interrupt).  These
  * are exported, not hidden, so a test can enqueue from "another task" while the consumer runs. */

@@ -187,6 +187,7 @@
 #include "page9_live.h"        /* navv11: the camera's page 9 -- same machine, page-9 table           */
 #include "p23_page.h"          /* navv11: camera pages 2/3 -- preview only, level-1 open              */
 #include "pages_v11.h"         /* navv11: navv10's 10 pages + camera 9 + preview pages 2/3            */
+#include "ui_queue.h"          /* navv12: run a job in the camera's UI task (UIHOOK/UIQ/UITEST)      */
 #include "../common/payload_verify.h"  /* navv6: the GX9S trailer self-check (kit/payload_seal.py)      */
 
 /* clean+invalidate, ARM mode (even address): only to drop stale cache lines before READING a
@@ -405,6 +406,9 @@ typedef struct {
     u32 rec, surf, idx, stride, w, h, front, back;
     u32 h_exp, composed, h_band;
     u32 why, verdict;
+    /* navv12: the UI-task hook's install verdict (0 = not requested, 1 = armed, 0x5x = refused).
+     * uirecv/uijobs/uiwk/uiwo/uitest/uiself are read live from ui_queue.c when the log is built. */
+    u32 uihook;
 } hstate;
 
 typedef struct {
@@ -442,6 +446,13 @@ typedef struct {
     u32 p9real;
     u32 p9l1;
     u32 p23l1;
+    /* navv12: UIHOOK=0/1 installs the UI task's recv hook (0x03F6D5B4 -> relay -> nv_ui_recv),
+     * UIQ=0/1 makes the page 0/9 level-2 commits run as jobs in that task, UITEST=0/1 queues one
+     * no-op job and waits 300 ms.  ALL THREE DEFAULT TO 0: with them 0 the flight is navv11 --
+     * no site read, no wake tick, no new log field (test_navv12_equiv.py). */
+    u32 uihook;
+    u32 uiq;
+    u32 uitest;
 } cfg_t;
 
 static hstate st;
@@ -1181,6 +1192,10 @@ static u32 restore_site(u32 patched)
 
 static void unhook(void)
 {
+    /* navv12: give the UI task its own recv back FIRST (the commit jobs it may still hold are
+     * cancelled inside ui_release()), then the display funnel.  Both restores go through the same
+     * IRQ-locked SMP publish gate and are read back. */
+    ui_release();
     st.rel = restore_site(st.patched);                      /* never over somebody else's bytes */
     st.done = 1u;                                           /* a stale B.W is pass-through now */
 }
@@ -1701,6 +1716,25 @@ static void log_emit(u32 final)
         sb_s(&s, " p23mode="); sb_d(&s, (u32)p23_l1());
         if (p23_log_text(ev23, (int)sizeof ev23) > 0) sb_s(&s, ev23);
     }
+    /* navv12: the UI-task queue's evidence.  Emitted ONLY when the card asked for one of the three
+     * keys: UIHOOK=UIQ=UITEST=0 writes exactly navv11's log (that equality is a test, not a
+     * comment).  uihook= 0 not requested / 1 armed / 0x5x refused; uirecv= nv_ui_recv() entries;
+     * uijobs= jobs the UI task executed; uitest= 0 not run / 1 the no-op job completed / 2 timeout;
+     * uiself= 1 the job saw the UI task's stack; uiq= the EFFECTIVE switch (needs a live hook);
+     * uiwk= wake ticks posted; uiwo= producer waits that timed out. */
+    if (cfg.uihook || cfg.uiq || cfg.uitest) {
+        sb_s(&s, "\nuihook=");
+        if (st.uihook == 0u) sb_d(&s, 0u);
+        else if (st.uihook == 1u) sb_d(&s, 1u);
+        else { sb_s(&s, "0x"); sb_x2(&s, st.uihook); }
+        sb_s(&s, " uirecv="); sb_d(&s, ui_recv_calls());
+        sb_s(&s, " uijobs="); sb_d(&s, ui_jobs_run());
+        sb_s(&s, " uitest="); sb_d(&s, ui_test_rc());
+        sb_s(&s, " uiself="); sb_d(&s, ui_test_self());
+        sb_s(&s, " uiq="); sb_d(&s, ui_effective_q());
+        sb_s(&s, " uiwk="); sb_d(&s, ui_wakes());
+        sb_s(&s, " uiwo="); sb_d(&s, ui_timeouts());
+    }
     sb_s(&s, "\nbands="); sb_d(&s, BANDS);
     for (i = 0; i < BANDS; i++) { sb_s(&s, " h"); sb_d(&s, i); sb_s(&s, "="); sb_x8(&s, st.hb[i]); }
 
@@ -1807,6 +1841,11 @@ static void cfg_default(void)
     cfg.p9real = 1u;
     cfg.p9l1 = 1u;
     cfg.p23l1 = 1u;
+    /* navv12: the UI-task queue is opt-in.  UIQ=1 without a successfully installed UIHOOK falls
+     * back to navv11's direct commit (ui_effective_q=0) instead of hanging on a queue nobody runs. */
+    cfg.uihook = 0u;
+    cfg.uiq = 0u;
+    cfg.uitest = 0u;
 }
 
 static u32 cfg_num(const char *buf, u32 i, u32 k, u32 lo, u32 hi, u32 *out)
@@ -1898,6 +1937,12 @@ static int cfg_parse(int n)
             if (cfg_num(cfgbuf, i, k, 0u, 2u, &cfg.p9l1)) { cfg.keys++; got = 1; }
         } else if ((k = key_match(cfgbuf, i, "P23L1")) != 0) {
             if (cfg_num(cfgbuf, i, k, 0u, 1u, &cfg.p23l1)) { cfg.keys++; got = 1; }
+        } else if ((k = key_match(cfgbuf, i, "UIHOOK")) != 0) {
+            if (cfg_num(cfgbuf, i, k, 0u, 1u, &cfg.uihook)) { cfg.keys++; got = 1; }
+        } else if ((k = key_match(cfgbuf, i, "UIQ")) != 0) {
+            if (cfg_num(cfgbuf, i, k, 0u, 1u, &cfg.uiq)) { cfg.keys++; got = 1; }
+        } else if ((k = key_match(cfgbuf, i, "UITEST")) != 0) {
+            if (cfg_num(cfgbuf, i, k, 0u, 1u, &cfg.uitest)) { cfg.keys++; got = 1; }
         } else if ((k = key_match(cfgbuf, i, "SEL")) != 0) {
             if (cfg_num(cfgbuf, i, k, 0u, MAX_SEL, &cfg.sel0)) { cfg.keys++; got = 1; }
         } else if ((k = key_match(cfgbuf, i, "VAL0")) != 0) {
@@ -2083,6 +2128,20 @@ int entry(u32 status)
     }
     st.rr = cfg.rerender;
     st.verdict = V_HOOKED;                                    /* any concurrent release log is right */
+
+    /* navv12: the camera UI task's recv hook.  Installed only after the display hook is safely armed:
+     * a flight that never holds the menu never needs it, and installing it before a REFUSE would
+     * leave firmware code patched for a payload that is about to return.  A refusal here is LOGGED,
+     * not fatal (the menu still works; UIQ=1 then falls back to navv11's direct call, and the log
+     * says uihook=0x5x uiq=0).  ui_install() posts the one wake tick the UI task needs to leave
+     * msg_recv(0xC1, sp, -1); without it the first job waits for a real message. */
+    ui_config(cfg.uihook, cfg.uiq, cfg.uitest);
+    (void)ui_install();
+    st.uihook = ui_hook_active() ? 1u : ui_install_rc();
+    ui_set_effective_q((cfg.uiq && ui_hook_active()) ? 1u : 0u);
+    p0_set_uiq((int)ui_effective_q());
+    p9_set_uiq((int)ui_effective_q());
+    if (cfg.uitest) ui_selftest();
 
     /* navv4 OSDOFF: patch the visibility applier only after the swap hook is safely armed.  A
      * failure here is not fatal -- the menu still works, the camera grid simply stays on -- so it

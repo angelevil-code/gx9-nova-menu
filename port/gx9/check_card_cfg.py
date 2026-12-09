@@ -41,6 +41,15 @@ RANGES = {
     #   P9L1=0/1/2 默认 1；页 9 不能写的行：0 只说一句 / 1 开原生界面并交还屏幕 / 2 开了但继续冻结
     #   P23L1=0/1 默认 1；相机页 2/3 只预览：1 = 按 SET 开原生界面，0 = 只提示不发调用
     "P9REAL": (0, 1), "P9L1": (0, 2), "P23L1": (0, 1),
+    # navv12 新增（port/gx9/navv12/navanav.c 的 cfg_num() 一一对应）：
+    #   UIHOOK=0/1 默认 0；1 = 把相机 UI 任务的 msg_recv 站点接到 relay/nv_ui_recv
+    #   UIQ=0/1    默认 0；1 = 页 0/页 9 的 level-2 commit 排进 UI 任务（需 UIHOOK 装钩成功）
+    #   UITEST=0/1 默认 0；1 = 排一个 no-op job 并等 300 ms（日志 uitest=/uiself=）
+    "UIHOOK": (0, 1), "UIQ": (0, 1), "UITEST": (0, 1),
+    # navv13 新增（port/gx9/navv13/navanav.c 的 cfg_num() 一一对应）：
+    #   LUTPROBE=0/1 默认 0；1 = 只读探针，把四个已知 3D-LUT 槽的 unit/flags/value/mode/签名打进日志
+    #   LUTHOOK=0/1  默认 0；1 = 装 0x0403F31E 的单点 BL（写 section 后调固件自己的 apply）
+    "LUTPROBE": (0, 1), "LUTHOOK": (0, 1),
     # nandbak 新增（port/gx9/nandbak/nandbak.c 的 cfg_num() 一一对应）
     "NANDBAK": (0, 1), "FULL": (0, 1),
     "OFFSET": (0x40000000, 0x470BFFFF), "LEN": (1, 0x01000000),

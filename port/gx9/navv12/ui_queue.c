@@ -24,13 +24,13 @@ volatile u32 ui_recv_sp;                  /* the UI task's stack pointer seen in
 volatile u32 ui_marks[8];
 volatile u32 ui_marks_n;
 
-static u32 ui_want_hook, ui_want_q, ui_want_test;
+static u32 ui_want_hook;
 static u32 ui_qon;
 static u32 ui_inst_rc, ui_rel_rc;
 static u32 ui_wakes_n, ui_recv_n, ui_jobs_n, ui_waits_n, ui_wo_n;
 static u32 ui_orig_w;                     /* the original site word, as read at install             */
 static u32 ui_bl_w;                       /* the BL word we installed                              */
-static u32 ui_test_rc, ui_test_self_v, ui_test_done, ui_noop_n, ui_noop_self_v;
+static u32 ui_tst_rc, ui_tst_self, ui_tst_done, ui_noop_n, ui_noop_self_v;
 
 /* ---- Thumb-2 BL encoder (same arithmetic as native.c:enc_branch; the 0x04758020 case is the
  * ---- one the tests pin: EA F3 34 F5 = 0xF534F3EA) ------------------------------------------------ */
@@ -52,27 +52,27 @@ static int enc_bl(u32 at, u32 to, u8 out[4])
 /* ---- config / evidence ------------------------------------------------------------------------ */
 void ui_config(u32 hook, u32 queue, u32 test)
 {
+    (void)queue; (void)test;
     ui_want_hook = hook ? 1u : 0u;
-    ui_want_q = queue ? 1u : 0u;
-    ui_want_test = test ? 1u : 0u;
     ui_qon = 0u;
 }
 void ui_set_effective_q(u32 on) { ui_qon = on ? 1u : 0u; }
-u32 ui_effective_q(void) { return ui_qon; }
-int ui_hook_active(void) { return (int)ui_active; }
-u32 ui_install_rc(void) { return ui_inst_rc; }
-u32 ui_release_rc(void) { return ui_rel_rc; }
-u32 ui_wakes(void) { return ui_wakes_n; }
-u32 ui_recv_calls(void) { return ui_recv_n; }
-u32 ui_jobs_run(void) { return ui_jobs_n; }
-u32 ui_waits(void) { return ui_waits_n; }
-u32 ui_timeouts(void) { return ui_wo_n; }
-u32 ui_test_rc(void) { return ui_test_rc; }
-u32 ui_test_self(void) { return ui_test_self_v; }
-u32 ui_noop_runs(void) { return ui_noop_n; }
+__attribute__((used, retain)) u32 ui_effective_q(void) { return ui_qon; }
+__attribute__((used, retain)) int ui_hook_active(void) { return (int)ui_active; }
+__attribute__((used, retain)) u32 ui_install_rc(void) { return ui_inst_rc; }
+__attribute__((used, retain)) u32 ui_release_rc(void) { return ui_rel_rc; }
+__attribute__((used, retain)) u32 ui_wakes(void) { return ui_wakes_n; }
+__attribute__((used, retain)) u32 ui_recv_calls(void) { return ui_recv_n; }
+__attribute__((used, retain)) u32 ui_jobs_run(void) { return ui_jobs_n; }
+__attribute__((used, retain)) u32 ui_waits(void) { return ui_waits_n; }
+__attribute__((used, retain)) u32 ui_timeouts(void) { return ui_wo_n; }
+__attribute__((used, retain)) u32 ui_test_rc(void) { return ui_tst_rc; }
+__attribute__((used, retain)) u32 ui_test_self(void) { return ui_tst_self; }
+__attribute__((used, retain)) u32 ui_noop_runs(void) { return ui_noop_n; }
+__attribute__((used, retain)) u32 ui_noop_self(void) { return ui_noop_self_v; }
 
 /* ---- the wake tick ---------------------------------------------------------------------------- */
-void ui_wake(void)
+__attribute__((used, retain)) void ui_wake(void)
 {
     if (!ui_active) return;
     /* Exactly the block the UI loop synthesises on a receive timeout at 0x03F6D638:
@@ -84,7 +84,7 @@ void ui_wake(void)
 }
 
 /* ---- the consumer ----------------------------------------------------------------------------- */
-void ui_run_jobs(void)
+__attribute__((used, retain)) void ui_run_jobs(void)
 {
     while (ui_tail != ui_head) {
         ui_job *j;
@@ -121,7 +121,7 @@ __attribute__((used, noinline)) int nv_ui_recv(int mbx, void *buf, int tmo)
 }
 
 /* ---- the producer ----------------------------------------------------------------------------- */
-int ui_call(u32 fn, u32 a0, u32 a1, u32 a2, u32 a3)
+__attribute__((used, retain)) int ui_call(u32 fn, u32 a0, u32 a1, u32 a2, u32 a3)
 {
     u32 irq, s, slot;
     ui_job *j;
@@ -141,7 +141,7 @@ int ui_call(u32 fn, u32 a0, u32 a1, u32 a2, u32 a3)
     return (int)s;
 }
 
-int ui_wait(int ticket, u32 timeout_ms, u32 *ret)
+__attribute__((used, retain)) int ui_wait(int ticket, u32 timeout_ms, u32 *ret)
 {
     u32 t0, i;
     if (ticket <= 0) return -3;
@@ -167,7 +167,7 @@ int ui_wait(int ticket, u32 timeout_ms, u32 *ret)
 }
 
 /* ---- install / release ------------------------------------------------------------------------ */
-u32 ui_install(void)
+__attribute__((used, retain)) u32 ui_install(void)
 {
     static const u8 relay_bytes[8] = { 0xDF, 0xF8, 0x04, 0xC0, 0x60, 0x47, 0x00, 0xBF };
     u32 relay[3], w, i;
@@ -208,7 +208,7 @@ u32 ui_install(void)
     return UI_OK;
 }
 
-void ui_release(void)
+__attribute__((used, retain)) void ui_release(void)
 {
     u8 orig[4];
     if (!ui_active) return;
@@ -239,7 +239,7 @@ void ui_release(void)
 }
 
 /* ---- UITEST ----------------------------------------------------------------------------------- */
-int ui_noop_job(u32 a0, u32 a1, u32 a2, u32 a3)
+__attribute__((used, retain)) int ui_noop_job(u32 a0, u32 a1, u32 a2, u32 a3)
 {
     u32 sp, i;
     (void)a1; (void)a2; (void)a3;
@@ -259,17 +259,17 @@ int ui_noop_job(u32 a0, u32 a1, u32 a2, u32 a3)
     return 0x5E1F;
 }
 
-void ui_selftest(void)
+__attribute__((used, retain)) void ui_selftest(void)
 {
     int tk;
     u32 ret = 0;
-    ui_test_rc = 0;
-    if (ui_test_done) return;
-    ui_test_done = 1;
-    if (!ui_active) { ui_test_rc = 2u; return; }
+    ui_tst_rc = 0;
+    if (ui_tst_done) return;
+    ui_tst_done = 1;
+    if (!ui_active) { ui_tst_rc = 2u; return; }
     tk = ui_call(((u32)(void *)ui_noop_job) | 1u, 0u, 0u, 0u, 0u);
-    if (tk <= 0) { ui_test_rc = 2u; return; }
-    if (ui_wait(tk, 300u, &ret) == 0 && ret == 0x5E1Fu) ui_test_rc = 1u;
-    else ui_test_rc = 2u;
-    ui_test_self_v = ui_noop_self_v;
+    if (tk <= 0) { ui_tst_rc = 2u; return; }
+    if (ui_wait(tk, 300u, &ret) == 0 && ret == 0x5E1Fu) ui_tst_rc = 1u;
+    else ui_tst_rc = 2u;
+    ui_tst_self = ui_noop_self_v;
 }

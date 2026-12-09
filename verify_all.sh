@@ -29,6 +29,8 @@ run "navprobe (只读探针)" 0 sh port/gx9/navprobe/build_navprobe.sh
 run "navv9 (产品版: navv7+navv8)" 0 sh port/gx9/navv9/build_navv9.sh
 run "navv10 (页0真读写)" 0 sh port/gx9/navv10/build_navv10.sh
 run "navv11 (页9真读写)" 0 sh port/gx9/navv11/build_navv11.sh
+run "navv12 (UI任务队列)" 0 sh port/gx9/navv12/build_navv12.sh
+run "navv13 (实时LUT)" 0 sh port/gx9/navv13/build_navv13.sh
 echo "== 独立测试（与构建无关的复跑） =="
 run "slot 自愈" 0 python port/gx9/hookdraw/test_hookdraw_slotclean.py
 run "DISPHOLD 修复/尺子" 0 python port/gx9/hookdraw/test_hookdraw_repair.py
