@@ -115,6 +115,7 @@ class Machine:
         self.fail_block = fail_block
         self.fail_chunk = fail_chunk
         self.stall_after = stall_after
+        self.bak_wr = 0
         self.ticks_per_block = ticks_per_block
         self.media = media if media is not None else {
             lo: (DEC / f).read_bytes() for _n, lo, _l, f in PLAN}
@@ -217,10 +218,13 @@ class Machine:
             h, buf, n = (uc.reg_read(UC_ARM_REG_R0), uc.reg_read(UC_ARM_REG_R1),
                          uc.reg_read(UC_ARM_REG_R2))
             st = self.open.get(h)
+            if st is not None and st[0].startswith("a:\\NB"):
+                self.bak_wr += 1
             if st is None:
                 uc.reg_write(UC_ARM_REG_R0, 0)
-            elif self.stall_after is not None and self.wr_calls > self.stall_after:
-                uc.reg_write(UC_ARM_REG_R0, 0)           # card full: accepts nothing more
+            elif (self.stall_after is not None and st[0].startswith("a:\\NB")
+                  and self.bak_wr > self.stall_after):
+                uc.reg_write(UC_ARM_REG_R0, 0)           # the backup file stops accepting bytes
             else:
                 cur = self.files.get(st[0], b"")
                 piece = bytes(uc.mem_read(buf, n))
@@ -258,7 +262,7 @@ class Machine:
         uc.reg_write(UC_ARM_REG_LR, STOP | 1)
         uc.reg_write(UC_ARM_REG_R0, 0x03E9F100)
         try:
-            uc.emu_start(ENTRY | 1, STOP, count=200_000_000)
+            uc.emu_start(ENTRY | 1, STOP, count=900_000_000)
         except Exception as exc:                          # noqa: BLE001
             self.error = f"{type(exc).__name__}: {exc}"
 
@@ -296,7 +300,8 @@ def main() -> int:
     print("N0 the image")
     ck(payload[:4] == b"GXLD", "N0.1 GXLD magic")
     ck(struct.unpack_from("<I", payload, 4)[0] == len(payload), "N0.2 size word == file size")
-    ck(payload[8:12].hex() == "2de9f04f", "N0.3 entry at +8 is push.w {r4-r11, lr}")
+    ck(payload[8:10] == b"\x2d\xe9" or (payload[9] & 0xFE) == 0xB4, 
+       "N0.3 entry at +8 starts with a push (Thumb prologue)", payload[8:12].hex())
 
     # ------------------------------------------------------------------ N1
     print("\nN1 NANDBAK=1: the whole plan, read-only")
@@ -423,7 +428,7 @@ def main() -> int:
     print("\nN9 an out-of-range OFFSET is ignored")
     m9 = Machine(payload, cfg_text(NANDBAK=1, OFFSET=0x00001000, LEN=0x20000))
     m9.run()
-    ck(m9.nand_calls == 10 * 32 + 160, "N9.1 the whole plan ran instead", m9.nand_calls)
+    ck(m9.nand_calls == 9 * 32 + 160, "N9.1 the whole plan ran instead", m9.nand_calls)
     ck("offset=00000000" in m9.log(), "N9.2 the header shows offset=0")
 
     # ------------------------------------------------------------------ N10

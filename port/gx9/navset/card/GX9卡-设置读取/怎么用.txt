@@ -1,0 +1,44 @@
+NOVA-GX9 NAVSET —— 设置读取卡（纯只读，L2SET=0）
+=================================================
+
+一、这张卡上要有什么（卡根目录，8.3 文件名）
+--------------------------------------------
+  GX9LDR.BIN       = out/GX9LDR_NAVSET.BIN 改名而来（唯一要替换的文件）
+  NAVSET.CFG       = 本目录这一份（PROBE=1 L2SET=0 SETTLE=3000）
+  （可选）NOVALANG.BIN —— 本载荷不显示任何字，没有它也能跑
+
+  跑完卡根目录会多出 NAVSET.LOG —— 唯一产物。
+
+二、怎么跑
+----------
+  1. 相机装好卡，开机，等相机正常起来（载荷在卡挂载回调里跑，约 4 秒）。
+  2. 关机，取卡，把 NAVSET.LOG 拷到电脑上。
+  3. 先搜这几行：
+       [set] gb pre page=.. item=.. value=.. level=.. table=..
+       [set] row i=0 id=000C st=4 ty=1 sub=05EB0E98 nv=4
+       [set] rd k=0 item=000C ... val=0000 item_after=000C level=1 ... ok=1
+       [set] rd k=1 item=0003 ...
+       [set] rd k=2 item=000C ...
+       [set] l2 off=1 l2set=0 note=no_level2_call
+       [set] done=1 l2set=0 l2ok=0
+
+  判据（第一层）：三条 rd 都以 level=1 收尾 —— 说明 level-0 调用被固件接住了，
+  读这条通。第二条判据是 val（G_VAL）：**本载荷的离线复算表明 level-0 不写 G_VAL**，
+  它把「当前行 id」写进 G_ITEM，所以 val=0000、item_after=000C 是**预期**结果，
+  不是失败（详见 README「level-0 的实测语义」）。
+
+三、安全
+--------
+  * L2SET=0：代码里一次 level-1 / level-2 调用都没有；离线 unicorn 用计数器证明
+    0 次 level-2（tests 里 N1.3）。
+  * 载荷自己的写只有 G_BLOCK 的 5 个字段 × 3 次读 + 退出前一次还原，全部在
+    0x0613B0E0..+0x2B 内；不碰闪存、不接管屏幕、不安装钩子。
+  * 固件侧副作用：level-0 分支自己会把当前行写进 0x03EAF000 的 eeprom 影子并做一次
+    菜单刷新（固件自己的代码，不是我写的）。按静态分析这是正常路径；真机未证实。
+  * 如果开机后相机重启：最可能是 level-0 调用落在了 UI 任务还没准备好的时刻。
+    卡上仍有重启前刷过的日志（头 + 表 + 已完成的读）。把 SETTLE 调大（例如 6000）再试。
+
+四、把日志带回来
+----------------
+  NAVSET.LOG 里没有一行 [set] l2write 就对了。报告 reports/navset-2026-12-09.md
+  第 4 节写了每一行日志怎么读。

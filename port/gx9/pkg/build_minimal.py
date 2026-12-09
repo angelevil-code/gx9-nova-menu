@@ -491,8 +491,6 @@ def main(argv=None) -> int:
         official_path = args.official.resolve()
         if out in (base_path, official_path):
             raise BuildError("refusing to overwrite the base or official image")
-        if out.exists() and out.stat().st_size == 0:
-            raise BuildError(f"refusing to overwrite empty file {out}")
 
         key = load_key(args.key_file)
         rebuild_mod = load_rebuild()
@@ -500,7 +498,7 @@ def main(argv=None) -> int:
         print("=" * 78)
         print("GX9 minimal package: revert program version word 0x0154 -> 0x0151")
         print("=" * 78)
-        base_img, official_img, plains, official_plains, pre = check_base(base_path, official_path, key)
+        base_img, official_img, plains, official_plains, _pre = check_base(base_path, official_path, key)
         print(f"base     : {base_path.name}  {len(base_img.data):,} B  sha256 {sha256(base_img.data)[:16]}...")
         print(f"official : {official_path.name}  {len(official_img.data):,} B  sha256 {sha256(official_img.data)[:16]}...")
         print(f"key      : sha256(fingerprint) {sha256(key)[:16]}... (value not shown)")
@@ -579,7 +577,7 @@ def main(argv=None) -> int:
         print(f"manifest : {json_path}")
         print("WARNING  : offline artefact only. Not signed, not tested on a camera, never flashed by this tool.")
         return 0
-    except (BuildError, U.UpdError, OSError, ValueError) as exc:
+    except (BuildError, U.UpdError, OSError, ValueError, ImportError) as exc:
         print(f"\nFAIL-CLOSED: {exc}", file=sys.stderr)
         return 2
 

@@ -31,3 +31,16 @@
 - 审计另一条路线：确认他们的按键静音可行（我们复核 22/22 PASS）、AVIO 路径真实存在；同时定性了他们毁机的真因（入口 guard 分支被跳过）和 LUT 方案的三个硬伤。
 - **navv5** 出包：= navv4 + `MUTEKEY`，`out/GX9LDR_NAVV5.BIN` **208,460 B** / `5c6cc188…`；门禁加到 **22 道**，`build_navv5.sh` 内部 **1,390 条断言**。
 - 仍未真机验证：6 页菜单、`OSDOFF=1`、`MUTEKEY=1`、navv4 的两个修复。
+
+## 2026-12-09（下午—晚上）
+
+- **navv4/navv5 修 P0**：释放路径不再擦 trampoline；install 站点三态（ORIG/OUR_PATCH 收养/OTHER 拒绝）；回写必回读。断言 1,264 / 1,456。
+- **navv6**：菜单 6 页 → **9 页 / 47 行 / 147 值**；语言行改为只读展示；封尾（`GX9S` 40 B trailer + CRC32）。断言 1,555。
+- **载荷自校验工具**：`kit/payload_seal.py`（seal/verify/strip/fuse）+ `payload_verify.c`（strip 后 670 B）；失败即回原厂路径。
+- **只读探针 navprobe**：dump 原生菜单块 / 值表 / G_BLOCK 候选；可选往 My Menu 空槽写一行（默认关闭）。
+- **NAND 只读备份载荷**：9,052 B，294 断言；核实 `0x041FFECE` 必须用奇数指针 `0x041FFECF` 调，返回码只看负值；postboot3 CRC32 = `0x989B8927` 一致。
+- **定位 L2 提交分派器** `0x04270042`（level 0 = 读、level 2 = 固件自己 commit）；G_BLOCK 孪生 `0x0613B0E0`；page 0/9 commit `0x0426E066`。
+- **菜单表完全建模**：`0x05EB0000`（0x28D7C）、行 `{id,state,type,sub}`、页 `0x15` 有 23 个 My Menu 空槽。
+- **卸载分析**：189 B 里**只有 5 B 是语义改动**（4 B `bl` + 1 B 版本字），其余 184 B 在官方擦除态空洞；回滚用官方 1.51 即可（版本门静态证明空转）。
+- **钩子安全审计**：42 项 × 3 载荷，18 项缺口、P0 6 项；G2.6 跨核 I-cache 为最可能真救命的一条。
+- **桌面卡整理**：14 张 → 7 张 + 归档 + `GX9卡-先看这个.txt`。

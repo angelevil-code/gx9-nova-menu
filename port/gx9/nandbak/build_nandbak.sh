@@ -104,7 +104,12 @@ case "$FINAL" in
     echo "build_nandbak.sh: refusing to write $FINAL (a protected artefact name)" >&2; exit 1 ;;
 esac
 
-CF="--target=armv7a-none-eabi -march=armv7a -mthumb -O1 -ffreestanding -nostdlib -fPIC -fno-builtin -fno-inline -mfloat-abi=soft -mno-unaligned-access -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -I../sdk -I. -I../../../repo/developer/src -Wall -Wextra -Wno-unused-parameter -Wno-unused-const-variable -Wno-unused-variable -Wno-missing-field-initializers"
+# -O0, deliberately: at -O1 clang emits IT blocks (e.g. sb_c's `itttt ne` around an `ldrd`), and
+# unicorn 2.1.4 mis-models the flag update of the `subs` that follows such a block (it runs the
+# emit loop in sb_d forever).  The payload itself is correct -- but we refuse to ship an image that
+# the offline emulator cannot reproduce, so the tested image and the shipped image are the same
+# -O0 build.  check_nandbak.py asserts the image contains no IT instruction at all.
+CF="--target=armv7a-none-eabi -march=armv7a -mthumb -O0 -ffreestanding -nostdlib -fPIC -fno-builtin -fno-inline -mfloat-abi=soft -mno-unaligned-access -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -I../sdk -I. -I../../../repo/developer/src -Wall -Wextra -Wno-unused-parameter -Wno-unused-const-variable -Wno-unused-variable -Wno-missing-field-initializers"
 
 echo "build_nandbak.sh: compiling the payload + the read-only platform layer"
 clang $CF -fstack-usage -c nandbak.c -o "$OUT/nandbak.o"
@@ -153,15 +158,14 @@ llvm-size "$OUT/nandbak.elf" > "$OUT/nandbak.size.txt"
 
 echo "build_nandbak.sh: static contract (layout / ONE NAND entry / no store / no write or erase)"
 "$PY" -B check_nandbak.py --elf "$OUT/nandbak.elf" --bin "$OUT/nandbak.bin" \
-  --disasm "$OUT/nandbak.disasm.txt" --readelf "$OUT/nandbak.readelf.txt" \
+  --disasm "$OUT/nandbak.disasm.txt" --readelf "$OUT/nandbak.readelf.txt" --nm "$OUT/nandbak.nm.txt" \
   --su "$OUT/nandbak.su" --su "$OUT/plat_nandbak.su"
 
 echo "build_nandbak.sh: the offline truth (function at 0x041FFECE, partition addresses, CRC gate, CFG)"
-"$PY" -B test_nandbak_offline.py --card card/GX9卡-NAND备份/NOVAHOLD.CFG
+"$PY" -B test_nandbak_offline.py --card "card/GX9卡-NAND备份/NOVAHOLD.CFG" --bin "$OUT/nandbak.bin"
 
 echo "build_nandbak.sh: the payload itself, under unicorn, against the real partition bytes"
-"$PY" -B test_nandbak.py --bin "$OUT/nandbak.bin" --elf "$OUT/nandbak.elf" \
-  --disasm "$OUT/nandbak.disasm.txt"
+"$PY" -B test_nandbak.py --bin "$OUT/nandbak.bin"
 
 GUARD_AFTER=$(sha256sum $GUARD_BINS | awk '{print $1}' | tr '\n' ' ')
 if [ "$GUARD_BEFORE" != "$GUARD_AFTER" ]; then

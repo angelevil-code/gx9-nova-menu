@@ -590,6 +590,44 @@ def v8_log_surface(payload: bytes) -> None:
        m2.rd(RECORD, 4).hex())
 
 
+# --------------------------------------------------------------------------- V9
+def v9_osdoff_together(payload: bytes) -> None:
+    print("V9: OSDOFF=1 and MUTEKEY=2 live in the same 104-byte slot and both come back")
+    APPLIER = 0x0407F9AA
+    APPLIER_ORIG = 0xB0CEB510
+    OSD_STUB = 0x03E9F0C8
+    m = machine(payload, T.cfgtxt(FRAMES=40, HOLD=60000, PROBE=0, MUTEKEY=2, OSDOFF=1))
+    calls = call_log(m)
+    boot(m, "OSDOFF+MUTEKEY=2")
+    ck(m.error is None, "the combined flight installed without fault", m.error or "")
+    ck(m.u32(APPLIER) != APPLIER_ORIG, "OSDOFF: the visibility applier is patched",
+       hex(m.u32(APPLIER)))
+    ck(m.u32(SITE) != ORIG, "MUTEKEY=2: the BL is patched", hex(m.u32(SITE)))
+    ck(m.rd(OSD_STUB, 28) != b"\xff" * 28, "OSDOFF: its 28-byte trampoline is in the slot",
+       m.rd(OSD_STUB, 4).hex())
+    ck(m.rd(THUNK, 4) == b"\x00\x4b\x18\x47",
+       "MUTEKEY=2: its thunk sits right after the OSDOFF trampoline (+76)", m.rd(THUNK, 8).hex())
+    ck(m.rd(THUNK + 8, 20) == b"\xff" * 20, "the last 20 bytes of the slot stay untouched")
+    f = fields_of(m.log())
+    ck(f.get("osdoff") == ["1"] and f.get("mute") == ["2"],
+       "the log names both: osdoff=1 mute=2", f"{f.get('osdoff')}/{f.get('mute')}")
+    ck(f.get("smpsync") == ["6"],
+       "six code publishes at install: stub, funnel, OSDOFF stub, applier, thunk, BL",
+       str(f.get("smpsync")))
+    ck(len(calls) == 6 and calls[-1][1] == SITE, "the door saw the same six writes", str([hex(a) for _, a in calls]))
+    # release: the key site first, then the OSD plane, then the funnel
+    T.write_key(m, M_BACK)
+    m.wrapper()
+    ck(m.error is None, "the releasing exchange finished", m.error or "")
+    ck(m.u32(APPLIER) == APPLIER_ORIG, "OSDOFF: the applier prologue is back", hex(m.u32(APPLIER)))
+    ck(m.u32(SITE) == ORIG, "MUTEKEY=2: the original BL is back", hex(m.u32(SITE)))
+    f2 = fields_of(m.log())
+    ck(f2.get("mutel") == ["1"] and f2.get("osdrel") == ["0"],
+       "the final log says mutel=1 osdrel=0", f"{f2.get('mutel')}/{f2.get('osdrel')}")
+    ck(f2.get("smpsync") == ["9"],
+       "nine publishes after the release: six + BL + applier + funnel", str(f2.get("smpsync")))
+
+
 # --------------------------------------------------------------------------- main
 def main() -> int:
     ap = argparse.ArgumentParser()
@@ -614,6 +652,7 @@ def main() -> int:
     v6_three_state_and_gates(payload)
     v7_smp_door(payload)
     v8_log_surface(payload)
+    v9_osdoff_together(payload)
 
     print()
     print(f"{H.CHECKS} checks, {H.FAILS} failed")

@@ -142,7 +142,7 @@ class NavMachine(P.ProbeMachine):
 
     def __init__(self, payload, cfg, gxrm, tpl, mirror=0x0100, cursor=0xFFFF,
                  accept=True, ignore_restore_once=False, ignore_all_restores=False,
-                 gblock=None, page0_overrides=None, prologue=None):
+                 gblock=None, page0_overrides=None, prologue=None, terminator_bad=False):
         super().__init__(payload, cfg, gxrm, tpl, cfg_name=CFG_PATH)
         uc = self.uc
         self.mirror0 = mirror
@@ -179,6 +179,10 @@ class NavMachine(P.ProbeMachine):
                 uc.mem_write(a, struct.pack("<I", val))
         if prologue is not None:
             uc.mem_write(DISPATCH, struct.pack("<I", prologue))
+        else:
+            uc.mem_write(DISPATCH, struct.pack("<I", 0x2DE9F041))   # the real prologue bytes
+        if terminator_bad:
+            uc.mem_write(PG0 + 8 * 32, struct.pack("<H", 0x0001))   # no 0xFFFF terminator
 
         uc.hook_add(UC_HOOK_MEM_WRITE, self._on_write2, begin=FW_WIN[0], end=FW_WIN[1] - 1)
         uc.hook_add(UC_HOOK_CODE, self._on_dispatch, begin=DISPATCH, end=DISPATCH + 3)
@@ -294,26 +298,26 @@ def lines_with(text, prefix):
     return [ln for ln in text.splitlines() if ln.startswith(prefix)]
 
 
-def read_hex(text, addr, ln):
+def read_hex(text, addr, want):
     """Rebuild a hex block the log printed as 32-byte [hex] lines."""
     out = bytearray()
     base = None
-    for ln in text.splitlines():
-        if not ln.startswith("[hex] "):
+    for line in text.splitlines():
+        if not line.startswith("[hex] "):
             if out:
                 break
             continue
-        a = int(ln[6:14], 16)
+        a = int(line[6:14], 16)
         if a == addr and base is None:
             base = addr
         if base is None:
             continue
         if a != base + len(out):
             break
-        out += bytes(int(x, 16) for x in ln.split(":")[1].split())
-        if len(out) >= ln_:
+        out += bytes(int(x, 16) for x in line.split(":", 1)[1].split())
+        if len(out) >= want:
             break
-    return bytes(out[:ln_])
+    return bytes(out[:want])
 
 
 # ===========================================================================
@@ -473,15 +477,16 @@ def main() -> int:
     exp = []
     for _ in range(3):
         exp += [(G_PAGE, 1), (G_ITEM, 2), (G_VAL, 2), (G_LEVEL, 1), (G_TBL, 4)]
+    exp += [(G_PAGE, 1), (G_ITEM, 2), (G_VAL, 2), (G_LEVEL, 1), (G_TBL, 4)]   # restore_gblock
     got = [(a, s) for a, s, _v in m.writes2]
-    ck(got == exp, "N1.16 the camera-side write audit is exactly 3 x the recipe order "
-       "(page1,item2,value2,level1,table4)", str(got[:8]))
+    ck(got == exp, "N1.16 the camera-side write audit is exactly 4 recipes (3 reads + the G_BLOCK "
+       "restore), each page1,item2,value2,level1,table4", str(got[:8]))
     ck(all(G_BLOCK <= a < G_BLOCK + G_SAVE for a, _s, _v in m.writes2),
        "N1.17 every store is inside G_BLOCK..+0x2C")
-    ck([v for a, _s, v in m.writes2 if a == G_TBL] == [PG0, PG0, PG0],
-       "N1.18 every table poke is the page 0 ROW TABLE 0x05EB08E0 (not 0x05EB0800)")
-    ck([v for a, _s, v in m.writes2 if a == G_LEVEL] == [0, 0, 0],
-       "N1.19 the read recipe pokes level=0 three times")
+    ck([v for a, _s, v in m.writes2 if a == G_TBL][:3] == [PG0, PG0, PG0],
+       "N1.18 the three READ table pokes are the page 0 ROW TABLE 0x05EB08E0 (not 0x05EB0800)")
+    ck([v for a, _s, v in m.writes2 if a == G_LEVEL] == [0, 0, 0, 0],
+       "N1.19 level is 0 for the three reads and for the G_BLOCK restore")
 
     # the dumped G_BLOCK / page table really are the hardware bytes
     pre = read_hex(txt, G_BLOCK, G_SAVE)
@@ -502,6 +507,8 @@ def main() -> int:
     ck(all(field(ln, "val") == 0 for ln in rd),
        "N1.26 G_VAL stays 0 after every level-0 call (the corrected read semantics)")
     ck(m.asp() == 0x0100, "N1.27 the Aspect Ratio field was never written (still 0x100)")
+    (HERE / "out").mkdir(exist_ok=True)
+    (HERE / "out" / "navset-readonly-unicorn.log").write_bytes(m.log())   # evidence for the report
 
     # ------------------------------------------------------------------ N2 L2SET=0 explicitly
     print("\nN2 L2SET=0 card")
@@ -522,8 +529,8 @@ def main() -> int:
        "N3.1 cursor 0x0019 -> every read lands on item 0x0019",
        str([field(ln, "item_after") for ln in rd]))
     ck(all(field(ln, "val") == 0 for ln in rd), "N3.2 G_VAL is still untouched (0)")
-    ck(m.writes2 and [v for a, _s, v in m.writes2 if a == G_LEVEL] == [0, 0, 0],
-       "N3.3 the payload always pokes level=0 for the reads")
+    ck(m.writes2 and [v for a, _s, v in m.writes2 if a == G_LEVEL] == [0, 0, 0, 0],
+       "N3.3 the payload always pokes level=0 for the reads (and for the restore)")
 
     # ------------------------------------------------------------------ N4 happy closed loop
     print("\nN4 L2SET=1: read v0 -> write v1 -> read back -> restore")
@@ -544,8 +551,10 @@ def main() -> int:
     ck(m.rd(G_BLOCK, G_SAVE) == m.gb0, "N4.9 G_BLOCK is back to the pre-run bytes (page/item/...)" )
     ck(m.commits == [(0x0C, 0x0200), (0x0C, 0x0100)],
        "N4.10 the mock saw the commit and the restore", str(m.commits))
-    writes = [(a, v) for a, _s, v in m.writes2 if a == G_LEVEL]
-    ck(writes == [0, 0, 0, 2, 0, 2], "N4.11 the camera-side level history is 0,0,0,2,0,2", str(writes))
+    writes = [v for a, _s, v in m.writes2 if a == G_LEVEL]
+    ck(writes == [0, 0, 0, 2, 0, 2, 0],
+       "N4.11 the camera-side level history is 0,0,0,2,0,2,0 (reads, write, re-read, restore, "
+       "G_BLOCK restore)", str(writes))
     ck([c[4] for c in m.calls if c[0] == 2] == [PG0, PG0],
        "N4.12 every level-2 call presents the ROW TABLE 0x05EB08E0")
     ck([c[3] for c in m.calls if c[0] == 2] == [0x0200, 0x0100],
@@ -553,6 +562,19 @@ def main() -> int:
     ck(all(c[2] == 0x0C for c in m.calls if c[0] == 2),
        "N4.14 every level-2 call presents item 0x0C")
     ck(any("gblock_restore ok=1" in ln for ln in txt.splitlines()), "N4.15 gblock_restore ok=1")
+    (HERE / "out").mkdir(exist_ok=True)
+    (HERE / "out" / "navset-loop-unicorn.log").write_bytes(m.log())       # evidence for the report
+
+    # v1 is picked from the table, not hard-coded: with v0=0x300 it must be 0x100
+    m = boot(binp, cfg1, gx, tpl, mirror=0x0300)
+    txt = logtext(m)
+    ck("l2read item=000C v0=0300" in txt, "N4.16 with v0=0x300 the read reports v0=0300")
+    ck("l2write item=000C v1=0100" in txt, "N4.17 v1 is picked from the value table: 0x100 "
+       "(the first state-4 value != v0), not hard-coded")
+    ck("l2back item=000C v1p=0100" in txt and "take=1" in lines_with(txt, "[set] l2back")[0],
+       "N4.18 the read-back shows 0x100 take=1")
+    ck("l2restore item=000C v0p=0300 try=1 ok=1" in txt and "l2ok=1" in txt,
+       "N4.19 restore puts 0x300 back and l2ok=1")
 
     # ------------------------------------------------------------------ N5 silent reject
     print("\nN5 L2SET=1 but the commit is silently refused (accept=False)")
@@ -603,7 +625,7 @@ def main() -> int:
     txt = logtext(m)
     ck(m.level2 == 3, "N9.1 three level-2 calls (write, restore, retry)", m.level2)
     rst = lines_with(txt, "[set] l2restore item=")
-    ck(len(rst) == 2, "N9.2 two l2restore lines", str(rst))
+    ck(len(rst) == 2, "N9.2 two l2restore lines (each attempt is logged)", str(rst))
     ck("try=1 ok=0" in rst[0], "N9.3 first restore try=1 ok=0", rst[0])
     ck("try=2 ok=1" in rst[1], "N9.4 retry try=2 ok=1", rst[1])
     ck(m.asp() == 0x0100, "N9.5 the field is back to 0x100")
@@ -644,25 +666,39 @@ def main() -> int:
 
     # ------------------------------------------------------------------ N13 the whole audit
     print("\nN13 camera-side write audit for the closed loop")
-    m = boot(binp, cfg1, gx, tpl)
+    gb_start = {"page": 0, "item": 0x0002, "value": 0x1234, "level": 0, "table": PG0}
+    m = boot(binp, cfg1, gx, tpl, gblock=gb_start)
     exp = []
     for _ in range(3):
         exp += [(G_PAGE, 1), (G_ITEM, 2), (G_VAL, 2), (G_LEVEL, 1), (G_TBL, 4)]
     exp += [(G_PAGE, 1), (G_ITEM, 2), (G_VAL, 2), (G_LEVEL, 1), (G_TBL, 4)]   # v1
     exp += [(G_PAGE, 1), (G_ITEM, 2), (G_VAL, 2), (G_LEVEL, 1), (G_TBL, 4)]   # level-0 re-read
-    exp += [(G_PAGE, 1), (G_ITEM, 2), (G_VAL, 2), (G_LEVEL, 1), (G_TBL, 4)]   # restore
+    exp += [(G_PAGE, 1), (G_ITEM, 2), (G_VAL, 2), (G_LEVEL, 1), (G_TBL, 4)]   # restore v0
+    exp += [(G_PAGE, 1), (G_ITEM, 2), (G_VAL, 2), (G_LEVEL, 1), (G_TBL, 4)]   # G_BLOCK restore
     got = [(a, s) for a, s, _v in m.writes2]
-    ck(got == exp, "N13.1 six recipes, each exactly page1,item2,value2,level1,table4",
+    ck(got == exp, "N13.1 seven recipes, each exactly page1,item2,value2,level1,table4",
        "%d vs %d" % (len(got), len(exp)))
-    ck([v for a, _s, v in m.writes2 if a == G_TBL] == [PG0] * 6,
-       "N13.2 all six table pokes are the row table")
-    ck([v for a, _s, v in m.writes2 if a == G_LEVEL] == [0, 0, 0, 2, 0, 2],
-       "N13.3 level history 0,0,0,2,0,2: level 2 only for the two commits")
-    ck([v for a, _s, v in m.writes2 if a == G_VAL] == [0, 0, 0, 0x0200, 0, 0x0100],
-       "N13.4 value history: 0 for reads, 0x200 for the write, 0x100 for the restore")
+    ck([v for a, _s, v in m.writes2 if a == G_TBL] == [PG0] * 7,
+       "N13.2 all seven table pokes are the row table (the restore uses the saved page-0 row table)")
+    ck([v for a, _s, v in m.writes2 if a == G_LEVEL] == [0, 0, 0, 2, 0, 2, 0],
+       "N13.3 level history: level 2 only for the two commits")
+    ck([v for a, _s, v in m.writes2 if a == G_VAL] == [0, 0, 0, 0x0200, 0, 0x0100, 0x1234],
+       "N13.4 value history: 0 for reads, 0x200 for the write, 0x100 for the restore, 0x1234 back")
     ck(all(G_BLOCK <= a < G_BLOCK + G_SAVE for a, _s, _v in m.writes2),
        "N13.5 every store is inside G_BLOCK..+0x2C")
-    ck(len(m.writes2) == 30, "N13.6 30 stores in total (6 recipes x 5)", len(m.writes2))
+    ck(len(m.writes2) == 35, "N13.6 35 stores in total (7 recipes x 5)", len(m.writes2))
+
+    # ------------------------------------------------------------------ N14 page-0 terminator gate
+    print("\nN14 the page-0 table has no 0xFFFF terminator")
+    m = boot(binp, cfg1, gx, tpl, terminator_bad=True)
+    txt = logtext(m)
+    ck(len(m.calls) == 0, "N14.1 NO dispatcher call (the table is not the one the model describes)",
+       str(m.calls))
+    ck("page0_done rows=32 term=0" in txt, "N14.2 page0_done reports term=0")
+    ck(not lines_with(txt, "[set] rd "), "N14.3 no read is attempted")
+    ck("why=0x35" in txt, "N14.4 why=0x35 (WHY_NODATA)")
+    ck("done=1" in txt and m.rd(G_BLOCK, G_SAVE) == m.gb0,
+       "N14.5 done=1 and G_BLOCK untouched")
 
     # ------------------------------------------------------------------ R real firmware
     real_dispatcher_tests()

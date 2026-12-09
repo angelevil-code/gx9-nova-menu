@@ -83,12 +83,13 @@ EXPECTED_SYMS = {
     "entry", "init_mem", "cfg_default", "cfg_load", "cfg_clamp", "cfg_parse", "cfg_num",
     "key_match", "c_upper", "parse_u32", "hdr_done", "log_addr_plan", "log_skip", "log_read",
     "log_gate", "log_done", "log_flush", "read_block", "nb_nand_read", "nb_crc32",
-    "nb_log_write", "nb_bak_open", "nb_bak_write", "nb_bak_close",
+    "nb_log_write", "nb_bak_open", "nb_bak_write", "nb_bak_close", "nb_crc_init",
     "p_file_read", "p_peek32", "p_ticks",
     "sb_c", "sb_s", "sb_d", "sb_hx", "sb_h2", "sb_h4", "sb_h8", "sb_bytes", "lg_begin", "lg_end",
     # data / bss
     "cfg", "cfgbuf", "logb", "logn", "logovf", "logflushes", "logfail", "buf", "head",
     "headn", "crcnow", "gotnow", "msnow", "rcnow", "why", "bakf", "bopen", "NB_PLAN",
+    "crctab", "crctab_ok",
 }
 # names that must never appear, whatever else changes
 BANNED_NAME_SUBSTR = ("poke", "store32", "code_patch", "nand_write", "nand_erase", "erase",
@@ -159,7 +160,9 @@ def main() -> int:
     ck(binp[:4] == b"GXLD", "A1 GXLD magic")
     size_word = struct.unpack_from("<I", binp, 4)[0]
     ck(size_word == len(binp), f"A2 GXLD size word {size_word} == file {len(binp)}")
-    ck(binp[8:10] == b"\x2d\xe9", "A3 entry at +8 starts with a Thumb push.w (2d e9)", binp[8:12].hex())
+    pro = binp[8:12].hex()
+    ck(binp[8:10] == b"\x2d\xe9" or (binp[9] & 0xFE) == 0xB4,
+       "A3 entry at +8 starts with a Thumb push (16-bit b4xx/b5xx or 32-bit 2de9)", pro)
     end = 0
     for line in nm.splitlines():
         p = line.split()
@@ -199,12 +202,18 @@ def main() -> int:
     for addr, why in BANNED_NAND.items():
         ck(addr not in cmap and addr not in words and struct.pack("<I", addr) not in binp,
            f"C2 0x{addr:08X} ({why}) absent from the image")
-    ck(len(cmap.get(NAND_CALL, [])) == 1, f"C3 the call constant is materialised once ({len(cmap.get(NAND_CALL, []))})")
-    site = cmap.get(NAND_CALL, [0])[0]
-    after = disasm.split(f"{site:x}:", 1)[1].splitlines()[:4]
-    ck(any(re.search(r"\bbx\b|\bblx\b", ln) for ln in after),
-       "C4 the call constant is used as a bx/blx target (Thumb, odd)", " | ".join(x.strip() for x in after))
-    ck(NAND_CODE in cmap, "C5 the even form 0x041FFECE appears only to be printed")
+    branches = []
+    for v in (NAND_CALL, NAND_CODE):
+        for site in cmap.get(v, []):
+            after = disasm.split(f"{site:x}:", 1)[1].splitlines()[:4]
+            if any(re.search(r"\b(bx|blx)\b", ln) for ln in after):
+                branches.append((v, site))
+    ck(len(branches) == 1, f"C3 exactly one branch to a NAND-window constant ({len(branches)})", branches)
+    ck(bool(branches) and branches[0][0] == NAND_CALL,
+       "C4 the branch target is the ODD pointer 0x041FFECF (Thumb), not the even code address")
+    ck(len(cmap.get(NAND_CALL, [])) + len(cmap.get(NAND_CODE, [])) <= 3,
+       "C5 both forms appear only to be printed and to be called",
+       [hex(v) for v in cmap if NAND_WIN[0] <= v < NAND_WIN[1]])
     lit_lo = re.search(r"mov\.w\s+r\d+,\s*#0x40000000", disasm) or re.search(r"#0x40000000", disasm)
     ck(bool(lit_lo), "C6 the logical-window base 0x40000000 is materialised")
     ck(0x470C0000 in cmap or struct.pack("<I", 0x470C0000) in binp, "C7 the logical-window end 0x470C0000 is materialised")
@@ -241,6 +250,13 @@ def main() -> int:
     for k in KEYS:
         ck(k in binp, "F2 config key %r" % k.decode("latin-1"))
     ck(b"0.989B8927" not in binp, "F3 (sanity) no mangled gate literal")
+
+    ck(not re.search(r"\bitt|ittt", disasm),
+       "F4 the image has no multi-instruction IT block (unicorn 2.1.4 mis-models the flags after "
+       "one containing LDRD: that is why the payload is built -O0)")
+    ck(len(re.findall(r"\bit\s+[a-z]{2}\b", disasm)) <= 16,
+       "F5 only single-instruction ITs remain (bounded)",
+       len(re.findall(r"\bit\s+[a-z]{2}\b", disasm)))
 
     print("\nG stack budget")
     worst = 0

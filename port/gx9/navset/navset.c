@@ -376,8 +376,7 @@ static void log_gblock(const char *tag)
 static u32 log_page0(void)
 {
     sbuf s;
-    u32 i, rows = 0u, term = 0u;
-    lg_begin(&s);
+    u32 i, rows = 0u, term = 0u;    lg_begin(&s);
     sb_s(&s, "[set] page0="); sb_h8(&s, PG0_TABLE);
     sb_s(&s, " len="); sb_h8(&s, PG0_LEN);
     sb_s(&s, " rows="); sb_d(&s, PG0_ROWS);
@@ -404,6 +403,9 @@ static u32 log_page0(void)
         sb_s(&s, "\n");
         lg_end(&s);
     }
+    /* the 33rd record must be the 0xFFFF terminator: without it the table is not the one the
+     * model (and the hardware dump) describes, and the closed loop must not run */
+    if (p_peek16(PG0_TABLE + 8u * PG0_ROWS) == ROW_END) term = 1u;
     lg_begin(&s);
     sb_s(&s, "[set] page0_done rows="); sb_d(&s, rows);
     sb_s(&s, " term="); sb_d(&s, term);
@@ -612,20 +614,24 @@ static void closed_loop(void)
                (rd_n > 3u) ? rd_lv[3] : 0u);
     log_flush();
 
-    /* restore: ALWAYS try, and retry once if the first attempt did not take */
+    /* restore: ALWAYS try, and retry once if the first attempt did not take.  Each attempt is
+     * logged as it happens, so a flight that dies during the retry still shows the first result. */
     commit_value(v0);
     l2_calls++;
     v0p = p_peek16(ASP_FIELD);
     tries = 1u;
-    if (v0p != v0) {
+    restok = (v0p == v0) ? 1u : 0u;
+    log_l2restore(row.id, v0p, tries, restok);
+    log_flush();
+    if (!restok) {
         commit_value(v0);
         l2_calls++;
         v0p = p_peek16(ASP_FIELD);
         tries = 2u;
+        restok = (v0p == v0) ? 1u : 0u;
+        log_l2restore(row.id, v0p, tries, restok);
+        log_flush();
     }
-    restok = (v0p == v0) ? 1u : 0u;
-    log_l2restore(row.id, v0p, tries, restok);
-    log_flush();
 
     l2_take = take;
     l2_restore = restok;
@@ -638,6 +644,16 @@ static void closed_loop(void)
  * put G_BLOCK back exactly as the flight found it (page/item/value/level/table; the other
  * 0x2C-0x10 bytes were never written by this payload) and prove it by re-reading.
  * ========================================================================= */
+static void log_restore_skipped(void)
+{
+    sbuf s;
+    lg_begin(&s);
+    sb_s(&s, "[set] gblock_restore ok=1 same="); sb_d(&s, G_SAVE);
+    sb_s(&s, "/"); sb_d(&s, G_SAVE);
+    sb_s(&s, " skipped=1 note=no_poke\n");
+    lg_end(&s);
+}
+
 static void restore_gblock(void)
 {
     sbuf s;
@@ -786,8 +802,8 @@ int entry(u32 status)
         /* B. the closed loop (L2SET=1 only) */
         if (cfg.l2set) {
             if (logfail) {                            /* no evidence channel -> no write */
-                why = WHY_LOG;
                 log_l2skip(0x45u, "log_not_writable");
+                why = WHY_LOG;                        /* keep 0x34: the log is the reason */
             } else {
                 closed_loop();
             }
@@ -798,7 +814,10 @@ int entry(u32 status)
         why = WHY_GATE;
     }
 
-    restore_gblock();
+    /* only touch G_BLOCK again if this flight really poked it: on an unrecognised firmware the
+     * address/layout is not proven, and "restoring" could write five wrong fields. */
+    if (gate_ok && why != WHY_NODATA) restore_gblock();
+    else { gb_restored = 1u; log_restore_skipped(); }
     log_footer();
     log_flush();                                      /* the final, complete log               */
     return 0;                                         /* release: nothing was patched          */

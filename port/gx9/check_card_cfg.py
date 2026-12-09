@@ -29,11 +29,13 @@ RANGES = {
     "DUMPMENU": (0, 1), "INJECT": (0, 1), "REVERT": (0, 1),
     "SAMPLE_MS": (100, 60000), "SAMPLES": (1, 16),
     "SCANLO": (0x04000000, 0x0FFFFFFF), "SCANHI": (0x04000000, 0x0FFFFFFF), "PANELW": (0, 2048), "PATTERN": (0, 1), "INV": (0, 1),
+    # navset 新增（port/gx9/navset/navset.c 的 cfg_num() 一一对应）
+    "L2SET": (0, 1),
     # nandbak 新增（port/gx9/nandbak/nandbak.c 的 cfg_num() 一一对应）
     "NANDBAK": (0, 1), "FULL": (0, 1),
     "OFFSET": (0x40000000, 0x470BFFFF), "LEN": (1, 0x01000000),
 }
-DEFAULTS = {"FRAMES": 300, "HOLD": 15000, "OSDOFF": 0, "SETTLE": 3000, "PROBE": 1, "DRAW": 1, "INTACT": 1}
+DEFAULTS = {"FRAMES": 300, "HOLD": 15000, "OSDOFF": 0, "SETTLE": 3000, "PROBE": 1, "DRAW": 1, "INTACT": 1, "L2SET": 0}
 MAX_SIZE = 512
 
 
@@ -57,7 +59,7 @@ def main() -> int:
         line = line.strip()
         if not line or line.startswith("#"):
             continue
-        m = re.match(r"^([A-Z_]+)=(0x[0-9A-Fa-f]+|\d+)$", line)
+        m = re.match(r"^([A-Z_][A-Z0-9_]*)=(0x[0-9A-Fa-f]+|\d+)$", line)
         if not m:
             print(f"  ? 无法解析：{line!r}"); bad += 1; continue
         k, v = m.group(1), int(m.group(2), 0)

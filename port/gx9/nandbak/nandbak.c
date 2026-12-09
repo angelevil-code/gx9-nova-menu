@@ -249,16 +249,29 @@ static void cfg_clamp(void)
     if (cfg.settle_ms > 60000u) cfg.settle_ms = 60000u;
 }
 
-/* --------------------------------------------------------------------------- CRC32 (IEEE) */
-/* zlib.crc32 / the official v1.5 postboot3 value: reflected 0xEDB88320, init 0xFFFFFFFF, final
- * ones-complement.  Bitwise on purpose (no 1 KiB table in the image). */
+/* --------------------------------------------------------------------------- CRC32 (IEEE)
+ * zlib.crc32 / the official v1.5 postboot3 value: reflected 0xEDB88320, init 0xFFFFFFFF, final
+ * ones-complement.  Table driven (256 x u32 built at run time, so the image does not carry a 1 KiB
+ * constant table and the algorithm stays the same eight-line loop). */
+static u32 crctab[256];
+static u32 crctab_ok;
+
+static void nb_crc_init(void)
+{
+    u32 i, k, c;
+    if (crctab_ok) return;
+    for (i = 0; i < 256u; i++) {
+        c = i;
+        for (k = 0; k < 8u; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+        crctab[i] = c;
+    }
+    crctab_ok = 1u;
+}
+
 static u32 nb_crc32(u32 c, const u8 *p, u32 n)
 {
-    u32 i, k;
-    for (i = 0; i < n; i++) {
-        c ^= (u32)p[i];
-        for (k = 0; k < 8u; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
-    }
+    u32 i;
+    for (i = 0; i < n; i++) c = (c >> 8) ^ crctab[(c ^ (u32)p[i]) & 0xFFu];
     return c;
 }
 
@@ -272,7 +285,7 @@ static int read_block(const nb_blk *b)
 
     headn = 0u; gotnow = 0u; msnow = 0u; rcnow = 0;
     if (cfg.full) {
-        if (nb_bak_open(b->file)) st = 2;     /* the read is still worth doing; the log says so */
+        if (!nb_bak_open(b->file)) st = 2;    /* the read is still worth doing; the log says so */
     }
     while (done < b->len) {
         u32 n = b->len - done;
@@ -409,7 +422,8 @@ static void log_done(u32 nblk, u32 ok, u32 fail, u32 total, u32 cut)
     sb_s(&s, " cut="); sb_d(&s, cut);
     sb_s(&s, " ovf="); sb_d(&s, logovf);
     sb_s(&s, " logfail="); sb_d(&s, logfail);
-    sb_s(&s, " flushes="); sb_d(&s, logflushes);
+    /* +1: this footer is followed by the flight's last truncate-write */
+    sb_s(&s, " flushes="); sb_d(&s, logflushes + 1u);
     sb_s(&s, " why=0x"); sb_h2(&s, why);
     sb_s(&s, "\n[nand] log="); sb_s(&s, NB_LOG_PATH); sb_s(&s, " bytes="); sb_d(&s, logn);
     sb_s(&s, "\n");
@@ -440,6 +454,7 @@ int entry(u32 status)
 
     (void)status;
     init_mem();
+    nb_crc_init();
     logn = 0u; logovf = 0u; logflushes = 0u; logfail = 0u; why = WHY_OK;
     headn = 0u; crcnow = 0u; gotnow = 0u; msnow = 0u; rcnow = 0u;
 

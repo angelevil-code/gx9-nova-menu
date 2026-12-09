@@ -208,20 +208,34 @@ def rail_words(m, y0):
 
 
 # --------------------------------------------------------------------------- P1
-# navv6 deliberately changes page 0 row 0, so "page 0 is navv2 pixel for pixel" is gone.  What is
-# still testable -- and stronger than "nothing is checked" -- is WHERE navv6 differs: only the
-# Language row's band and the preview card that shows its value.  NAV rows 1..3, the top bar, the
-# second/third band, the hint row and the log bookkeeping must be navv2's.
+# navv6 deliberately changed page 0 row 0, so "page 0 is navv2 pixel for pixel" is gone; navv8 then
+# changed two more documented pieces of chrome.  What is still testable -- and stronger than "nothing
+# is checked" -- is WHERE it differs.  FOUR rectangles, each named with its reason:
+#
+#   ROW0_BAND   the read-only Language row                      (navv6 CHANGE 2)
+#   CARD_RECT   the preview card that shows that row's value    (navv6 CHANGE 2)
+#   HINT_RECT   the per-mode key legend                         (navv8 H3/M2: navv2's five-word
+#               legend -- "DISP Peek" included -- is deleted)
+#   CLOCK_RECT  the page position "1/9"                         (navv8 M3: navv2/4/5/6 printed the
+#               literal 21:07 there)
+#
+# Everything else -- NAV rows 1..3, the title, the wordmark, the rail, the band boundaries, the log
+# bookkeeping -- must still be navv2's, and that is what these assertions buy.
 ROW0_BAND = (12, 480, 86, 172)          # LIST_X .. LIST_X+LIST_W, one ROW_H tall
 CARD_RECT = (492, 708, 86, 438)         # PV_X .. PV_X+PV_W, PV_Y .. PV_Y+PV_H
+HINT_RECT = (0, 720, 444, 480)          # ui_hints_box(): HINTS_Y0 444, 36 px tall
+CLOCK_RECT = (640, 712, 4, 36)          # g_textb_r(&F_MDB, 696, 25, <page index>)
+# the same two rectangles as RECTS, in the {"x": (..), "y": (..)} form outside()/T.diff_px want
+HINT = {"x": (HINT_RECT[0], HINT_RECT[1]), "y": (HINT_RECT[2], HINT_RECT[3])}
+CLOCK = {"x": (CLOCK_RECT[0], CLOCK_RECT[1]), "y": (CLOCK_RECT[2], CLOCK_RECT[3])}
+KNOWN_RECTS = (ROW0_BAND, CARD_RECT, HINT_RECT, CLOCK_RECT)
 
 
 def outside_language_row(diff):
-    x0, x1, y0, y1 = ROW0_BAND
-    cx0, cx1, cy0, cy1 = CARD_RECT
+    """the differing pixels that NONE of the four documented rectangles explains"""
     return [d for d in diff
-            if not (x0 <= d[0] < x1 and y0 <= d[1] < y1)
-            and not (cx0 <= d[0] < cx1 and cy0 <= d[1] < cy1)]
+            if not any(x0 <= d[0] < x1 and y0 <= d[1] < y1
+                       for (x0, x1, y0, y1) in KNOWN_RECTS)]
 
 
 def p1_vs_navv2(payload: bytes, navv2: bytes) -> None:
@@ -239,7 +253,7 @@ def p1_vs_navv2(payload: bytes, navv2: bytes) -> None:
     d = T.diff_px(frame(a), frame(b))
     ck(bool(d), f"page 0 does differ from navv2 (the Language row changed, {len(d)} px)")
     ck(not outside_language_row(d),
-       "every differing pixel is inside the Language row's band or the preview card",
+       "every differing pixel is inside one of the four documented rectangles",
        str(outside_language_row(d)[:3]))
     ck(a.rd(H.FB_B, FRAME) == b.rd(H.FB_B, FRAME) or
        not outside_language_row(T.diff_px(a.rd(H.FB_B, FRAME), b.rd(H.FB_B, FRAME))),
@@ -247,20 +261,24 @@ def p1_vs_navv2(payload: bytes, navv2: bytes) -> None:
 
     # the log: only the text width and the band hashes that cover those rectangles may differ
     tokens = ["ui", "rows", "sel", "front", "back", "stride", "w", "h", "composed",
-              "panelw", "band0", "keys", "edits"]
+              "panelw", "keys", "edits"]   # band0 = FNV over band 0, which now holds
+                                            # the page position -> it MUST differ
     diff = [(t, kv(a.log(), t), kv(b.log(), t)) for t in tokens if kv(a.log(), t) != kv(b.log(), t)]
     ck(not diff, "every shared log field except tw=/band hashes equals navv2's", str(diff[:3]))
     bands = [t for t in ["h%d" % i for i in range(H.BANDS)] if kv(a.log(), t) != kv(b.log(), t)]
     ck(kv(a.log(), "tw") != kv(b.log(), "tw"), "tw= differs (the row's value/help changed)")
-    ck(set(bands) <= {"h2", "h3", "h4", "h5", "h6", "h7"},
-       "only the band hashes that cover row 0 / the card differ", str(bands))
+    ck(set(bands) <= {"h0", "h2", "h3", "h4", "h5", "h6", "h7", "h9"},
+       "only the band hashes covering the four rectangles differ", str(bands))
+    ck({"h0", "h9"} <= set(bands),
+       "h0 (page position) and h9 (hint row) really changed: navv8's two chrome fixes are on screen",
+       str(bands))
 
     # NAV moves on rows 1..3 are still navv2's; the difference stays pinned to row 0 / the card
     for mask, what in ((T.M_DOWN, "sel 0->1"), (T.M_DOWN, "sel 1->2"), (T.M_UP, "sel 2->1")):
         press(a, mask)
         press(b, mask)
         dd = T.diff_px(frame(a), frame(b))
-        ck(not outside_language_row(dd), f"after {what}: still only row 0 / the card differ",
+        ck(not outside_language_row(dd), f"after {what}: still only the four documented rectangles differ",
            str(outside_language_row(dd)[:3]))
     ck(a.error is None and b.error is None, "the sequence ran without fault",
        f"{a.error or ''} / {b.error or ''}")
@@ -294,7 +312,7 @@ def p1_vs_navv2(payload: bytes, navv2: bytes) -> None:
     e.entry()
     f.entry()
     dd = T.diff_px(frame(e), frame(f))
-    ck(not outside_language_row(dd), "KEYADDR=0: navv2 differs only at the Language row / card")
+    ck(not outside_language_row(dd), "KEYADDR=0: navv2 differs only inside the four documented rectangles")
     ck(kv(e.log(), "page") == "0" and kv(e.log(), "pages") == str(NPAGES),
        "even with keys off the log names the page model (page=0 pages=%d)" % NPAGES,
        f"{kv(e.log(), 'page')}/{kv(e.log(), 'pages')}")
@@ -375,11 +393,26 @@ def p3_round_trip(payload: bytes) -> None:
         ck(frame(m) == oracle(p), f"page {p} == the PAGE={p} oracle ({PAGE_TITLES[p]})")
     press(m, M_NEXT)
     ck(page_of(m) == 0, "NEXT on the last page wraps to page 0", str(page_of(m)))
-    ck(frame(m) == f0, "back on page 0 the frame is BYTE-IDENTICAL to the first one")
+    # navv8 L1/L3: the wrap is ANNOUNCED (a page number exists now, and a wrap used to look like a
+    # reset).  The announcement lives in the hint row for ~24 frames, so the frame equals the oracle
+    # except there, and it settles back to the oracle on its own.
+    ck(T.diff_px(frame(m), f0) and not
+       [d for d in T.diff_px(frame(m), f0) if not (444 <= d[1] < 480)],
+       "the wrap back to page 0 differs from the first frame ONLY in the hint row (the notice)",
+       f"{len(T.diff_px(frame(m), f0))} px")
+    for _ in range(26):
+        m.wrapper()
+    ck(frame(m) == f0, "and once the notice clears, page 0 is BYTE-IDENTICAL to the first frame")
 
     press(m, M_PREV)
-    ck(page_of(m) == NPAGES - 1 and frame(m) == oracle(NPAGES - 1),
-       "PREV on page 0 wraps to the last page (%d)" % (NPAGES - 1))
+    ck(page_of(m) == NPAGES - 1, "PREV on page 0 wraps to the last page (%d)" % (NPAGES - 1),
+       str(page_of(m)))
+    ck(not [d for d in T.diff_px(frame(m), oracle(NPAGES - 1)) if not (444 <= d[1] < 480)],
+       "and that page is its oracle except for the same one-line notice",
+       f"{len(T.diff_px(frame(m), oracle(NPAGES - 1)))} px")
+    for _ in range(26):
+        m.wrapper()
+    ck(frame(m) == oracle(NPAGES - 1), "the notice clears; the last page is its oracle, byte for byte")
     for p in range(NPAGES - 2, -1, -1):
         press(m, M_PREV)
         ck(page_of(m) == p and frame(m) == oracle(p), f"PREV -> page {p}")
@@ -443,13 +476,18 @@ def p4_accent(payload: bytes) -> None:
     ck(m.error is None, "the EDIT steps finished without fault", m.error or "")
     ck(ival(m, "v_accent") == 1, "v_accent 0 -> 1", str(ival(m, "v_accent")))
     after = frame(m)
-    ck(after == oracle(0, sel=3, vals=(0, 0, 1, 1)),
-       "the edited frame == the payload's own full composition with ACCENT=1")
+    # navv8: this edit happens while EDIT is engaged, so the locked row carries its frame and the hint
+    # row carries the EDIT words.  The oracle is still the payload's own full composition; the two
+    # mode rectangles are the only places it may differ.
+    acc_oracle = oracle(0, sel=3, vals=(0, 0, 1, 1))
+    ck(not outside(after, acc_oracle, [T.row_rects(3)[0], HINT]),
+       "the edited frame == the full composition with ACCENT=1 except row(3) + the hint row",
+       f"{len(outside(after, acc_oracle, [T.row_rects(3)[0], HINT]))} px")
     d = changed(before, after)
-    rects = T.row_rects(3) + [CARD]
+    rects = T.row_rects(3) + [CARD, HINT]
     out = outside(before, after, rects)
     ck(bool(d), f"the accent change moved pixels ({len(d)})")
-    ck(not out, "every changed pixel is inside row(3) or the preview card",
+    ck(not out, "every changed pixel is inside row(3), the preview card or the hint row",
        f"{len(out)} outside, first {out[:3]}")
 
     # the 3 px rail: a solid rectangle of the old accent before, of the new one after
@@ -497,9 +535,13 @@ def p4_accent(payload: bytes) -> None:
         ck(words and all(w == ACC_WORD[v] for w in words),
            f"page 1 draws its rail in accent {v} (0x{ACC_WORD[v]:08X})")
 
-    # --- and a confirm keeps it: SET again, then the same frame (nothing repaints)
+    # --- and a confirm keeps it: SET again leaves EDIT, so the MODE rectangles go back to their
+    # NAV appearance while the accent itself is unchanged (navv8: leaving EDIT is visible, so the
+    # old "confirming paints nothing new" is now false -- what is still true, and stronger, is that
+    # nothing NEW is painted: the frame becomes exactly the NAV oracle for ACCENT=1).
     press(m, T.M_SET)
-    ck(frame(m) == after, "confirming the accent paints nothing new")
+    ck(frame(m) == oracle(0, sel=3, vals=(0, 0, 1, 1)),
+       "confirming the accent leaves the NAV oracle for ACCENT=1, byte for byte")
 
 
 # --------------------------------------------------------------------------- P5
@@ -636,7 +678,15 @@ def p6_new_pages(payload: bytes) -> None:
         ck(fl == oracle(page, sel=last), f"page {page} row {last} == the SEL={last} oracle")
         press(mm, T.M_DOWN)
         ck(T.sel_of(mm) == last, f"page {page}: DOWN on the last row is clamped", str(T.sel_of(mm)))
-        ck(frame(mm) == fl, f"page {page}: and a clamped move repaints nothing")
+        # navv8 L1: the clamp is unchanged, but it is no longer SILENT -- the hint row answers, and
+        # the rows/list are untouched (a notice is not a repaint of the page).
+        ck(frame(mm) != fl, f"page {page}: the clamped move answers in the hint row",
+           f"{len(T.diff_px(fl, frame(mm)))} px")
+        ck(not [d for d in T.diff_px(fl, frame(mm)) if not (444 <= d[1] < 480)],
+           f"page {page}: and it writes NOTHING outside the hint row")
+        for _ in range(26):
+            mm.wrapper()
+        ck(frame(mm) == fl, f"page {page}: the notice clears and the page is back byte for byte")
         press(mm, T.M_UP)
         ck(T.sel_of(mm) == last - 1, f"page {page}: UP moves to row {last - 1}", str(T.sel_of(mm)))
 

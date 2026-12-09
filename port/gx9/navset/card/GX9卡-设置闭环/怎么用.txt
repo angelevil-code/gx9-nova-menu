@@ -1,0 +1,69 @@
+NOVA-GX9 NAVSET —— 设置闭环卡（会写一次设置，然后还原；L2SET=1）
+================================================================
+
+一、这张卡上要有什么（卡根目录，8.3 文件名）
+--------------------------------------------
+  GX9LDR.BIN       = out/GX9LDR_NAVSET.BIN 改名而来
+  NAVSET.CFG       = 本目录这一份（PROBE=1 L2SET=1 SETTLE=3000）
+  跑完卡根目录会多出 NAVSET.LOG。
+
+二、它到底做什么（就一次，可逆）
+--------------------------------
+  在页 0（拍照页）上，只碰 1 个 item：0x0C = Aspect Ratio（画幅比例）。
+    1. 读旧值 v0：从 0x0613811C（mirror+0x48C）读 —— 这是固件自己的提交代码
+       0x040163CE 写进去的字段；硬件 RAM dump 里它是 0x0100（4:3）。
+    2. 选新值 v1：0x05EB0E98 那张值表里另一个 state==4 的值（不硬编码，
+       表里 0x100/0x200/0x300/0x400 四个都是 state 4，程序按表序挑第一个 != v0 的）。
+    3. 写：page=0, item=0x0C, value=v1, level=2, table=0x05EB08E0 → 调 0x04270043。
+    4. 回读 0x0613811C：== v1 才算固件真的接受（判据 A）。
+    5. 还原：同一个配方写回 v0；回读 == v0 才算还原成功（判据 B）；不成功重试一次。
+    6. l2ok = A && B。
+
+三、怎么跑
+----------
+  1. 相机装卡，开机，等约 4 秒（SETTLE=3000），载荷跑完。
+     这期间相机的画幅比例会短暂变成 16:9（0x200），随后回到 4:3（0x100）。
+  2. 关机，取卡，拷 NAVSET.LOG。
+  3. 先搜这五行：
+       [set] l2read item=000C v0=0100 src=mirror+48C addr=0613811C n4=4
+       [set] l2write item=000C v1=0200 page=00 item_field=000C value_field=0200 level=2 table=05EB08E0
+       [set] l2back item=000C v1p=0200 src=mirror+48C lv0val=0000 lv0item=000C lv0lv=1 take=1
+       [set] l2restore item=000C v0p=0100 try=1 ok=1
+       [set] l2ok=1 take=1 restore=1 calls=2 attempted=1
+
+  判据：
+    l2ok=1                 → 固件真的接受了 v1，并且已经还原。M7 的闭环判据成立。
+    l2ok=0 且 take=0        → 写入没被接受（闸门拒绝 / 值不合法 / 页表不对），
+                             l2back 的 v1p 会显示旧值；l2restore 仍会跑。
+    l2ok=0 且 take=1 且 restore=0 → **危险的半成功**：写进去了但没还原。
+                             相机会停在 v1；请关机后在相机菜单里手动把 Aspect Ratio
+                             改回 v0（日志 l2read 的 v0 就是原值）。
+
+四、失败时会怎么显示（不用猜）
+------------------------------
+  * 固件身份闸门（0x04270042 头 4 字节不是 2DE9F041）：
+        [set] gate dispatch=... match=0  +  why=0x31
+     这种情况下一次 dispatcher 都不调，连读都不做，l2ok=0。
+  * 页 0 行表不对（0x0C 行 state≠4 / sub≠0x05EB0E98）：
+        [set] l2 skip=1 reason=row_state code=0x41 why=0x33
+  * 当前值不在值表里 / 不是 state 4：
+        [set] l2 skip=1 reason=v0_not_state4 code=0x43 why=0x33
+  * 值表里没有第二个 state==4 的值：
+        [set] l2 skip=1 reason=no_other_value code=0x44 why=0x33
+  * 日志写不进去（卡满/写保护）：不写 level-2，logfail=1、why=0x34。
+
+五、安全边界（离线已证）
+------------------------
+  * 只写页 0、只碰 item 0x0C；level-2 调用最多 3 次（写 v1 + 还原 + 一次重试）。
+  * 每次 level-2 之前都先写日志并刷盘；如果调用把我们这个任务搞崩了，
+    卡上至少留着 [set] l2try（计划）和它前面的 [set] l2read（v0）。
+  * G_BLOCK 在退出前一定还原（[set] gblock_restore ok=1）。
+  * 写的是相机 RAM；真正的持久化由固件的提交路径决定（这也正是本实验要证明的）。
+  * 不碰闪存、不接管屏幕、不安装钩子。
+
+六、如果相机在写的那一刻重启
+----------------------------
+  这不是"变砖"：载荷只写 RAM，固件自己的提交路径才会落盘。重启后设置区通常回到
+  上一次成功保存的状态；把 NAVSET.LOG 带回来，看它停在哪一行（最后一行的下一条
+  就是崩溃点）。若相机重启后画幅停在 16:9，进相机菜单手动改回即可。
+  报告 reports/navset-2026-12-09.md 第 7 节把最坏后果逐条写清了。
