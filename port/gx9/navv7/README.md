@@ -7,7 +7,7 @@
 
 - 产物：`out/GX9LDR_NAVV7.BIN`（GXLD + **40 B GX9S 自校验尾**；入口符号 `0x00A13008`，刷入的 stub 调 `base+9`）
 - 语言包：`out/NOVALANG_NAVV7.BIN`（68,168 B，与 navv6 的包逐字节相同）
-- 构建：`sh port/gx9/navv7/build_navv7.sh`（全离线；约 8 分钟）
+- 构建：`sh port/gx9/navv7/build_navv7.sh`（全离线；约 12 分钟）
 - 证据：`port/gx9/navv7/out/build-info.txt`、`navanav.disasm.txt`、`navanav.readelf.txt`、
   `history/`（无）、测试输出见构建日志
 
@@ -229,12 +229,17 @@ sh port/gx9/navv7/build_navv7.sh
 | navv4 的 `test_navv4_hooksafe.py`（受保护只读，P0 恢复） | 57 |
 | `test_navv7_guard.py`（9 个已发布 BIN + navv6，573 个受保护文件） | 25 |
 
-产物（构建后由 `build-info.txt` 给出精确值）：
+产物（本次构建，`out/build-info.txt` 为同一来源）：
 
-- `out/GX9LDR_NAVV7.BIN`：**封尾版**，用 `kit/payload_seal.py --fw-ver 0x0151 --abi 1 --flags 1`；
-  GXLD 头与入口 `0x00A13009` 不变；两次独立链接 + 两次独立封尾都逐字节相同。
-- `out/NOVALANG_NAVV7.BIN`：68,168 B，与 navv6 的 `NOVALANG_NAVV6.BIN` **sha256 相同**。
+- `out/GX9LDR_NAVV7.BIN`：**封尾版**，**213,496 B**，`sha256=a279e12867a87636cb8c765fed100ae90f1832b39a060d7413f303ad9e948125`
+  （裸包 213,456 B，`sha256=606db1663a626cbac621792ea66faafde9666f1628efacedadd5a20177be4ee8`）；
+  `kit/payload_seal.py seal --fw-ver 0x0151 --abi 1 --flags 1`；GXLD 头与入口 `0x00A13009` 不变；
+  两次独立链接 + 两次独立封尾都逐字节相同（构建脚本里 `cmp`）。
+- `out/NOVALANG_NAVV7.BIN`：68,168 B，`sha256=07651e3a6990128d7a52e67d1ffeb0e1551a9be62a22ec01282dfc834f07e32c`
+  —— 与 navv6 的 `NOVALANG_NAVV6.BIN` **完全相同**。
 - 单板加载上限 1 MiB，本包 ~213 KB。
+- 9 个已发布 BIN（NOVAHOLD / NOVAHOLD_ZH / NOVAHOLD_PIN_ZH / NOVANAV / NOVANAV_EDIT / NAVV2..NAVV5）
+  与 navv6 的 sha256 **全部不变**（`test_navv7_guard.py`，25 条断言）。
 
 ## 5. 卡片用法
 

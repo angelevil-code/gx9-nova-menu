@@ -6,7 +6,8 @@ Pins, and re-checks, the sha256 of every artefact that must NOT change when navv
   * navv4 and navv5 (the parents navv6 was derived from).
 
 It also re-checks the protected-source manifest the build took before it started
-(port/gx9/navv8/out/protected-before.txt): navv2/navv3/navv4/navv5/novahold/novanav/hookdraw/repo
+(port/gx9/navv8/out/protected-before.txt):
+navv2/navv3/navv4/navv5/navv6/novahold/novanav/hookdraw/repo
 must still be path/size/mtime identical, with out* and __pycache__ pruned.
 
 usage: python port/gx9/navv8/test_navv8_guard.py
@@ -45,8 +46,11 @@ SHARED = {
     "port/gx9/cjk/lang/zh.txt": "48afc87e7b099d240b2d2d379501e237ed9c9224909569c2fd20f4294386bc8b",
     "port/gx9/cjk/lang/en.txt": "d65e843d7ea5446c3cb9fa9e14ea6c9124a66eff31dc254f13ceea93a016e711",
 }
+# navv8 adds port/gx9/navv6 to the list: navv8 is navv6 + a patch, so "navv6 was not touched" is a
+# gate here exactly like "navv4/navv5 were not touched" was for navv6.
 PROTECTED_DIRS = ["port/gx9/navv2", "port/gx9/navv3", "port/gx9/navv4", "port/gx9/navv5",
-                  "port/gx9/novahold", "port/gx9/novanav", "port/gx9/hookdraw", "repo"]
+                  "port/gx9/navv6", "port/gx9/novahold", "port/gx9/novanav", "port/gx9/hookdraw",
+                  "repo"]
 MANIFEST = HERE / "out" / "protected-before.txt"
 
 

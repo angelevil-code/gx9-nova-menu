@@ -24,7 +24,7 @@ RANGES = {
     "KEY_SET": (0, 0xFFFFFFFF), "KEY_BACK": (0, 0xFFFFFFFF), "KEY_AFAE": (0, 0xFFFFFFFF),
     "KEY_PREV": (0, 0xFFFFFFFF), "KEY_NEXT": (0, 0xFFFFFFFF),
     # navv4 新增
-    "OSDOFF": (0, 1), "MUTEKEY": (0, 1),
+    "OSDOFF": (0, 1), "MUTEKEY": (0, 2),
     # navprobe 新增
     "DUMPMENU": (0, 1), "INJECT": (0, 1), "REVERT": (0, 1),
     "SAMPLE_MS": (100, 60000), "SAMPLES": (1, 16),

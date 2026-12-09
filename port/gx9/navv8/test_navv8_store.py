@@ -51,7 +51,7 @@ FAILED: list[str] = []
 CHECKS = 0
 
 # the build runs this suite BEFORE it copies the artefact to out/, so prefer the build's own image
-_LOCAL = HERE / "out" / "navv6.bin"
+_LOCAL = HERE / "out" / "navv8.bin"
 PAYLOAD_PATH = _LOCAL if _LOCAL.exists() else ROOT / "out" / "GX9LDR_NAVV8.BIN"
 PAYLOAD = PAYLOAD_PATH.read_bytes()
 PATH = b"a:" + b"\\" + b"NOVAUI.CFG"        # one backslash: NAV_STORE_PATH's own spelling
