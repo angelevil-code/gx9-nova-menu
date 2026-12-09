@@ -1,0 +1,109 @@
+/* pages_v11.c -- the navv11 page dispatcher.  See pages_v11.h for the map.
+ *
+ * Page 0's module (page0_page.c) is called, not copied: pages 0..9 are exactly navv10's answers.
+ * Pages 10..12 are answered from page9_fields.h / page9_live.c and p23_fields.h / p23_page.c.
+ */
+#include "pages_v11.h"
+#include "page0_page.h"
+#include "page0_live.h"
+#include "page9_live.h"
+#include "p23_page.h"
+#include "nav_pages_v8.h"
+
+#define P9_TITLE "Camera9"
+
+/* Help lines for page 9: the same three sentences page 0 uses, plus the isolation sentence. */
+#define P9_H_REAL  "Live camera value. SET writes it and reads back"
+#define P9_H_UNK   "Not in this row's list: read-only"
+#define P9_H_GATE  "No list here: SET opens the camera's menu"
+#define P9_H_NONE  "No value here: SET opens the camera's menu"
+#define P9_H_OFF   "P9REAL=0: page 9 is read-only"
+
+int v11_page_is_camera(int page) { return v10_page_is_camera(page); }
+int v11_page_is_p9(int page)     { return (p0_real() && page == P9_MENU_PAGE) ? 1 : 0; }
+int v11_page_is_p23(int page)
+{
+    return (p0_real() && (page == P23_MENU_P2 || page == P23_MENU_P3)) ? 1 : 0;
+}
+int v11_page_is_live(int page)   { return (v11_page_is_camera(page) || v11_page_is_p9(page)) ? 1 : 0; }
+
+int v11_page_count(void)
+{
+    int n = v10_page_count();               /* 9, or 10 with the camera page */
+    return p0_real() ? n + 3 : n;           /* + camera page 9 + camera pages 2 and 3 */
+}
+
+void v11_page_before_build(int page)
+{
+    if (v11_page_is_p9(page)) { p9_refresh(); return; }
+    v10_page_before_build(page);
+}
+
+const char *v11_page_title(int page)
+{
+    if (v11_page_is_p9(page)) return P9_TITLE;
+    if (v11_page_is_p23(page)) return p23_title(page);
+    return v10_page_title(page);
+}
+
+int v11_page_rows(int page)
+{
+    if (v11_page_is_p9(page)) return P9_N;
+    if (v11_page_is_p23(page)) return p23_rows(page);
+    return v10_page_rows(page);
+}
+
+const char *v11_page_row_label(int page, int row)
+{
+    if (v11_page_is_p9(page)) return (row >= 0 && row < P9_N) ? P9F[row].label : 0;
+    if (v11_page_is_p23(page)) return p23_label(page, row);
+    return v10_page_row_label(page, row);
+}
+
+int v11_page_row_choices(int page, int row)
+{
+    if (v11_page_is_p9(page)) return (row >= 0 && row < P9_N) ? p9_choices(row) : 0;
+    if (v11_page_is_p23(page)) return 0;    /* preview: no value list at all */
+    return v10_page_row_choices(page, row);
+}
+
+const char *v11_page_row_value(int page, int row, int idx)
+{
+    if (v11_page_is_p9(page)) return (row >= 0 && row < P9_N) ? p9_choice(row, idx) : 0;
+    if (v11_page_is_p23(page)) return 0;
+    return v10_page_row_value(page, row, idx);
+}
+
+const char *v11_page_row_help(int page, int row)
+{
+    if (v11_page_is_p9(page)) {
+        if (row < 0 || row >= P9_N) return 0;
+        if (!p9_real()) return P9_H_OFF;
+        if (P9_CAT(row) == P9_CAT_NONE) return P9_H_NONE;
+        if (P9_CAT(row) == P9_CAT_GATE) return P9_H_GATE;
+        return (p9_index(row) < 0) ? P9_H_UNK : P9_H_REAL;
+    }
+    if (v11_page_is_p23(page)) return p23_help();
+    return v10_page_row_help(page, row);
+}
+
+int v11_page_row_preview(int page, int row)
+{
+    if (v11_page_is_p9(page)) {
+        if (row < 0 || row >= P9_N) return 0;
+        if (!p9_real()) return 1;           /* isolated: every row is marked and read-only */
+        return (P9_CAT(row) == P9_CAT_NONE) ? 1 : 0;
+    }
+    if (v11_page_is_p23(page)) return 1;    /* every camera row on pages 2/3 is preview-only */
+    return v10_page_row_preview(page, row);
+}
+
+int v11_page_row_current(int page, int row)
+{
+    if (v11_page_is_p9(page)) {
+        if (row < 0 || row >= P9_N) return -1;
+        return p9_real() ? p9_index(row) : -1;
+    }
+    if (v11_page_is_p23(page)) return -1;   /* "?" -- no field is read */
+    return v10_page_row_current(page, row);
+}

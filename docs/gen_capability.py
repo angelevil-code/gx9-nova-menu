@@ -26,6 +26,10 @@ SOURCES (all read-only; this script writes one file: docs/CAPABILITY-MATRIX.md)
                                     the navv10 binary was built from.  The generator verifies it,
                                     so the matrix cannot describe a different JSON than the one
                                     compiled into the payload.
+  5. artifacts/GX9LDR_NAVV14.BIN + reports/navv14-2026-12-09.md
+                                    the current payload's size/sha256 and assertion count.  The
+                                    generator reads the artefact and requires the report to agree,
+                                    so the "current payload" banner cannot drift from the file.
 
 CROSS-CHECKS (fail closed: exit 1, no file written)
 ---------------------------------------------------
@@ -37,7 +41,8 @@ CROSS-CHECKS (fail closed: exit 1, no file written)
   * the three unproven-write ids equal README section 6.2; the four nameless ids equal README
     section 8.6;
   * the page model has 9 pages / 47 rows / 147 values (navv9's own shape);
-  * items.json sha256 == P0_JSON_SHA256.
+  * items.json sha256 == P0_JSON_SHA256;
+  * artifacts/GX9LDR_NAVV14.BIN size + sha256 prefix == the values quoted in the navv14 report.
 
 usage:
   python docs/gen_capability.py                 # write docs/CAPABILITY-MATRIX.md
@@ -79,6 +84,19 @@ WANT_REAL, WANT_GATE, WANT_NONE = 22, 2, 8
 WANT_SUBZERO = 9
 WANT_UNPROVEN = 3
 WANT_UNNAMED = 4
+
+# navv14 corrections (reports/navv14-2026-12-09.md §2/§5.1, reports/row3-fix-2026-12-09.md §0).
+# navv10's three "unproven write" rows were read back from derived fields; navv14 reads the stored
+# fields instead. 0x0007's row state is 2 (the camera greys it out), so it is not counted in the
+# "writable" figure even though level-2 really stores it.
+NAVV14_ROW_FLAG = {
+    "0x0007": "⚠ row state=2（相机灰显），不计入「可写」；回读改 `eep+0x6A`（navv14）",
+    "0x0036": "✅ 回读改 `eep+0x84` bit19（navv14）；不再算「写不进」",
+    "0x001a": "⚠ 单调闸门：单发 `why=monotonic` 按设计不写；`L1A2STEP=1` 两步可写（navv14）",
+    "0x007c": "⚠ `sub=0` 闸门仍在：SET 开原生屏；回读改 `eep+0x88` bit9（navv14，仍不计入可写）",
+}
+NAVV14_BIN = ROOT / "artifacts" / "GX9LDR_NAVV14.BIN"
+NAVV14_REPORT = ROOT / "reports" / "navv14-2026-12-09.md"
 
 
 def die(msg: str) -> "NoReturn":  # type: ignore[name-defined]
@@ -277,6 +295,27 @@ def load_pinned_json_sha(path: Path) -> str:
 
 
 # ---------------------------------------------------------------------------
+# source 5: the current payload's artefact + assertion count (navv14)
+# ---------------------------------------------------------------------------
+def load_navv14() -> dict:
+    """Cross-check the navv14 report against the released artefact, not against prose."""
+    if not NAVV14_BIN.exists():
+        die(f"{NAVV14_BIN} not found (the navv14 banner needs the released artefact)")
+    raw = NAVV14_BIN.read_bytes()
+    text = NAVV14_REPORT.read_text(encoding="utf-8")
+    size = f"{len(raw):,} B"
+    sha8 = hashlib.sha256(raw).hexdigest()[:8]
+    if size not in text:
+        die(f"{NAVV14_REPORT}: {size} (actual {NAVV14_BIN.name} size) not found")
+    if sha8 not in text:
+        die(f"{NAVV14_REPORT}: sealed sha256 prefix {sha8} (actual artefact) not found")
+    m = re.search(r"\*\*([0-9][0-9,]*) 条\*\* navv14 自有断言", text)
+    if not m:
+        die(f"{NAVV14_REPORT}: navv14 assertion count not found")
+    return {"size": size, "sha8": sha8, "assertions": int(m.group(1).replace(",", ""))}
+
+
+# ---------------------------------------------------------------------------
 # cross-checks
 # ---------------------------------------------------------------------------
 def cross_check(items: list[dict], readme: dict) -> None:
@@ -321,7 +360,14 @@ def cross_check(items: list[dict], readme: dict) -> None:
 # ---------------------------------------------------------------------------
 def cell_truth(it: dict) -> tuple[str, str]:
     cat = category_of(it)
+    iid = (it.get("id") or "").lower()
     if cat == "REAL":
+        # navv14: 0x0007 is a real write path but the camera greys the row (state=2), and 0x1A
+        # needs the two-step recipe; say so instead of a bare "yes".
+        if iid == "0x0007":
+            return "是", "是（state=2，不计入可写）"
+        if iid == "0x001a":
+            return "是", "是（需两步）"
         return "是", "是"
     if cat == "GATE":
         return "是", "否（走原生）"
@@ -338,7 +384,7 @@ def cell_native(it: dict) -> str:
     return "否"
 
 
-def render_matrix(items, readme, pages, provenance) -> str:
+def render_matrix(items, readme, pages, provenance, navv14) -> str:
     by_id = {it["id"].lower(): it for it in items}
     cats = {c: sum(1 for it in items if category_of(it) == c) for c in ("REAL", "GATE", "NONE")}
     n_read = cats["REAL"] + cats["GATE"]
@@ -358,7 +404,6 @@ def render_matrix(items, readme, pages, provenance) -> str:
     def ids_in_page_order(id_set: set[str]) -> str:
         return "、".join(f"`{it['id']}`" for it in items if it["id"].lower() in id_set)
 
-    unproven_ids = ids_in_page_order(readme["unproven"])
     nameless_ids = ids_in_page_order(readme["nameless"])
     iface_write_rows = [r for r in pages[0]["rows"] if r != "Language"]
     preview_rows = sum(len(p["rows"]) for p in pages if p["preview"])
@@ -371,17 +416,23 @@ def render_matrix(items, readme, pages, provenance) -> str:
     a("# 能力矩阵：每一行到底能做什么")
     a("")
     a("> **生成文件，不要手改。** 重新生成：`python docs/gen_capability.py`；校验：`--check`。")
-    a("> 脚本把四个来源交叉核对，任何一处对不上就拒绝出文件（exit 1）。")
+    a("> 脚本把五个来源交叉核对，任何一处对不上就拒绝出文件（exit 1）。")
     a("")
     a("| 来源 | 它提供什么 | 本次用的值 |")
     a("|---|---|---|")
     a(f"| `out/page0-map/items.json` | 相机页 0 的 32 行：id、证据等级、`sub==0` 闸门、值表、真机 dump 回读 | sha256 `{provenance['items_sha'][:16]}…`（与 `page0_fields.h` 的 `P0_JSON_SHA256` 相同） |")
     a(f"| `port/gx9/navv10/README.md` §1 | 每行的显示名与 REAL/GATE/NONE 分类 | {WANT_CAM_ROWS} 行，{cats['REAL']} / {cats['GATE']} / {cats['NONE']} |")
-    a(f"| `port/gx9/navv10/README.md` §5.1 / §6.2 / §8.6 | {WANT_SUBZERO} 个 `sub==0` id、{len(readme['unproven'])} 行写未证实、{len(readme['nameless'])} 个未命名 id | 与 items.json 逐项核对通过 |")
+    a(f"| `port/gx9/navv10/README.md` §5.1 / §6.2 / §8.6 | {WANT_SUBZERO} 个 `sub==0` id、{len(readme['unproven'])} 行写未证实（navv10 旧口径，navv14 已更正）、{len(readme['nameless'])} 个未命名 id | 与 items.json 逐项核对通过 |")
     a(f"| `port/gx9/navv10/nav_pages_v8.c` | navv9 的页面模型：{WANT_PAGES} 页 / {WANT_ROWS} 行 / {WANT_VALUES} 值（navv10 里逐字节相同） | {preview_rows} 行只显示、{iface_rows} 行 Interface |")
+    a(f"| `artifacts/GX9LDR_NAVV14.BIN` + `reports/navv14-2026-12-09.md` | 当前载荷的尺寸/哈希/断言数 | **{navv14['size']}** / `{navv14['sha8']}…` / **{navv14['assertions']} 条** |")
     a("")
     a(f"> navv10 产物：`artifacts/GX9LDR_NAVV10.BIN` **{readme['bin_size']}**，封尾 sha256 `{readme['bin_sha8']}…`，**{readme['assertions']} 条断言**。")
-    a("> **这个二进制从未上过真机**：下面的\"真写\"是\"运行时有这条写路径、离线用真固件字节证过\"，")
+    a(f"> **当前载荷是 navv14**：`artifacts/GX9LDR_NAVV14.BIN` **{navv14['size']}**，封尾 sha256 `{navv14['sha8']}…`，**{navv14['assertions']} 条自有断言**。")
+    a("> navv14 把 `0x07` / `0x36` / `0x7C` 的回读改到存储字段，并解释 `0x1A` 的单调闸门；")
+    a("> 行内标了「navv14」的以 navv14 为准，其余行仍是 navv10 的口径。**navv14 也没有上过真机。**")
+    a("> 本表只覆盖**相机页 0**（界面第 10 页）；相机页 9 的 17 读 / 16 写路径与 LUT 三行不在这里，")
+    a("> 见 `reports/navv11-2026-12-09.md`、`reports/navv13-2026-12-09.md`。")
+    a(f"> **navv10 二进制**从未上过真机：下面的\"真写\"是\"运行时有这条写路径、离线用真固件字节证过\"，")
     a("> 不是\"真机上按一下确认变过\"。真机状态见 README 的\"已验证 / 尚未验证\"两张表。")
     a("")
     a("## 0. 怎么读这张表")
@@ -405,14 +456,14 @@ def render_matrix(items, readme, pages, provenance) -> str:
     a("|---|---|")
     a(f"| 相机页 0 有多少行 | **{WANT_CAM_ROWS}** |")
     a(f"| 真读 | **{n_read} 行**（{cats['REAL']} REAL + {cats['GATE']} GATE；{cats['NONE']} 行没有字段） |")
-    a(f"| 真写 | **{n_write} 行**（全部 REAL；写完必回读） |")
-    a(f"| 离线已证写完回读 | **{n_proven}/{n_write}**（写 → 回读 → 还原，直接调真固件 `0x04270042`） |")
-    a(f"| 离线写不进 | **{len(readme['unproven'])} 行**（{unproven_ids}；失败时显示回读真值 +「未生效」，不假装成功） |")
+    a(f"| 真写（写路径） | **{n_write} 行**（全部 REAL；写完必回读）；按「可写」口径 **{n_write - 1} 行**（`0x0007` row `state=2` 不计，红队 P1-1） |")
+    a(f"| navv10 的 {n_proven}/{n_write} 闭环 | 旧口径（离线写 → 回读 → 还原）。navv14 把 `0x07` / `0x36` / `0x7C` 的回读改到存储字段，`0x1A` 改两步；**仍未上真机** |")
+    a(f"| navv10 的 {len(readme['unproven'])} 行「写不进」 | navv14 归因：`0x07` / `0x36` 是回读读错派生字段（写成功），`0x1A` 是单调闸门（单发按设计不写，`L1A2STEP=1` 两步可写）——不是“外设依赖” |")
     a(f"| `sub==0` 行 | **{WANT_SUBZERO} 行**；再加 `0x001F`（no-op 但 sub≠0）= **{n_level1} 行**走 level-1 打开原生界面 |")
     a(f"| 没有字段、行尾 `*` | **{cats['NONE']} 行** |")
     a(f"| 证据等级 | A {grades['A']} 行 / B {grades['B']} 行 / C 0 行（C 会被 `gen_fields.py` 拒绝） |")
     a(f"| 名称未定（显示原始值码） | **{len(readme['nameless'])} 个 GX9 新 id**：{nameless_ids} |")
-    a(f"| 值表对不上（显示 `?`、只读） | **{len(unmapped)} 行**：{unmapped_ids} —— 两个 GATE 有字段没有值表，`0x1A` 的真机值不在表里 |")
+    a(f"| 值表对不上（显示 `?`、只读） | **{len(unmapped)} 行**：{unmapped_ids} —— 两个 GATE 有字段没有值表；`0x1A` 的 `0x08` 在 navv14 显示 **AUTO**、可编辑（`0x0008` 仍不进值表） |")
     a("")
     a(f"## 2. 相机页 0（界面第 10 页）—— {WANT_CAM_ROWS} 行")
     a("")
@@ -425,7 +476,10 @@ def render_matrix(items, readme, pages, provenance) -> str:
         native = cell_native(it)
         ev = it.get("evidence") or "?"
         flags = []
-        if iid.lower() in readme["unproven"]:
+        iid_l = iid.lower()
+        if iid_l in NAVV14_ROW_FLAG:
+            flags.append(NAVV14_ROW_FLAG[iid_l])
+        elif iid_l in readme["unproven"]:
             flags.append("⚠ 写未证实（离线回读被改回）")
         if native.startswith("是") or native.startswith("否（no-op"):
             flags.append("⚠ level-1 屏幕交接未证实")
@@ -444,9 +498,11 @@ def render_matrix(items, readme, pages, provenance) -> str:
     a("两个细节，文档里常被说错：")
     a("")
     a(f"1. **{n_read} 行真读，但只有 {mapped} 行能反查到值表**：`p0rd n={n_read} map={mapped} unk={len(unmapped)} none={cats['NONE']}`。")
-    a(f"   {len(unmapped)} 个 `?` 是 {unmapped_ids} —— 两个 GATE 有字段但没有值表，`0x1A` 的真机值不在它的值里。")
-    a("2. **位域由固件读-改-写**：6 个位域共享 32 位字（`0x18`/`0x17` → `mirror+0x3904`，")
-    a("   `0x7E`/`0x7C` → `mirror+0x3910`）。我们只调 case 体，固件自己 `bfi`，邻位一位不动。")
+    a(f"   {len(unmapped)} 个 `?` 是 {unmapped_ids} —— 两个 GATE 有字段但没有值表；`0x1A` 的 `0x08` 在 navv14 显示 AUTO、可编辑（不是新值，是同一字节族里 ISO 半边的合法值）。")
+    a("2. **位域由固件读-改-写**：6 个位域分布在 4 个 32 位字（`0x18`/`0x17` → `mirror+0x3904`、")
+    a("   `0x8D` → `mirror+0x3908`、`0x36` → `mirror+0x390C`、`0x7E`/`0x7C` → `mirror+0x3910`）。")
+    a("   我们只调 case 体，固件自己 `bfi`；但“邻位一位不动”不是 6/6 都验过——`0x8D` 写 bit26 会把")
+    a("   整字改成 `eep_fix` 的值，见 `redteam-navv11` 的位域审计。")
     a("")
     a(f"## 3. NOVA 页 1–9 —— {WANT_ROWS} 行")
     a("")
@@ -471,11 +527,11 @@ def render_matrix(items, readme, pages, provenance) -> str:
     a("")
     a("> 为什么保留这些行：它们是 NOVA 菜单模型的移植目标，页面/值列表按上游 `pages.c` 搬过来。")
     a("> navv8 起每行都带 `*` 和\"仅预览\"help，**不再把编出来的当前值当真值**；但\"把值真正写进相机\"")
-    a(f"> 仍只完成了页 10 的 {n_write} 行（navv10）。")
+    a(f"> 仍只完成了页 10 的 {n_write} 条写路径（按「可写」口径 {n_write - 1} 行；navv10 起）。")
     a("")
     a("## 4. 这张表没有说的")
     a("")
-    a("- **真机状态**：navv4–navv10 全部没有上过真机。这里写\"是\"只代表代码里有这条路、离线证过。")
+    a("- **真机状态**：navv4 及之后（含 navv11–navv14）全部没有上过真机。这里写\"是\"只代表代码里有这条路、离线证过。")
     a("- **写会不会让相机重新取景 / 闪一下**：未知（固件成功收尾会 `bl 0x413E53A / 0x41AFE5E`，语义未定名）。")
     a("- **level-1 的屏幕交接**：`P0L1=1` 会调固件打开处理器并立刻释放冻结帧；相机原生界面是否马上可见、")
     a("  时序是否安全，**未验证**。不回来就按 Fn2 或关机（只写 RAM）。")
@@ -513,6 +569,7 @@ def main() -> int:
     readme = load_readme(Path(args.readme))
     pages = load_page_model(Path(args.nav_pages))
     pinned = load_pinned_json_sha(Path(args.fields_h))
+    navv14 = load_navv14()
 
     actual_sha = hashlib.sha256(items_path.read_bytes()).hexdigest()
     if actual_sha != pinned:
@@ -523,7 +580,7 @@ def main() -> int:
     cross_check(items, readme)
 
     provenance = {"items_sha": actual_sha}
-    text = render_matrix(items, readme, pages, provenance)
+    text = render_matrix(items, readme, pages, provenance, navv14)
 
     if args.stdout:
         sys.stdout.write(text)
@@ -541,10 +598,11 @@ def main() -> int:
     out.write_text(text, encoding="utf-8", newline="\n")
     print(f"wrote {out.relative_to(ROOT)}")
     print(
-        f"  page 10: {WANT_CAM_ROWS} rows, read {WANT_REAL + WANT_GATE}, write {WANT_REAL} "
-        f"({WANT_REAL - WANT_UNPROVEN} proven), sub==0 {WANT_SUBZERO}, none {WANT_NONE}"
+        f"  page 10: {WANT_CAM_ROWS} rows, read {WANT_REAL + WANT_GATE}, write paths {WANT_REAL} "
+        f"({WANT_REAL - 1} counted writable; 0x0007 state=2 excluded), sub==0 {WANT_SUBZERO}, none {WANT_NONE}"
     )
     print(f"  pages 1-9: {WANT_PAGES} pages / {WANT_ROWS} rows / {WANT_VALUES} values")
+    print(f"  current payload: navv14 {navv14['size']} / {navv14['sha8']}… / {navv14['assertions']} assertions")
     print(f"  items.json sha256 {actual_sha[:16]}… == P0_JSON_SHA256")
     return 0
 

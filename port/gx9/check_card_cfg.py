@@ -53,6 +53,11 @@ RANGES = {
     # navv14 新增（port/gx9/navv14/navanav.c 的 cfg_num() 一一对应）：
     #   L1A2STEP=0/1 默认 0；1 = 0x1A ISO 上限两步配方（先单字节 poke 0x0613B717=0x2B 再提交）
     "L1A2STEP": (0, 1),
+    # navv15 新增（port/gx9/navv15/navanav.c 的 cfg_num() 一一对应；三者默认都是 1）：
+    #   FUSE=0/1   默认 1；1 = 卡上 A:\GX9BOOT.RUN 崩溃熔断生效（fail_count>=3 一个钩子都不装）
+    #   SAFE=0/1   默认 1；1 = 卡上存在 A:\GX9SAFE.TXT 就零钩子启动（stage=4）
+    #   IDGATE=0/1 默认 1；1 = 装钩前校验固件版本字/机型串/站点原值，任一不符不装
+    "FUSE": (0, 1), "SAFE": (0, 1), "IDGATE": (0, 1),
     # navsub 新增（port/gx9/navsub/navsub.c 的 cfg_num() 一一对应）
     #   SUB0=0/1   默认 0；1 = 合成 sub 值表实验（会写相机 RAM）
     #   SUBVAL=0/1 默认 0；0 = 表值 0（净变化 0），1 = 表值 3（eep+0x88 bit9 客观回读）

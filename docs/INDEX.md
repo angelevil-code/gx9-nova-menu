@@ -1,16 +1,20 @@
 # 文档索引
 
-`reports/` 里现在有 **203 份 `.md`**（2026-12-09 深夜）。这里按主题挑出**最值得先读的 44 份**，
+`reports/` 里现在有 **218 份 `.md`**（2026-12-10 凌晨）。这里按主题挑出**最值得先读的 57 份**，
 一行一句说明，链接都相对本文件。全部报告见 [`reports/INDEX.md`](../reports/INDEX.md)
 （那份是 2026-12-06 的版本，只收到当时的 62 份）。
 
 > 读之前记住两件事：① 报告是当时写的，**数字以最新产物和最新报告为准**；
 > ② 报告里的地址都是**运行时地址**（不是服务地址、不是文件偏移）。
+> 判断一条结论有多硬、会不会过期：先看 [`docs/QUALITY.md`](QUALITY.md)。
 
 ## 先看哪份
 
 | 你想知道 | 先读 |
 |---|---|
+| 现在到底做到哪、哪些没上机 | 根目录 [`README.md`](../README.md) 的「现在能做什么」+ [`CURRENT.md`](../CURRENT.md) |
+| 我们怎么判断一条结论是真的 | [`docs/QUALITY.md`](QUALITY.md)（四层验证 / 结论时效 / 借鉴五步 / 思维三问） |
+| 红队推翻了什么、现在改成了什么 | [`README.md`](../README.md) 的「红队与自我纠错」→ [redteam-navv11](../reports/redteam-navv11-2026-12-09.md) + [redteam-claims](../reports/redteam-claims-2026-12-09.md) |
 | 固件里这个地址是干嘛的、证据多硬 | [firmware-map-2026-12-09.md](../reports/firmware-map-2026-12-09.md) |
 | 按 SET 为什么能真的改相机 | [l2-commit-2026-12-09.md](../reports/l2-commit-2026-12-09.md) → [page0-map-2026-12-09.md](../reports/page0-map-2026-12-09.md) → [`port/gx9/navv10/README.md`](../port/gx9/navv10/README.md) |
 | 每一行到底能真读、真写吗 | [`docs/CAPABILITY-MATRIX.md`](CAPABILITY-MATRIX.md)（脚本生成） |
@@ -64,7 +68,7 @@
 |---|---|
 | [nav-pages.md](../reports/nav-pages.md) | 多页数据模型：4 页 / 17 行 / 76 值，标题、行、值、帮助文字的来源都写清了（navv4 扩到 6 页的基础）。 |
 | [nav-v2-plan.md](../reports/nav-v2-plan.md) | v2 集成方案：编辑 + 持久化 + 多页三个模块怎么接、5 处补丁、真机验收步骤。 |
-| [l2-commit-2026-12-09.md](../reports/l2-commit-2026-12-09.md) | level-2 提交分派器 `0x04270042` 的定位：level 0 读、level 2 写；`G_BLOCK 0x0613B0E0`；`table` 必须是页行表，失败会**静默**。 |
+| [l2-commit-2026-12-09.md](../reports/l2-commit-2026-12-09.md) | level-2 提交分派器 `0x04270042` 的定位：level 0 填 `G_ITEM`（不是读值）、level 2 走固件提交；`G_BLOCK 0x0613B0E0`；失败会**静默**。 |
 | [page0-map-2026-12-09.md](../reports/page0-map-2026-12-09.md) | 相机页 0 的 32 行 → 字段映射（`items.json`）：每行读哪个地址、写哪个字段、证据 A/B、真机 dump 对照。 |
 | [menu-draw-2026-12-09.md](../reports/menu-draw-2026-12-09.md) | 菜单行 id → 文案 → 绘制链：`0x041386CC` 在每次刷新时重建 My Menu，所以"往空槽写 8 字节行"必被覆盖。 |
 | [menu-draw2-2026-12-09.md](../reports/menu-draw2-2026-12-09.md) | 逐行绘制函数定案 + page 1（Custom）提交通道；给 2 字节列表注入补上调用边证据。 |
@@ -78,6 +82,16 @@
 | [ux-review-2026-12-09.md](../reports/ux-review-2026-12-09.md) | 菜单「说的」和「做的」一致性审查：28 行里只有 1 行真的改变东西；H1 / H3 / H5 和改法。 |
 | [return-checklist-2026-12-09.md](../reports/return-checklist-2026-12-09.md) | 回家两张卡的回归操作清单：每张只按 14 下、判据是什么、日志怎么带回来。 |
 
+## 载荷 navv11 → navv14
+
+| 文档 | 一句话 |
+|---|---|
+| [navv11-2026-12-09.md](../reports/navv11-2026-12-09.md) | 相机页 9 真读真写（17 读 / 16 条写路径）+ 相机页 2/3 降级为只预览；636 条新增断言，真机未跑。 |
+| [navv12-2026-12-09.md](../reports/navv12-2026-12-09.md) | UI 任务队列（8 槽、`ui_wake`、1500 ms 超时）；571 条新增断言；`0xE8003`→`0xE8004` 更正。 |
+| [navv13-2026-12-09.md](../reports/navv13-2026-12-09.md) | 实时 3D LUT：钩 `0x0403F31E`、flags `0x07`、2916 B 表；493 条断言；packer 与 NOVA 逐字节对拍。 |
+| [navv14-2026-12-09.md](../reports/navv14-2026-12-09.md) | navv13 + 页 0 回读修复 + 红队 P0/P1：664 B 侧写审计、abort 变致命、像素守卫；702 条断言。 |
+| [navsub-2026-12-09.md](../reports/navsub-2026-12-09.md) | `sub==0` 实验：合成 24 B 值表让 `0x7C` 过 level-2 闸门；202 条断言；非产品链、未上机。 |
+
 ## 设置通道与外部研究
 
 | 文档 | 一句话 |
@@ -86,20 +100,33 @@
 | [lumix-research-survey-2026-12-09.md](../reports/lumix-research-survey-2026-12-09.md) | Lumix 固件研究仓库调研：有没有 GX9、有没有能直接用的东西、上游 NOVA 对 GX9 什么态度。 |
 | [lumix-s5-arch-2026-12-09.md](../reports/lumix-s5-arch-2026-12-09.md) | Lumix S5 的「一次性最小引导 + 纯 SD 管理」架构考据：哪些能抄、哪些根本不存在。 |
 | [lfr-gx9-mining.md](../reports/lfr-gx9-mining.md) | 从 flickering-star 的 Lumix 研究里挖 GX9 锚点：163 条（73 verified / 85 partial / 5 refuted）。 |
+| [muyky-audit-2026-12-09.md](../reports/muyky-audit-2026-12-09.md) | 把 Muyky 的 178 条地址 `#define` 逐条对照：29 一致 / 3 冲突 / 91 他们有我们没有；最值得抄的是崩溃熔断 + 安全模式 + 装前身份闸门。 |
+| [fuchaz-latest-2026-12-09.md](../reports/fuchaz-latest-2026-12-09.md) | FuchaZ 当天 27 个 commit 全读：727/729 撤回、`0xE8003`→`0xE8004`、LUT Cb/Cr 真机修复；他们说对的地方我们照单承认。 |
+| [web-sweep3-2026-12-09.md](../reports/web-sweep3-2026-12-09.md) | 全网第三轮：Muyky 开源、FuchaZ 真 HEAD 更新、上游 NOVA 未动；“L2 真改相机”全场没有人上机成功，包括我们。 |
 
 ## LUT 审计
 
 | 文档 | 一句话 |
 |---|---|
-| [lut-audit-2026-12-09.md](../reports/lut-audit-2026-12-09.md) | 对另一条路线"实时 LUT"结论的独立审计（用自己的镜像复算）：槽步长写穿 `0x38`、签名闸门、槽未激活三个硬伤。 |
+| [lut-audit-2026-12-09.md](../reports/lut-audit-2026-12-09.md) | 对另一条路线"实时 LUT"的独立审计；其中三条“硬伤”后来被撤回（`0x20CC` 步长算错、`table[0]` 只对 channel 0、guard 根因不成立），现状见 [redteam-claims](../reports/redteam-claims-2026-12-09.md) 与 [reply6](../reports/reply6-to-them-2026-12-09.md)。 |
+
+## 红队与自我纠错
+
+| 文档 | 一句话 |
+|---|---|
+| [redteam-navv11-2026-12-09.md](../reports/redteam-navv11-2026-12-09.md) | 对 navv11 的独立证伪：16/16 端到端不成立（异常被吞）、664 B `eep_fix` 整块回灌；2 P0 / 4 P1 / 8 P2。 |
+| [redteam-claims-2026-12-09.md](../reports/redteam-claims-2026-12-09.md) | 27 处过度表述审计（6 P0 / 14 P1 / 7 P2）：727/729、SMP 经历、flags 根因、level-0 读值等，逐条给改法。 |
+| [commit-gaps-2026-12-09.md](../reports/commit-gaps-2026-12-09.md) | 三行“提交不了”逐个查清：`0x07`/`0x36` 是回读读错派生字段，`0x1A` 是单调闸门，不是外设依赖。 |
+| [sub-zero-revive-2026-12-09.md](../reports/sub-zero-revive-2026-12-09.md) | `sub==0` 的 9 行能不能真正提交：闸门把 `sub` 当值表指针；只有 2 行是值行，合成 24 B 表可救 `0x7C`。 |
+| [row3-fix-2026-12-09.md](../reports/row3-fix-2026-12-09.md) | 页 0 四行回读判据补丁（`0x07`/`0x36`/`0x1A`/`0x7C`），507 行 patch；navv14 的 A 组来源。 |
 
 ## 协作
 
 | 文档 | 一句话 |
 |---|---|
 | [collab-2026-12-08.md](../reports/collab-2026-12-08.md) | 给另一条路线的答复包：loader 钩点、交换漏斗、按键结构、面板几何，外加我们踩过的 6 个坑。 |
-| [to-them-2026-12-09.md](../reports/to-them-2026-12-09.md) | 回信：`0x0405056C` 的调用者是 28 处不是 25 处、毁机真因是 guard 分支被跳过、LUT 方案的三处纠正。 |
-| [adopt-or-avoid-2026-12-09.md](../reports/adopt-or-avoid-2026-12-09.md) | 借鉴 / 规避对照表：借他们的"结果"（按键静音、AVIO 路径），避他们的"方法"（钩函数入口、不验激活就写）。 |
+| [to-them-2026-12-09.md](../reports/to-them-2026-12-09.md) | 回信（长文）：`0x0405056C` 的调用者是 28 处不是 25 处；**“guard 分支是毁机真因”已被 [reply6](../reports/reply6-to-them-2026-12-09.md) 撤回**，对外只发 reply6 / SHORT 版。 |
+| [adopt-or-avoid-2026-12-09.md](../reports/adopt-or-avoid-2026-12-09.md) | 借鉴 / 规避对照表；**部分结论已撤回**（`0x20CC` 步长、`table[0]==0`、guard 根因），现状以 [reply6-to-them](../reports/reply6-to-them-2026-12-09.md) 与 [redteam-claims](../reports/redteam-claims-2026-12-09.md) 为准。 |
 
 ## 救回与备份
 
