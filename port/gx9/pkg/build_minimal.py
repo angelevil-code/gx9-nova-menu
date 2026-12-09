@@ -69,7 +69,13 @@ DEFAULT_OUT = ROOT / "out" / "gx9_pkg" / "minimal_4byte.bin"
 
 # Pinned identities (see reports/firmware-delta-1.54.md, out/gx9_pkg/*.json).
 OFFICIAL_SHA256 = "c08354c91d083d74b274c4884ab4f06d3f72e47ea289ea80c9685f2292f5b801"
-STEP2B_SHA256 = "dee38e0587a592f29f641bbd1eb860bfe78a19decb1eb47f2efd5543616bfbd5"
+# The file actually on disk (the one the camera ran).  Its sidecar JSON still
+# carries the *pre-bump* hash dee38e05...: the file was produced by
+# rebuild_gx9.py pack (header 0x0151), then all four version u16s
+# (0x1C/0x1E/0x2BC/0x2BE) were bumped to 0x0154 and the CRC at 0x40 was
+# recomputed -- proved by reversing that exact patch (byte-for-byte -> dee38e05).
+STEP2B_SHA256 = "71223fd1c0a144a38dc447d7710a244caa24a2a24136b71bbcfe031451d8380f"
+STEP2B_SHA256_PREBUMP = "dee38e0587a592f29f641bbd1eb860bfe78a19decb1eb47f2efd5543616bfbd5"
 OFFICIAL_PROGRAM_SHA256 = "72f1c9063ed462c6105f1f7ddfadef582d7c832a6aa394ce1e87a1790b03c65c"
 STEP2B_PROGRAM_SHA256 = "1d9a2d77c815402468201cf4a4bb28a2a33aeb3e92a891dde23c2b4d91fa5e8b"
 OFFICIAL_VERSION = 0x0151
@@ -358,13 +364,6 @@ def verify(built: bytes, base: bytes, patched: dict, base_plains: dict,
     prog_sec = img.by_name("program")
     block = (prog_sec.file_off + (VERSION_OFF & ~0xF))      # 0xF4000
     record3 = U.TOC_OFF + 3 * U.REC                          # 0x400
-    regions = {
-        "outer CRC32 (0x40)": (0x40, 0x44),
-        "program record SHA-256 (TOC[3]+0x1C)": (record3 + 0x1C, record3 + 0x3C),
-        "program CBC ciphertext tail": (block, prog_sec.end),
-    }
-    for name, (s, e) in regions.items():
-        pass  # structure documented above; equality checked below
 
     # outside the three regions the container must be byte-identical
     keep = [
@@ -387,8 +386,6 @@ def verify(built: bytes, base: bytes, patched: dict, base_plains: dict,
         hashlib.sha256(plains["program"]).digest() == rec.sha256, rec.sha256.hex()[:16])
 
     # ---- signed extent (the bytes a signature would cover)
-    official = U.UpdImage.open(str(DEFAULT_OFFICIAL))
-    official_bytes = official.data
     ext_len = INNER_PREFIX + img.record_count * U.REC
     base_ext = signed_extent(base, img.record_count)
     built_ext = signed_extent(built, img.record_count)
@@ -444,25 +441,34 @@ def unicorn_check(base_plains: dict, minimal_plains: dict) -> list[dict]:
     spec.loader.exec_module(mod)                    # raises ImportError if unicorn is missing
 
     # Case table copied verbatim from sim_stub_branches.main() (kept in sync by hand).
+    # name, fs_open rc, fs_read rc, file prefix, payload return, expected loader_status
     cases = [
-        ("A fs_open fails", -1, 0, b"", 0x42),
-        ("B short read (<12)", 0, 8, b"GXLD" + b"\x00" * 4, 0x42),
-        ("C bad magic", 0, 0x1000, b"XXXX" + b"\x00" * 0x0FFC, 0x42),
-        ("D GXLD + payload", 0, 0x1000, b"GXLD" + b"\x00" * 0x0FFC, 0x42),
+        ("A 无卡/无文件（fs_open 失败）", -1, 0, b"", 0x42,
+         {"open_rc": 0xFFFFFFFF, "bytes_read": 0, "ret": 0, "tries": 1}),
+        ("B 短文件（read=8 < 12）", 0, 8, b"GXLD" + b"\x00" * 4, 0x42,
+         {"open_rc": 0, "bytes_read": 8, "ret": 0, "tries": 1}),
+        ("C magic 错", 0, 0x1000, b"XXXX" + b"\x00" * 0x0FFC, 0x42,
+         {"open_rc": 0, "bytes_read": 0x1000, "ret": 0, "tries": 1}),
+        ("D 成功：GXLD + payload", 0, 0x1000, b"GXLD" + b"\x00" * 0x0FFC, 0x42,
+         {"open_rc": 0, "bytes_read": 0x1000, "ret": 0x42, "tries": 1}),
     ]
     out = []
-    for name, open_rc, read_ret, data, payload_ret in cases:
-        base_stub = mod.load_stub_bytes(base_plains["program"]) if hasattr(mod, "load_stub_bytes") \
-            else base_plains["program"][0x1F000:0x1F000 + mod.STUB_LEN]
+    for name, open_rc, read_ret, data, payload_ret, expect in cases:
+        base_stub = base_plains["program"][0x1F000:0x1F000 + mod.STUB_LEN]
         new_stub = minimal_plains["program"][0x1F000:0x1F000 + mod.STUB_LEN]
+        assert base_stub == new_stub, "stub bytes must be untouched"
         r1 = mod.run_case(base_stub, name, open_rc, read_ret, data, payload_ret=payload_ret)
         r2 = mod.run_case(new_stub, name, open_rc, read_ret, data, payload_ret=payload_ret)
         same = {k: v for k, v in r1.items() if k != "case"} == {k: v for k, v in r2.items() if k != "case"}
-        ok = (r2["reached_tail"] and r2["regs_restored"] and r2["status_ok"] if "status_ok" in r2
-              else r2["reached_tail"] and r2["regs_restored"]) and same and r2["error"] is None
-        out.append({"case": name, "identical_to_step2b": same, "pass": ok, "result": r2})
-        print(f"  [{'PASS' if ok else 'FAIL'}] {name:<22} tail={r2['reached_tail']} "
-              f"regs_restored={r2['regs_restored']} identical={same}")
+        status_ok = r2["status"] == expect
+        ok = r2["reached_tail"] and r2["regs_restored"] and status_ok and same and r2["error"] is None
+        if name.startswith("D"):
+            ok = ok and r2["payload_arg0_is_status"] and r2["payload_arg1"] == 0x00A13000 + 9
+        res = {"case": name, "identical_to_step2b": same, "status_ok": status_ok,
+               "expect": expect, "pass": ok, "result": r2}
+        out.append(res)
+        print(f"  [{'PASS' if ok else 'FAIL'}] {name:<26} tail={r2['reached_tail']} "
+              f"regs_restored={r2['regs_restored']} status={r2['status']} identical={same}")
         if not ok:
             raise BuildError(f"unicorn branch failed or diverged: {name}: {r2}")
     return out
@@ -500,11 +506,12 @@ def main(argv=None) -> int:
         print(f"key      : sha256(fingerprint) {sha256(key)[:16]}... (value not shown)")
 
         blob, patched, (before, after) = build_minimal(base_img, plains, key, rebuild_mod)
-        info = verify(blob, base_img.data, plains, official_plains, key, rebuild_mod)
+        info = verify(blob, base_img.data, patched, plains, official_plains,
+                      official_img.data, key)
 
         if args.unicorn:
             print("\nunicorn  : replaying the 4 stub branches on step2b and on minimal_4byte")
-            uni = unicorn_check(plains, info["plains"])
+            uni = unicorn_check(plains, patched)
         else:
             uni = None
 
@@ -561,11 +568,12 @@ def main(argv=None) -> int:
         json_path.write_text(json.dumps(manifest, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
         print("\n" + "-" * 78)
+        v = struct.unpack_from("<H", info["plains"]["program"], VERSION_OFF)[0]
         print(f"checks   : {len(info['checks'])} postconditions, all passed")
         print(f"flash    : 35/35 sections byte-identical to official 1.51; program = "
               f"{info['program_diff_bytes']} B in 3 runs (152 B stub + 32 B status + 4 B hook)")
-        print(f"version  : program 0x03F60002 = 0x{struct.unpack_from("<H", info['plains']['program'], VERSION_OFF)[0]:04X} "
-              f"(official); container header stays 0x{base_img.build_rev:04X}")
+        print(f"version  : program 0x03F60002 = 0x{v:04X} (official); "
+              f"container header stays 0x{base_img.build_rev:04X}")
         print(f"written  : {out}")
         print(f"sha256   : {digest}")
         print(f"manifest : {json_path}")

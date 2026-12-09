@@ -101,8 +101,16 @@ INJ_PRE_RE = re.compile(r"^\[inject\]\s+pre=([0-9A-Fa-f]{8}):[ \t]*" + BYTES_RE 
 INJ_SUB_RE = re.compile(r"^\[inject\]\s+sub_src=([0-9A-Fa-f]{8})\s+sub=([0-9A-Fa-f]{8})")
 INJ_WR_RE  = re.compile(r"^\[inject\]\s+wrote=[ \t]*" + BYTES_RE +
                         r"[ \t]+readback=[ \t]*" + BYTES_RE + r"[ \t]+match=(\d)")
-INJ_REV_RE = re.compile(r"^\[inject\]\s+revert=(\w+)\s+readback=[ \t]*" + BYTES_RE + r"\s*$")
+INJ_REV_RE = re.compile(r"^\[inject\]\s+revert=(\w+)(?:\s+retry=(\d+))?\s+readback=[ \t]*"
+                        + BYTES_RE + r"\s*$")
 INJ_REF_RE = re.compile(r"^\[inject\]\s+refuse=0x([0-9A-Fa-f]{2})\s+reason=(\S+)")
+# v2: the in-payload write audit / the delayed re-check / the final row
+INJ_WSEQ_RE = re.compile(r"^\[inject\]\s+inject_wseq=(\S+)")
+INJ_RECHECK_RE = re.compile(r"^\[inject\]\s+inject_recheck=(\d+)\s+inject_rewrite=(\d+)")
+INJ_FINAL_RE = re.compile(r"^\[inject\]\s+inject_final=[ \t]*" + BYTES_RE +
+                          r"\s+sig_ok=(\d)\s+state_ok=(\d)\s+id_ok=(\d)")
+PRESIT_RE = re.compile(r"^\[probe\]\s+presit=(\S+)")
+PRESITC_RE = re.compile(r"^\[probe\]\s+presitcode=(\S+)")
 KV_RE    = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=([^\s]+)")
 
 
@@ -246,7 +254,33 @@ def parse_log(text: str, path: str = "") -> Dump:
         m = INJ_REV_RE.match(line)
         if m:
             d.inject["revert"] = m.group(1)
-            d.inject["revert_rb"] = _hexbytes(m.group(2))
+            if m.group(2) is not None:
+                d.inject["revert_retry"] = int(m.group(2))
+            d.inject["revert_rb"] = _hexbytes(m.group(3))
+            continue
+        m = INJ_WSEQ_RE.match(line)
+        if m:
+            d.inject["wseq"] = m.group(1)
+            continue
+        m = INJ_RECHECK_RE.match(line)
+        if m:
+            d.inject["recheck"] = int(m.group(1))
+            d.inject["rewrites"] = int(m.group(2))
+            continue
+        m = INJ_FINAL_RE.match(line)
+        if m:
+            d.inject["final"] = _hexbytes(m.group(1))
+            d.inject["sig_ok"] = int(m.group(2))
+            d.inject["state_ok"] = int(m.group(3))
+            d.inject["id_ok"] = int(m.group(4))
+            continue
+        m = PRESIT_RE.match(line)
+        if m:
+            d.meta["presit"] = m.group(1)
+            continue
+        m = PRESITC_RE.match(line)
+        if m:
+            d.meta["presitcode"] = m.group(1)
             continue
         m = INJ_REF_RE.match(line)
         if m:
@@ -482,6 +516,14 @@ def analyse(d: Dump, tpl: bytes | None) -> dict:
     return rep
 
 
+def _row_sig(b: bytes) -> bytes:
+    """The row identity EXCLUDING the state byte (+2).  MenuRefreshStates owns that byte, so v2's
+    read-back / post-dump / ownership checks must not treat a camera-rewritten state as a failure."""
+    if len(b) == 8:
+        return bytes(b[0:2] + b[3:8])
+    return bytes(b)
+
+
 def _analyse_inject(d: Dump, rep: dict) -> dict:
     inj = {"requested": str(rep["payload"].get("inject", "?")) == "1",
            "revert_req": str(rep["payload"].get("revert", "?")),
@@ -511,10 +553,17 @@ def _analyse_inject(d: Dump, rep: dict) -> dict:
         if "sub" in d.inject and sub != d.inject["sub"]:
             rep["problems"].append("[inject] wrote sub=0x%08X but read sub=0x%08X from 0x%08X"
                                    % (sub, d.inject["sub"], d.inject.get("sub_src", 0)))
-        if d.inject.get("readback") is not None and bytes(d.inject["readback"]) != wrote:
-            rep["problems"].append("[inject] the write did not read back as written")
+        if d.inject.get("readback") is not None and \
+                _row_sig(bytes(d.inject["readback"])) != _row_sig(wrote):
+            rep["problems"].append("[inject] the write did not read back as written (state "
+                                   "excluded)")
+        if d.inject.get("readback") is not None and len(d.inject["readback"]) == 8:
+            inj["state_after"] = d.inject["readback"][2]
         if d.inject.get("match") == 0:
-            rep["problems"].append("[inject] match=0: the payload's own read-back failed")
+            rep["problems"].append("[inject] match=0: the payload's own state-excluded "
+                                   "read-back failed")
+        if d.inject.get("sig_ok") == 0:
+            rep["problems"].append("[inject] inject_final sig_ok=0: the row did not take")
     # the post-injection view of the same 0x100 bytes
     pre_blk = d.named.get("mymenu")
     post = d.named.get("mymenu_post")
@@ -530,11 +579,13 @@ def _analyse_inject(d: Dump, rep: dict) -> dict:
             # to be the authority; anything beyond the row is still a problem
             rep["problems"].append("[inject] the post-injection dump differs from the pristine one "
                                    "beyond the 8-byte row: %s" % runs[:4])
-        if wrote and post[0:8] != bytes(wrote):
-            rep["problems"].append("[inject] the post-injection dump does not hold the row")
+        if wrote and _row_sig(post[0:8]) != _row_sig(wrote):
+            rep["problems"].append("[inject] the post-injection dump does not hold the row "
+                                   "(state excluded)")
     elif post is not None and wrote:
-        if post[0:8] != bytes(wrote):
-            rep["problems"].append("[inject] the post-injection dump does not hold the row")
+        if _row_sig(post[0:8]) != _row_sig(wrote):
+            rep["problems"].append("[inject] the post-injection dump does not hold the row "
+                                   "(state excluded)")
     if d.inject.get("revert") == "ok":
         if bytes(d.inject.get("revert_rb", b"")) != bytes(pre or b""):
             rep["problems"].append("[inject] revert=ok but the read-back is not the original bytes")
@@ -544,6 +595,9 @@ def _analyse_inject(d: Dump, rep: dict) -> dict:
         if inj["revert_req"] == "1" and d.inject.get("wrote"):
             rep["problems"].append("[inject] revert=skipped although REVERT=1 and a row was "
                                    "written")
+    elif d.inject.get("revert") == "refused":
+        rep["problems"].append("[inject] revert=refused: the row was not ours any more, so it "
+                               "may still be installed")
     return inj
 
 

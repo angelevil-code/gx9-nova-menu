@@ -372,8 +372,8 @@ def e3_back_cancels(payload: bytes) -> None:
        "final log mode=NAV val=0 edits=1", f"{kv(log, 'mode')}/{kv(log, 'val')}/{kv(log, 'edits')}")
     ck(kv(log, "editbands") == str(9),
        "editbands=9: the VALUE repaint counted once (the cancel is a MODE repaint)", str(9))
-    ck(kv(log, "modebands") == str(2 * 4),
-       "modebands=8: entering and cancelling are both mode repaints", kv(log, "modebands"))
+    ck(kv(log, "modebands") == str(4 + 9),
+       "modebands=13: enter (4 bands) + cancel (row + card + hint = 9 bands)", kv(log, "modebands"))
     ck(store(m) == b"", "a cancelled edit writes no card file", repr(store(m))[:40])
 
 
@@ -435,9 +435,9 @@ def e4_page_keys_only_in_nav(payload: bytes) -> None:
        "final log page=1 pages=%d" % NPAGES, f"{kv(log, 'page')}/{kv(log, 'pages')}")
     ck(kv(log, "m_prev") == "0x00000040" and kv(log, "m_next") == "0x00000020",
        "final log names the configured masks", f"{kv(log, 'm_prev')}/{kv(log, 'm_next')}")
-    ck(kv(log, "modebands") == str(2 * 4 + 9),
-       "final log modebands=17: one enter, one confirm, and one row+card mode repaint for the UP",
-       kv(log, "modebands"))
+    ck(kv(log, "modebands") == str(2 * 4),
+       "final log modebands=8: one enter + one confirm (the UP was a VALUE step, counted in "
+       "editbands=)", kv(log, "modebands"))
 
 
 def e5_every_row(payload: bytes) -> None:
@@ -480,7 +480,11 @@ def e5_every_row(payload: bytes) -> None:
         ck(vals(m) == want, f"row {r}: DOWN from 0 goes to 1", str(vals(m)))
         press(m, T.M_BACK)                            # cancel (restores 0)
         ck(vals(m)[r] == 0, f"row {r}: the cancel puts the first value back", str(vals(m)[r]))
-        ck(frame(m) == f_nav, f"row {r}: and the frame is the pre-EDIT frame byte for byte")
+        # the UP above wrapped the list, so the hint row is carrying L2's one-shot "List wraps"
+        # notice; it clears itself, and THEN the frame must be the pre-EDIT frame byte for byte.
+        idle(m, 26)
+        ck(frame(m) == f_nav,
+           f"row {r}: after the notice clears, the frame is the pre-EDIT frame byte for byte")
         press(m, T.M_BACK)                            # exit
         ck(m.egl == 1 and not patched(m), f"row {r}: the hold was released", f"egl={m.egl}")
 
@@ -555,8 +559,9 @@ def e7_key_read_only(payload: bytes) -> None:
     # navv8: a VALUE step repaints row+card (9 bands), a MODE change repaints the row+hint (4 bands).
     # Two value steps -> 18; four mode changes (enter, confirm, enter, cancel) -> 16.
     ck(kv(log, "editbands") == str(2 * 9), "final log editbands=18 (two value steps)", str(18))
-    ck(kv(log, "modebands") == str(4 * 4),
-       "final log modebands=16 (four mode changes x 4 bands)", kv(log, "modebands"))
+    ck(kv(log, "modebands") == str(4 + 4 + 4 + 9),
+       "final log modebands=21 (enter 4, confirm 4, enter 4, cancel 9: row + card + hint)",
+       kv(log, "modebands"))
     ck(kv(log, "m_set") == "0x00001000" and kv(log, "m_back") == "0x00000080",
        "the measured SET/BACK masks are in force", f"{kv(log, 'm_set')}/{kv(log, 'm_back')}")
     ck(m.egl == 1 and not patched(m), "the final BACK exited normally")

@@ -66,6 +66,27 @@
  *      value/help in nav_pages_v6.c say what the pack really contains.  Everything else on page 0
  *      (Menu style, S9 guide, Accent) is unchanged and still persists through nav_store.
  *
+ * navv7 (this directory) = navv6 + TWO improvements taken from a third-party, hardware-verified
+ * DC-GX9 v1.5 (fw 0x0151) report (https://github.com/FuchaZ/gx9-firmware-lab/issues/1).  Both were
+ * re-derived byte by byte from OUR out/gx9_dec/03_program.bin before they were implemented here;
+ * neither has been run on the camera by this project (README.md "limits").
+ *   J. SMP CODE PUBLISH (P0).  Every instruction-byte write -- swap stub, funnel, OSDOFF stub and
+ *      applier, MUTEKEY site -- now goes through smp_sync.c: IRQ_LOCK(0x04326468) ... stores ...
+ *      DCCMVAC + DSB + ICIALLUIS + ICIALLU + BPIALLIS + BPIALL + DSB/ISB ... IRQ_RESTORE
+ *      (0x041B1C30).  navv6 called the firmware helper 0x043269A0, whose last operation is ICIALLU,
+ *      LOCAL to the calling core; on a Cortex-A7 SMP part the other core could keep executing the
+ *      old B.W.  The ACTLR is read once and logged (actlr=/smpbit=), CFG SMPSYNC=0 keeps the old
+ *      local-only path as a documented escape hatch, and the log prints smpsync=/smplock=/smplocal=.
+ *   K. MUTEKEY=2, THE SELECTIVE KEY FILTER.  CFG MUTEKEY is now 0 (off, default) / 1 (navv5's full
+ *      publisher mute) / 2 (navv7: the 0x041B5C2C `bl 0x041B5150` is redirected to an 8-byte thunk
+ *      at 0x03E9F0E4 that calls the firmware's key-record builder, clears MUTE_MASK's bits in the
+ *      0x062191F8 record and resumes at 0x041B5C30).  MUTE_MASK defaults to the six keys the menu
+ *      decodes (UP/DOWN/PREV/NEXT/SET/BACK); the shutter, AE-LOCK (KEY_AFAE) and power bits are not
+ *      in that default, so those keys keep reaching the firmware while the menu keys do not.  It
+ *      keeps the KEYADDR gate of mode 1 (mute=0x47) and refuses an empty mask (0x48).  With
+ *      MUTEKEY=0/1 the site is never read, the thunk is never written, and the flight is navv6
+ *      (test_navv7_equiv.py compares frames, shadow block and every log field).
+ *
  * WHY TWO MODES (and not upstream's left/right change):
  *   menu.c:569 changes an item with LEFT/RIGHT while UP/DOWN move the list, i.e. upstream needs two
  *   axis pairs.  The GX9 payload has ONE measured direction pair (UP=0x08, DOWN=0x10) plus MENU/SET
