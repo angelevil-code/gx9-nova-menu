@@ -1,0 +1,17 @@
+# navv6 extra English catalogue -- strings navv6's menu draws that are NOT in
+# port/gx9/cjk/lang/en.txt (the NOVA upstream catalogue copied from repo/developer/lang/en.txt).
+#
+# Why this file exists: mklang.py drops a translation whose English key is not in its catalogue
+# (`stale` entries are skipped), and en.txt is a read-only input shared by every payload build --
+# adding a line there would change navv4's/navv5's NOVALANG.BIN and break their pinned sha256.
+# So navv6 passes this file to its own mklang wrapper (mklang_v6.py), which appends it to the
+# catalogue for THIS build only.  Nothing in repo/ or port/gx9/cjk/ is touched.
+#
+# The first four are upstream camera-menu labels (natmenu_table.inc:650,663,666,667) that NOVA's
+# en.txt never needed; the last two are navv6's own strings for the read-only Language row.
+AF+MF
+Touch Scroll
+Video Button
+Menu Guide
+Chinese
+Read-only. This build's pack carries Chinese (Simplified) only; another language needs its own NOVALANG.BIN block

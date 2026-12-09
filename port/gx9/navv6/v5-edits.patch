@@ -1,0 +1,167 @@
+--- port/gx9/navv4/navanav.c
++++ port/gx9/navv5/navanav.c
+@@ -41,6 +41,14 @@
+  *      capture the firmware's own 11-word record, then replays it through the patched entry; the
+  *      release path replays it back and restores the applier.  OSDOFF=0 installs nothing.
+  *      Evidence: reports/osd-deep-2026-12-08.md, navv4/osd_off.c, test_navv4_osdoff.py.
++ *   G. MUTEKEY (CFG, default 0) -- navv5.  MUTEKEY=1 overwrites the ENTRY of the camera's
++ *      key-record publisher (0x041B4EE4) with `movs r0,#1 ; bx lr`, so the firmware's key path stops
++ *      freezing the display for ~600 ms around every press (measured 23.4-24.3 fps idle vs
++ *      1.66-11.85 fps while a key is handled; the same patch on hardware took FuchaZ's build from
++ *      6.19 to 19.62 fps).  It requires KEYADDR=0x062191A8 -- we must still see the keys ourselves
++ *      -- writes exactly those 4 bytes, and every way out of the hold puts them back first.  With
++ *      MUTEKEY=0 the site is never even read: navv4, bit for bit.
++ *      Evidence: reports/swallow-study-2026-12-09.md, navv5/mute_key.h, test_navv5_mutekey.py.
+  *
+  * WHY TWO MODES (and not upstream's left/right change):
+  *   menu.c:569 changes an item with LEFT/RIGHT while UP/DOWN move the list, i.e. upstream needs two
+@@ -135,6 +143,7 @@
+ #include "ui.h"
+ #include "nav_store_v4.h"       /* navv4: navlib/nav_store.c + adopt/commit (a:\NOVAUI.CFG)          */
+ #include "osd_off.h"            /* navv4: camera OSD plane switch (CFG OSDOFF=0/1)                    */
++#include "mute_key.h"           /* navv5: key-publisher mute (CFG MUTEKEY=0/1)                        */
+ 
+ /* clean+invalidate, ARM mode (even address): only to drop stale cache lines before READING a
+  * buffer the GPU may have rewritten (the INTACT probe). Never in the paint path. */
+@@ -303,6 +312,15 @@
+     u32 osdoff;                  /* 1 = osd_off_install() succeeded                            */
+     u32 osdarm;                  /* 1 = the filter is armed right now                          */
+     u32 osdst;                   /* last OSD_* status code (0 = ok)                            */
++    /* navv5 MUTEKEY: the card's request, the outcome (0 = never patched / 1 = patched / 0x4x =
++     * refusal code), the site's own 4 bytes as read, the read-back verdict and whether the release
++     * put the original bytes back.  mute= is sticky for the flight (it names what was installed);
++     * mutel= is what the release achieved. */
++    u32 mutereq;                 /* CFG MUTEKEY (0/1)                                          */
++    u32 mute;                    /* 0 / 1 / MUTE_WHY_* (log mute=)                             */
++    u32 mutest;                  /* the site's original 4 bytes (log mutest=)                  */
++    u32 muteq;                   /* 1 = the patched word read back (log muteq=)                */
++    u32 mutel;                   /* 1 = release restored the original bytes (log mutel=)       */
+     u32 t0, done, logged_entry, logged_final;
+     u32 patched, orig, stub_len;
+     u32 rec, surf, idx, stride, w, h, front, back;
+@@ -322,6 +340,10 @@
+     /* navv4: OSDOFF=1 clears the camera OSD plane (AF grid/arrows) on the LCD output while our
+      * frame stays up; 0 is the default and installs nothing, so the v3 display path is untouched. */
+     u32 osdoff;
++    /* navv5: MUTEKEY=1 overwrites ONE 4-byte function entry (0x041B4EE4) with `movs r0,#1; bx lr`,
++     * so the camera's key path stops freezing the display on every press; 0 is the default and
++     * touches nothing at all (not even a read), so navv4's flight is the flight this ships. */
++    u32 mutekey;
+ } cfg_t;
+ 
+ static hstate st;
+@@ -869,8 +891,12 @@
+     st.idx = r.idx; st.stride = r.stride; st.front = r.front; st.back = r.back;
+ 
+     /* release: budget exhausted -> restore the funnel and let THIS exchange happen for real.
+-     * navv4: disarm the OSD filter BEFORE the log so the log's osd0= is the restored shadow word. */
++     * navv4: disarm the OSD filter BEFORE the log so the log's osd0= is the restored shadow word.
++     * navv5: the key-publisher patch goes back FIRST (it is firmware code we overwrote), then the
++     * OSD plane, then the funnel. */
+     if (st.frames > cfg.frames || (cfg.hold_ms && (p_ticks() - st.t0) >= cfg.hold_ms)) {
++        mute_key_release();
++        st.mutel = mute_key_released_ok();
+         osd_off_disarm(1);
+         nav_persist();
+         unhook();
+@@ -890,6 +916,8 @@
+             st.keyword = kw;
+             if (press) {
+                 if (nav_key(press)) {                        /* KEY_BACK: novahold's release path */
++                    mute_key_release();                      /* navv5: key site back FIRST */
++                    st.mutel = mute_key_released_ok();
+                     osd_off_disarm(1);
+                     nav_persist();
+                     unhook();
+@@ -1084,6 +1112,15 @@
+     static const char hx[] = "0123456789ABCDEF";
+     int sh;
+     for (sh = 28; sh >= 0; sh -= 4) { if (!s->n) return; s->p[0] = hx[(v >> sh) & 15u]; s->p++; s->n--; }
++}
++
++/* two hex digits, upper case: the mute= refusal codes print as `0x4x` (0x47 = KEYADDR refused),
++ * which is the spelling the card pack and the tests quote. */
++static void sb_x2(sbuf *s, u32 v)
++{
++    static const char hx[] = "0123456789ABCDEF";
++    if (!s->n) return; s->p[0] = hx[(v >> 4) & 15u]; s->p++; s->n--;
++    if (!s->n) return; s->p[0] = hx[v & 15u]; s->p++; s->n--;
+ }
+ 
+ static void log_emit(u32 final)
+@@ -1171,6 +1208,17 @@
+     sb_s(&s, " osd0=0x");
+     if (st.osdoff) sb_x8(&s, osd_off_shadow());
+     else sb_s(&s, "00000000");
++    /* navv5 MUTEKEY: mutereq= what the card asked for, mute= 0 (never patched) / 1 (patched) /
++     * 0x4x (refused, see mute_key.h), mutest= the site's own 4 bytes as read BEFORE the patch,
++     * muteq= the patched word read back, mutel= the release restored the original bytes.  With
++     * MUTEKEY=0 (the default) all five are constant and the site is never even read. */
++    sb_s(&s, " mutereq="); sb_d(&s, st.mutereq);
++    sb_s(&s, " mute=");
++    if (st.mute == 0u || st.mute == 1u) sb_d(&s, st.mute);
++    else { sb_s(&s, "0x"); sb_x2(&s, st.mute); }
++    sb_s(&s, " mutest=0x"); sb_x8(&s, st.mutest);
++    sb_s(&s, " muteq="); sb_d(&s, st.muteq);
++    sb_s(&s, " mutel="); sb_d(&s, st.mutel);
+     sb_s(&s, " keyreads="); sb_d(&s, st.keyreads);
+     sb_s(&s, " redraws="); sb_d(&s, st.redraws);
+     sb_s(&s, " navbands="); sb_d(&s, st.navbands);
+@@ -1278,6 +1326,11 @@
+      * installs no visibility hook and writes not one byte of the OSD path -- v3's picture, bit for
+      * bit.  OSDOFF=1 is the AF grid/arrow killer (reports/osd-deep-2026-12-08.md). */
+     cfg.osdoff = 0u;
++    /* navv5: the key-publisher mute is OFF by default.  MUTEKEY=0 executes no site read, no store
++     * and no cache call, so it is navv4 bit for bit; MUTEKEY=1 is the stutter fix
++     * (reports/swallow-study-2026-12-09.md) and refuses itself unless KEYADDR is the measured word.
++     */
++    cfg.mutekey = 0u;
+ }
+ 
+ static u32 cfg_num(const char *buf, u32 i, u32 k, u32 lo, u32 hi, u32 *out)
+@@ -1353,6 +1406,8 @@
+             if (cfg_num(cfgbuf, i, k, 0u, MAX_PAGE, &cfg.page0)) { cfg.keys++; got = 1; }
+         } else if ((k = key_match(cfgbuf, i, "OSDOFF")) != 0) {
+             if (cfg_num(cfgbuf, i, k, 0u, 1u, &cfg.osdoff)) { cfg.keys++; got = 1; }
++        } else if ((k = key_match(cfgbuf, i, "MUTEKEY")) != 0) {
++            if (cfg_num(cfgbuf, i, k, 0u, 1u, &cfg.mutekey)) { cfg.keys++; got = 1; }
+         } else if ((k = key_match(cfgbuf, i, "SEL")) != 0) {
+             if (cfg_num(cfgbuf, i, k, 0u, MAX_SEL, &cfg.sel0)) { cfg.keys++; got = 1; }
+         } else if ((k = key_match(cfgbuf, i, "VAL0")) != 0) {
+@@ -1495,11 +1550,27 @@
+         st.osdarm = (st.osdoff && osd_off_armed()) ? 1u : 0u;
+     }
+ 
++    /* navv5 MUTEKEY: stop the camera from freezing the display on every key press by overwriting
++     * the key-record publisher's ENTRY with `movs r0,#1 ; bx lr` (0x041B4EE4).  It is installed
++     * AFTER the swap hook and the OSD plane, because it is the least reversible of the three and
++     * every refusal below this point has to put it back -- which is why each of those returns calls
++     * mute_key_release() first.  A refusal here is not fatal (the camera keeps its stutter, the menu
++     * works) and leaves not one byte patched; mute_key.h owns the gate list and the 0x4x codes. */
++    st.mutereq = cfg.mutekey;
++    if (cfg.mutekey) {
++        u32 mw = mute_key_install(cfg.keyaddr);
++        st.mutest = mute_key_original();
++        st.muteq = mute_key_readback_ok();
++        st.mute = mute_key_installed() ? 1u : mw;
++    }
++
+     /* 4) the record may have changed while we settled/probed/armed: re-read it now that the
+      *    exchange is frozen, so the buffer we paint is the buffer being scanned. */
+     if (!st.done) {
+         why = rec_load(RO_SCR_LCD, &r);
+         if (why) {
++            mute_key_release();                               /* navv5: put the key site back FIRST */
++            st.mutel = mute_key_released_ok();
+             osd_off_disarm(1);                                /* restore the OSD plane first */
+             unhook();                                         /* fail closed: give the site back */
+             wipe_stub();
+@@ -1515,6 +1586,8 @@
+         if (cfg.draw) {
+             pix = front_looks_like_pixels(r.front, r.stride);
+             if (pix) {
++                mute_key_release();                           /* navv5: put the key site back FIRST */
++                st.mutel = mute_key_released_ok();
+                 osd_off_disarm(1);                            /* restore the OSD plane first */
+                 unhook();
+                 wipe_stub();
