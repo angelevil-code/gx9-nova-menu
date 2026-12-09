@@ -20,7 +20,7 @@
 >    相机读键走 `key+0x50` 记录 + IPC + raw ADC 旁路，写 0 只会让我们自己输入坏掉（双触发/组合键失效）。
 >
 > ### 回家的那一次飞行（4 步 + 1 项可选）
-> 卡：`桌面\GX9卡-联合测试\`（**注意 CFG 必须过 `port/gx9/navv3/check_card_cfg.py`**；
+> 卡：`桌面\GX9卡-联合测试\`（**注意 CFG 必须过 `port/gx9/check_card_cfg.py`**；
 > 今天踩过 `HOLD=180000` 超上限被静默回落成 15 秒的坑）。
 > ```
 > 插卡 → SET → ↓（看颜色）→ SET（确认）→ Fn2（退出）→ 关机取卡
@@ -82,6 +82,16 @@
 > 全部通过后：`OSDOFF=1 + MUTEKEY=1` 设为默认，navv5 成为正式版。
 > 详见 `reports/adopt-or-avoid-2026-12-09.md`、`reports/lut-audit-2026-12-09.md`、`reports/swallow-study-2026-12-09.md`。
 >
+> ### 🎯 回家最短路径（2 次插卡）
+> ```
+> 第 1 次  GX9卡-navv4-OSDOFF1   4 步 → 看对焦点网格消不消失
+> 第 2 次  GX9卡-navv5-全开       4 步 → 看还卡不卡（应接近 24 fps）+ 网格是否也不见
+> ```
+> 若第 1 次出现黑屏：关机（只写 RAM），改用 `GX9卡-navv4-OSDOFF0` 复核基线。
+> 若第 2 次有异常：改用 `GX9卡-navv5-只静音`（OSDOFF=0）隔离。
+> 判据：卡上出现 `NOVAUI.CFG`（44 B，`ACCENT=1`）= 保存闭环；再插一次看颜色是否保留。
+>
+
 
 
 

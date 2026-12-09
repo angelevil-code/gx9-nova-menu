@@ -1,17 +1,28 @@
-# 构建产物（用 verify_all.sh 重建）
+# 构建产物（用 verify_all.sh 重建，不入库）
 *.o
 *.elf
 *.su
 *.pyc
 __pycache__/
 out/
+out*/
 build/
 
 # 绝不入库
 secrets/
 fw/
+*.BIN
+*.bin
 *.BIN.bak
 gh_cookies.json
+
+# 例外：我们自己的卡载荷（最大 208 KB）要随仓库发布
+!artifacts/*.BIN
+!artifacts/*.bin
+
+# evidence/ 是真机日志与取证脚本，是结论的依据，不要排除
+!evidence/**/*.LOG
+!evidence/**/*.log
 
 # 系统
 Thumbs.db

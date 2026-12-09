@@ -1,0 +1,306 @@
+/* osd_off.c -- navv4: turn the camera's OSD plane off while our frozen frame stays up.
+ *
+ * Contract and evidence: osd_off.h and reports/osd-deep-2026-12-08.md.  This file is freestanding:
+ * no libc, no firmware call except the three the replay needs (visibility builder, applier, lock 13),
+ * and no write outside v[8] (LCD output only) and the 28-byte trampoline / 4 applier bytes that the
+ * install owns.
+ *
+ * Layout of the loader-slot padding (STUB_SLOT is 0x03E9F098, 104 B):
+ *   0x03E9F098 + 0..47   NOVAHOLD's swap trampoline, written by navanav's install()
+ *   0x03E9F0C8 + 0..27   this file's visibility trampoline (stubv.S), written only when OSDOFF=1
+ *   0x03E9F0E4 + 0..27   0xFF, untouched
+ * So OSDOFF=0 never writes a byte here and the v3 swap path is exactly unchanged.
+ */
+#include "plat_gx9.h"
+#include "osd_off.h"
+
+/* ---- firmware facts (bytes/addresses verified in reports/osd-deep-2026-12-08.md) ---- */
+#define OSD_APPLIER      0x0407F9AAu   /* push {r4,lr}; sub sp,#0x138; mov r4,r0             */
+#define OSD_CONT         0x0407F9AEu   /* mov r4,r0 (the 5th byte after the 4 displaced)     */
+#define OSD_APPLIER_ORIG 0xB0CEB510u   /* bytes 10 B5 CE B0, little endian                   */
+#define OSD_STUBV        0x03E9F0C8u   /* right after NOVAHOLD's 48 B swap trampoline         */
+#define OSD_STUBV_LEN    28u
+#define OSD_STUBV_HOOK   0x18u         /* the one literal in the trampoline                   */
+#define OSD_SLOT_END     0x03E9F100u
+#define OSD_LOADER_W0    0x03E9F000u   /* the slot that must still start with the loader stub */
+#define OSD_BUILDER      0x0406C2B2u   /* AVIO plane visibility builder: (out, mask, force)   */
+#define OSD_LOCK_ACQ     0x0406C278u   /* spinlock 0x13 acquire                               */
+#define OSD_LOCK_REL     0x0406C6D6u   /* spinlock 0x13 release                               */
+#define OSD_LOCK_ID      0x13u
+#define OSD_SHADOW       0x05EE5DE4u   /* per-output display shadow block, stride 0x400       */
+#define OSD_REG_UI       0x190u        /* UI plane mode: our frame; must never move           */
+#define OSD_REG_UI_SRC   0x120u        /* UI plane source: our front buffer                   */
+#define OSD_REG_OSD0     0x1CCu        /* OSD plane A control word (bit0 = enable)            */
+
+#define OSD_MAGIC        0x4F534446u   /* "OSDF" */
+#define THUMB(fn)        (((u32)(void *)(fn)) | 1u)
+
+extern const u8 stubv_blob[], stubv_blob_end[];
+
+typedef void (*osd_apply_fn)(u32 *v);
+typedef void (*osd_lock_fn)(u32 id, u32 *ctx);
+typedef void (*osd_build_fn)(u32 out, u32 mask, u32 force);
+
+static struct {
+    u32 magic;
+    u32 status;                 /* OSD_* code of the last install/replay                    */
+    u32 calls;                  /* filter entries while installed                          */
+    u32 cleared;                /* v[8] forced 0 (LCD)                                     */
+    u32 rejected;               /* bad pointer / output > 1                                */
+    u32 skipped_blank;          /* v[1] == 0: output is being blanked                      */
+    u8  installed;
+    u8  armed;
+    u8  have[2];                /* last_v[] valid per output                               */
+    u32 last_v[2][11];          /* the firmware's own record, for replay                   */
+} g;
+
+static u32 ro_u32(const u8 *p) { return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24); }
+
+/* Thumb-2 B.W T4, the same encoder navanav.c uses for the swap funnel. */
+static int enc_bw(u32 at, u32 to, u8 out[4])
+{
+    int off = (int)((to & ~1u) - (at + 4u));
+    u32 o;
+    u16 h1, h2;
+    if (off < -0x1000000 || off > 0xFFFFFE) return -1;
+    o = (u32)off;
+    h1 = (u16)(0xF000u | (((o >> 24) & 1u) << 10) | ((o >> 12) & 0x3FFu));
+    h2 = (u16)(0x9000u
+               | (((~(((o >> 23) & 1u) ^ ((o >> 24) & 1u))) & 1u) << 13)
+               | (((~(((o >> 22) & 1u) ^ ((o >> 24) & 1u))) & 1u) << 11)
+               | ((o >> 1) & 0x7FFu));
+    out[0] = (u8)h1; out[1] = (u8)(h1 >> 8); out[2] = (u8)h2; out[3] = (u8)(h2 >> 8);
+    return 0;
+}
+
+static void cache_sync(void) { dcache_clean((void *)OSD_STUBV, OSD_STUBV_LEN + 28u); icache_invalidate_all(); }
+
+static u32 slot_all_ff(void)
+{
+    u32 i;
+    for (i = 0; i < OSD_STUBV_LEN; i++) if (p_peek8(OSD_STUBV + i) != 0xFFu) return 0;
+    return 1;
+}
+
+static void wipe_stubv(void)
+{
+    u32 i;
+    for (i = 0; i < OSD_STUBV_LEN; i++) p_poke8(OSD_STUBV + i, 0xFFu);
+    dcache_clean((void *)OSD_STUBV, OSD_STUBV_LEN);
+    icache_invalidate_all();
+}
+
+/* restore the applier prologue; 1 = read-back confirms the original bytes */
+static u32 restore_site(void)
+{
+    u8 orig[4];
+    u32 i, ok;
+    orig[0] = (u8)OSD_APPLIER_ORIG; orig[1] = (u8)(OSD_APPLIER_ORIG >> 8);
+    orig[2] = (u8)(OSD_APPLIER_ORIG >> 16); orig[3] = (u8)(OSD_APPLIER_ORIG >> 24);
+    for (i = 0; i < 4u; i++) p_poke8(OSD_APPLIER + i, orig[i]);
+    dcache_clean((void *)OSD_APPLIER, 4u);
+    icache_invalidate_all();
+    ok = (p_peek32(OSD_APPLIER) == OSD_APPLIER_ORIG) ? 1u : 0u;
+    if (!ok) {                                   /* one retry, then leave the pass-through stub */
+        for (i = 0; i < 4u; i++) p_poke8(OSD_APPLIER + i, orig[i]);
+        dcache_clean((void *)OSD_APPLIER, 4u);
+        icache_invalidate_all();
+        ok = (p_peek32(OSD_APPLIER) == OSD_APPLIER_ORIG) ? 1u : 0u;
+    }
+    return ok;
+}
+
+static void lock_acq(u32 *ctx) { ((osd_lock_fn)THUMB(OSD_LOCK_ACQ))(OSD_LOCK_ID, ctx); }
+static void lock_rel(u32 *ctx) { ((osd_lock_fn)THUMB(OSD_LOCK_REL))(OSD_LOCK_ID, ctx); }
+
+/* Replay one saved record through the patched entry.  armed=0 makes it a pass-through restore;
+ * armed=1 makes the filter clear v[8]. */
+static void replay(const u32 *v)
+{
+    u32 tmp[11], ctx = 0, i;
+    for (i = 0; i < 11u; i++) tmp[i] = v[i];
+    lock_acq(&ctx);
+    ((osd_apply_fn)THUMB(OSD_APPLIER))(tmp);
+    lock_rel(&ctx);
+}
+
+/* ---- the filter itself ---------------------------------------------------------------
+ * Called from the trampoline with r0 = the 11-word visibility record.  It runs on the display
+ * builder task with lock 0x13 held and IRQs off: no firmware call, no blocking, no division.
+ * The firmware's record is saved BEFORE anything is modified so disarm() can replay the original.
+ */
+u32 osd_vis_filter(u32 *v)
+{
+    u32 out, i;
+    if (g.magic != OSD_MAGIC || !g.installed) return 0u;
+    if (!v || ((u32)v & 3u)) { g.rejected++; return 0u; }
+    out = v[0];
+    if (out > 1u) { g.rejected++; return 0u; }
+    if (v[1] == 0u) { g.skipped_blank++; return 0u; }   /* output being blanked: nothing to hide */
+    g.calls++;
+    for (i = 0; i < 11u; i++) g.last_v[out][i] = v[i];
+    g.have[out] = 1u;
+    if (!g.armed) return 0u;                            /* installed but not armed: pass through */
+    if (out == 0u) {                                    /* LCD only; never v[7]/v[9]/v[4..6]     */
+        v[8] = 0u;
+        g.cleared++;
+    }
+    return 1u;
+}
+
+unsigned osd_off_installed(void) { return g.installed ? 1u : 0u; }
+unsigned osd_off_armed(void) { return (g.installed && g.armed) ? 1u : 0u; }
+unsigned osd_off_status(void) { return g.status; }
+unsigned osd_off_shadow(void) { return p_peek32(OSD_SHADOW + OSD_REG_OSD0); }
+
+unsigned osd_off_slot_matches(void)
+{
+    const u8 *b = stubv_blob;
+    u32 n = (u32)(stubv_blob_end - stubv_blob), i;
+    if (n != OSD_STUBV_LEN) return 0u;
+    for (i = 0; i < n; i++) {
+        if (i >= OSD_STUBV_HOOK && i < OSD_STUBV_HOOK + 4u) continue;   /* filled at run time */
+        if (p_peek8(OSD_STUBV + i) != b[i]) return 0u;
+    }
+    return 1u;
+}
+
+/* The fail path after a patch exists: disarm the filter and put the applier back. */
+static void fail_after_patch(u32 status)
+{
+    g.armed = 0;
+    if (g.have[0]) replay(g.last_v[0]);                 /* restore the OSD plane we may have cleared */
+    g.status = status;
+    if (restore_site()) wipe_stubv();                   /* only wipe once the site no longer jumps */
+    g.installed = 0;
+    g.armed = 0;
+}
+
+unsigned osd_off_install(void)
+{
+    u32 blen = (u32)(stubv_blob_end - stubv_blob);
+    u8 bw[4], want[4], tmp[OSD_STUBV_LEN];
+    u32 hook, i, ui_mode, ui_src;
+
+    g.status = OSD_OK;
+    if (g.installed) return OSD_OK;
+
+    /* (a) the applier and its continuation must still be the firmware we analysed */
+    if (p_peek32(OSD_APPLIER) != OSD_APPLIER_ORIG) { g.status = OSD_WHY_SITE; return g.status; }
+    if (p_peek8(OSD_CONT) != 0x04u || p_peek8(OSD_CONT + 1u) != 0x46u) {
+        g.status = OSD_WHY_CONT; return g.status;
+    }
+    if (p_peek32(OSD_LOADER_W0) != 0xB088B57Fu) {        /* the swap hook owns the same slot */
+        g.status = OSD_WHY_SLOT; return g.status;
+    }
+    if (!slot_all_ff()) { g.status = OSD_WHY_SLOT; return g.status; }
+
+    /* (b) the embedded trampoline is the one stubv.S produced: 28 B, zero hook literal, and the
+     * replay tail B.W must encode 0x03E9F0C8+0x12 -> 0x0407F9AE exactly. */
+    if (blen != OSD_STUBV_LEN) { g.status = OSD_WHY_BLOB; return g.status; }
+    if (ro_u32(stubv_blob + OSD_STUBV_HOOK) != 0u) { g.status = OSD_WHY_BLOB; return g.status; }
+    if (enc_bw(OSD_STUBV + 0x12u, OSD_CONT, want) != 0) { g.status = OSD_WHY_BLOB; return g.status; }
+    for (i = 0; i < 4u; i++) if (stubv_blob[0x12u + i] != want[i]) { g.status = OSD_WHY_BLOB; return g.status; }
+
+    /* (c) B.W from the applier to the trampoline, proven to decode back before it is written */
+    if (enc_bw(OSD_APPLIER, OSD_STUBV, bw) != 0) { g.status = OSD_WHY_ENC; return g.status; }
+
+    /* (d) write the trampoline with the hook literal, read the whole thing back */
+    hook = ((u32)(void *)osd_vis_filter) | 1u;
+    if (!(hook & 1u)) { g.status = OSD_WHY_ENC; return g.status; }
+    for (i = 0; i < blen; i++) tmp[i] = stubv_blob[i];
+    tmp[OSD_STUBV_HOOK + 0u] = (u8)hook;
+    tmp[OSD_STUBV_HOOK + 1u] = (u8)(hook >> 8);
+    tmp[OSD_STUBV_HOOK + 2u] = (u8)(hook >> 16);
+    tmp[OSD_STUBV_HOOK + 3u] = (u8)(hook >> 24);
+    for (i = 0; i < blen; i++) p_poke8(OSD_STUBV + i, tmp[i]);
+    for (i = 0; i < blen; i++) if (p_peek8(OSD_STUBV + i) != tmp[i]) {
+        wipe_stubv();
+        g.status = OSD_WHY_STUB;
+        return g.status;
+    }
+    if (p_peek32(OSD_STUBV + OSD_STUBV_HOOK) != hook) {
+        wipe_stubv();
+        g.status = OSD_WHY_STUB;
+        return g.status;
+    }
+    cache_sync();
+
+    /* (e) patch the applier, read it back; a mismatch restores the site and wipes the trampoline */
+    {
+        u32 patched = (u32)bw[0] | ((u32)bw[1] << 8) | ((u32)bw[2] << 16) | ((u32)bw[3] << 24);
+        for (i = 0; i < 4u; i++) p_poke8(OSD_APPLIER + i, bw[i]);
+        dcache_clean((void *)OSD_APPLIER, 4u);
+        icache_invalidate_all();
+        if (p_peek32(OSD_APPLIER) != patched) {
+            restore_site();
+            wipe_stubv();
+            g.status = OSD_WHY_PATCH;
+            return g.status;
+        }
+    }
+
+    g.magic = OSD_MAGIC;
+    g.installed = 1u;
+    g.armed = 0u;
+    g.calls = g.cleared = g.rejected = g.skipped_blank = 0u;
+    g.have[0] = g.have[1] = 0u;
+
+    /* (f) capture the firmware's own 11-word record: the applier only runs on a mask change, so
+     * force the real builder once (force=1 ignores the mask argument and re-applies the cache).
+     * The filter is still disarmed, so this pass only saves the record and changes nothing. */
+    {
+        u32 ctx = 0;
+        lock_acq(&ctx);
+        ((osd_build_fn)THUMB(OSD_BUILDER))(0u, 0u, 1u);
+        lock_rel(&ctx);
+    }
+    if (!g.have[0]) {
+        fail_after_patch(OSD_WHY_NOREC);
+        return g.status;
+    }
+
+    ui_mode = p_peek32(OSD_SHADOW + OSD_REG_UI);
+    ui_src = p_peek32(OSD_SHADOW + OSD_REG_UI_SRC);
+
+    /* (g) arm and replay the saved record through the patched entry.  Only then does v[8] reach
+     * the firmware's own leaf and clear +0x1CC bit0. */
+    g.armed = 1u;
+    replay(g.last_v[0]);
+
+    if ((p_peek32(OSD_SHADOW + OSD_REG_OSD0) & 1u) != 0u) {
+        g.armed = 0u;
+        replay(g.last_v[0]);                            /* pass-through: put the plane back */
+        fail_after_patch(OSD_WHY_RESTORE);
+        return g.status;
+    }
+    if (p_peek32(OSD_SHADOW + OSD_REG_UI) != ui_mode ||
+        p_peek32(OSD_SHADOW + OSD_REG_UI_SRC) != ui_src) {
+        g.armed = 0u;
+        replay(g.last_v[0]);
+        fail_after_patch(OSD_WHY_UI);
+        return g.status;
+    }
+    g.status = OSD_OK;
+    return OSD_OK;
+}
+
+void osd_off_disarm(int replay_records)
+{
+    u32 out, ctx = 0;
+    if (!g.installed) return;
+    g.armed = 0u;                                       /* the trampoline now passes records through */
+    if (replay_records) {
+        for (out = 0; out < 2u; out++) {
+            if (!g.have[out]) continue;
+            lock_acq(&ctx);
+            ((osd_apply_fn)THUMB(OSD_APPLIER))(g.last_v[out]);   /* armed=0: restores the record */
+            lock_rel(&ctx);
+            g.have[out] = 0u;
+        }
+    }
+    if (restore_site()) wipe_stubv();                    /* site first: never leave a B.W into 0xFF */
+    g.installed = 0u;
+    g.armed = 0u;
+    g.status = OSD_OK;
+}
