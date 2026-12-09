@@ -1,0 +1,371 @@
+#!/usr/bin/env python3
+"""navv11_harness.py -- the machine the navv11 suites run the REAL payload on.
+
+Three layers, all of them read-only imports of suites that already exist:
+
+  test_novahold_unicorn.Machine (H)   the payload's own frame: GXLD loading, the swap funnel and its
+                                     wrapper bytes, the two framebuffers, the surface record, the
+                                     key word, the card file system.
+  test_navv4_osdoff.OsdMachine (V4)   H + the program segment at 0x03E80000 (the REAL firmware bytes
+                                     the level-2 dispatcher lives in), the loader slot, the display
+                                     shadow block and the GXRM hardware dump at 0x05EB0000.
+  P11Machine (this file)              V4 + the settings mirror 0x06137C00..0x0613C400 (planted from the
+                                     same GXRM dump) + a MOCK dispatcher at 0x04270042.
+                                     navv11 adds page 9's generated table and pages 2/3's preview rows
+                                     to the mock, so a page-9 commit really moves its field here and
+                                     a page-2/3 level-2 recipe (which the payload never sends) would
+                                     write nothing.
+
+Why the dispatcher is mocked here and run for real in test_navv10_real.py: these suites ask "did the
+PAYLOAD present the right recipe and do the right thing with the answer", so the mock records every
+(level, page, item, value, table) the payload handed over, and can refuse on demand (the silent-reject
+case the firmware really has).  test_navv10_real.py then runs the REAL 0x04270042 from the real image
+and proves that a correct recipe moves the real field -- including the bitfield read-modify-write.
+
+MOCK BEHAVIOUR (a model of the firmware, deliberately small):
+  level 2 and the item has a field and its sub table contains the value -> store it (masking to the
+      field width; bitfields set exactly that bit and leave the rest of the word alone, like `bfi`).
+  level 2 and (sub table empty, or the value is not in the table, or accept=False) -> store NOTHING
+      (this is the firmware's silent refusal: 0x0426E074 bne -> 0x426E8B0).
+  level 1 -> count it, change nothing (the real handler opens a UI screen; a mock cannot draw it).
+  the mock ALWAYS reads G_BLOCK before returning and records it, so the recipe can be asserted in
+      order (page/item/value/level/table).
+"""
+from __future__ import annotations
+
+import struct
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE.parent / "novanav"))
+sys.path.insert(0, str(HERE.parent / "navv4"))
+sys.path.insert(0, str(HERE.parent / "navv6"))
+sys.path.insert(0, str(ROOT / "out" / "osdplane"))
+
+import test_novanav_keys as T                              # noqa: E402
+import test_applier_unicorn as A                           # noqa: E402
+import test_navv4_osdoff as V4                             # noqa: E402
+import v6_harness                                          # noqa: E402,F401
+#   ^ gives Machine the loader_status the flashed stub would have written.  Without it the payload's
+#     own GX9S trailer check sees avail_len=0 and refuses -- correct production behaviour, useless
+#     test run (v6_harness.py explains it; navv9's suites import it for the same reason).
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE        # noqa: E402
+from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_LR, UC_ARM_REG_PC)  # noqa: E402
+
+H = T.H
+ck = T.ck
+
+GX9RAM = ROOT / "out" / "ramdump" / "GX9RAM.BIN"
+MIRROR = 0x06137C90
+P0WIN = 0x06137000            # the mirror + G_BLOCK window this harness plants
+P0WIN_LEN = 0x00006000        # .. 0x0613D000
+G_BLOCK = 0x0613B0E0
+G_PAGE, G_ITEM, G_VAL, G_LEVEL, G_TBL = (G_BLOCK + 0, G_BLOCK + 2, G_BLOCK + 4,
+                                         G_BLOCK + 0xA, G_BLOCK + 0xC)
+G_SAVE = 0x2C
+PG0 = 0x05EB08E0
+PG9 = 0x05EB23C0
+PG2 = 0x05EB3610
+PG3 = 0x05EB3358
+DISPATCH = 0x04270042
+CURSOR = 0x05EC1A94
+
+
+# --------------------------------------------------------------------------- the generated model
+def load_fields():
+    """page0_fields.h -> [(id, kind, bit, width, addr, nsub, gate, label)] and the value tables.
+
+    Parsed from the header the COMPILER sees (not from gen_fields.py), so every suite that uses this
+    harness is checking the artefact in the image.  gen_fields.py's own --check proves the header is
+    what items.json generates."""
+    import re
+    txt = (HERE / "page0_fields.h").read_text(encoding="utf-8")
+    subs = {}
+    for m in re.finditer(r"static const u16 (p0_sub_\d+)\[(\d+)\] = \{([^}]*)\};", txt):
+        subs[m.group(1)] = [int(x, 16) for x in m.group(3).replace(" ", "").split(",") if x]
+    names = {}
+    for m in re.finditer(r'static const char \*const (p0_nm_\d+)\[(\d+)\] = \{([^}]*)\};', txt):
+        names[m.group(1)] = [s.strip().strip('"') for s in m.group(3).split(",")]
+    rows = []
+    body = txt.split("static const p0_field P0F[P0_N] = {", 1)[1].split("};", 1)[0]
+    for line in body.splitlines():
+        line = line.split("/*", 1)[0]           # drop the trailing row comment
+        line = re.sub(r"\s*,\s*", ",", line)     # the generator aligns the columns with spaces
+        m = re.search(r"\{\s*0x([0-9a-fA-F]+)u,(\w+),(\w+),\"((?:[^\"\\]|\\.)*)\","
+                      r"0x([0-9a-fA-F]+),(\w+),(\d+),(\d+),(\d+),(\d+),(\d+)\s*\}", line)
+        if not m:
+            continue
+        sub = subs.get(m.group(2))
+        nm = names.get(m.group(3))
+        kind = {"P0K_NONE": 0, "P0K_D8": 1, "P0K_D16": 2, "P0K_BIT": 3}[m.group(6)]
+        rows.append(dict(addr=int(m.group(1), 16), sub=sub, nm=nm, label=m.group(4),
+                         id=int(m.group(5), 16), kind=kind, bit=int(m.group(7)),
+                         width=int(m.group(8)), nsub=int(m.group(9)),
+                         gate=int(m.group(10)), ev=int(m.group(11))))
+    if len(rows) != 32:
+        raise SystemExit("page0_fields.h parsed %d rows, want 32" % len(rows))
+    return rows
+
+
+FIELDS = load_fields()
+
+
+def load_fields9():
+    """page9_fields.h -> the same shape as FIELDS, for camera page 9 (22 rows).
+
+    Parsed from the header the COMPILER sees, with the same regexes as page 0's -- the two generated
+    tables have the same shape on purpose, so the test machine cannot "know" one better than the
+    other."""
+    import re
+    txt = (HERE / "page9_fields.h").read_text(encoding="utf-8")
+    subs = {}
+    for m in re.finditer(r"static const u16 (p9_sub_\d+)\[(\d+)\] = \{([^}]*)\};", txt):
+        subs[m.group(1)] = [int(x, 16) for x in m.group(3).replace(" ", "").split(",") if x]
+    names = {}
+    for m in re.finditer(r'static const char \*const (p9_nm_\d+)\[(\d+)\] = \{([^}]*)\};', txt):
+        names[m.group(1)] = [s.strip().strip('"') for s in m.group(3).split(",")]
+    rows = []
+    body = txt.split("static const p9_field P9F[P9_N] = {", 1)[1].split("};", 1)[0]
+    for line in body.splitlines():
+        line = line.split("/*", 1)[0]
+        line = re.sub(r"\s*,\s*", ",", line)
+        m = re.search(r"\{\s*0x([0-9a-fA-F]+)u,(\w+),(\w+),\"((?:[^\"\\]|\\.)*)\","
+                      r"0x([0-9a-fA-F]+),(\w+),(\d+),(\d+),(\d+),(\d+),(\d+)\s*\}", line)
+        if not m:
+            continue
+        sub = subs.get(m.group(2))
+        nm = names.get(m.group(3))
+        kind = {"P9K_NONE": 0, "P9K_D8": 1, "P9K_D16": 2, "P9K_BIT": 3}[m.group(6)]
+        rows.append(dict(addr=int(m.group(1), 16), sub=sub, nm=nm, label=m.group(4),
+                         id=int(m.group(5), 16), kind=kind, bit=int(m.group(7)),
+                         width=int(m.group(8)), nsub=int(m.group(9)),
+                         gate=int(m.group(10)), ev=int(m.group(11))))
+    if len(rows) != 22:
+        raise SystemExit("page9_fields.h parsed %d rows, want 22" % len(rows))
+    return rows
+
+
+FIELDS9 = load_fields9()
+
+
+def load_p23():
+    """p23_fields.h -> {2: [(id,label)], 3: [(id,label)]}; the preview pages have no field."""
+    import re
+    txt = (HERE / "p23_fields.h").read_text(encoding="utf-8")
+    out = {}
+    for pg in (2, 3):
+        body = txt.split("static const p23_item P%dF[P%d_N] = {" % (pg, pg), 1)[1].split("};", 1)[0]
+        rows = []
+        for m in re.finditer(r'\{\s*"((?:[^"\\]|\\.)*)"\s*,\s*0x([0-9a-fA-F]+)\s*\}', body):
+            rows.append((int(m.group(2), 16), m.group(1)))
+        out[pg] = rows
+    if len(out[2]) != 32 or len(out[3]) != 21:
+        raise SystemExit("p23_fields.h parsed %d/%d rows, want 32/21" % (len(out[2]), len(out[3])))
+    return out
+
+
+P23 = load_p23()
+
+
+def field_addr(row: int) -> int:
+    return FIELDS[row]["addr"]
+
+
+def read_field(uc_or_m, row: int) -> int:
+    """read the row's field the way the payload does (bit-extract for P0K_BIT)"""
+    f = FIELDS[row]
+    if f["kind"] == 0:
+        return 0
+    if f["kind"] == 1:
+        return struct.unpack("<B", uc_or_m.rd(f["addr"], 1))[0]
+    if f["kind"] == 2:
+        return struct.unpack("<H", uc_or_m.rd(f["addr"], 2))[0]
+    w = struct.unpack("<I", uc_or_m.rd(f["addr"], 4))[0]
+    return (w >> f["bit"]) & 1
+
+
+def write_field(m, row: int, value: int) -> None:
+    """store a value the way the CAMERA's case body would: exactly that field / that one bit."""
+    f = FIELDS[row]
+    uc = m.uc
+    if f["kind"] == 1:
+        uc.mem_write(f["addr"], struct.pack("<B", value & 0xFF))
+    elif f["kind"] == 2:
+        uc.mem_write(f["addr"], struct.pack("<H", value & 0xFFFF))
+    elif f["kind"] == 3:
+        w = struct.unpack("<I", uc.mem_read(f["addr"], 4))[0]
+        if value:
+            w |= 1 << f["bit"]
+        else:
+            w &= ~(1 << f["bit"])
+        uc.mem_write(f["addr"], struct.pack("<I", w))
+
+
+def read_field9(m, row: int) -> int:
+    """read page 9's field the way page9_live.c does"""
+    f = FIELDS9[row]
+    if f["kind"] == 0:
+        return 0
+    if f["kind"] == 1:
+        return struct.unpack("<B", m.rd(f["addr"], 1))[0]
+    if f["kind"] == 2:
+        return struct.unpack("<H", m.rd(f["addr"], 2))[0]
+    w = struct.unpack("<I", m.rd(f["addr"], 4))[0]
+    return (w >> f["bit"]) & 1
+
+
+def write_field9(m, row: int, value: int) -> None:
+    """store page 9's field the way the CAMERA's case body would: exactly that field / that one bit."""
+    f = FIELDS9[row]
+    uc = m.uc
+    if f["kind"] == 1:
+        uc.mem_write(f["addr"], struct.pack("<B", value & 0xFF))
+    elif f["kind"] == 2:
+        uc.mem_write(f["addr"], struct.pack("<H", value & 0xFFFF))
+    elif f["kind"] == 3:
+        w = struct.unpack("<I", uc.mem_read(f["addr"], 4))[0]
+        if value:
+            w |= 1 << f["bit"]
+        else:
+            w &= ~(1 << f["bit"])
+        uc.mem_write(f["addr"], struct.pack("<I", w))
+
+
+def gxrm_window():
+    """the GXRM hardware dump restricted to the mirror window, as [(addr, bytes)]"""
+    out = []
+    data = GX9RAM.read_bytes()
+    if data[:4] != b"GXRM":
+        raise SystemExit("not a GXRM dump: %s" % GX9RAM)
+    off = 16
+    while off + 8 <= len(data):
+        addr, n = struct.unpack_from("<II", data, off)
+        off += 8
+        if addr + n > P0WIN and addr < P0WIN + P0WIN_LEN:
+            lo = max(addr, P0WIN)
+            hi = min(addr + n, P0WIN + P0WIN_LEN)
+            out.append((lo, data[off + (lo - addr): off + (hi - addr)]))
+        off += n
+    return out
+
+
+class P11Machine(V4.OsdMachine):
+    """the navv9/navv10 payload + the mirror window + a mock level-2 dispatcher.
+
+    accept      False = the firmware's silent refusal (nothing is written, "success" is returned)
+    plant       {row: value} to plant in the fields before the run (after the GXRM dump)
+    no_dump     True = the mirror window starts at 0 instead of the hardware dump's bytes
+    """
+
+    def __init__(self, payload, cfg, accept=True, plant=None, no_dump=False, **kw):
+        super().__init__(payload, cfg, **kw)
+        uc = self.uc
+        uc.mem_map(P0WIN, P0WIN_LEN)
+        uc.mem_write(P0WIN, bytes(P0WIN_LEN))
+        if not no_dump:
+            for a, b in gxrm_window():
+                uc.mem_write(a, b)
+        self.accept = accept
+        self.disp = []             # (level, page, item, value, table) presented to the dispatcher
+                                   # (NOT self.calls: the base Machine appends stub names there)
+        self.l1 = 0
+        self.l2 = 0
+        self.writes = []           # (addr, size) of REAL payload stores in the mirror window
+        self.gb_after_call = None
+        for r, v in (plant or {}).items():
+            write_field(self, r, v)
+        self.gb0 = bytes(uc.mem_read(G_BLOCK, G_SAVE))
+        uc.hook_add(UC_HOOK_CODE, self._mock_dispatch, begin=DISPATCH, end=DISPATCH + 3)
+        # the write audit: every CPU store inside the mirror window.  uc.mem_write() does not fire
+        # hooks, so the dump planting and the mock's own model writes are NOT in this list -- only
+        # what the payload's compiled code stores.
+        uc.hook_add(UC_HOOK_MEM_WRITE, self._on_mirror_write,
+                    begin=P0WIN, end=P0WIN + P0WIN_LEN - 1)
+
+    # ---- the mock firmware -------------------------------------------------------------------
+    def _mock_dispatch(self, uc, address, size, user):
+        page = uc.mem_read(G_PAGE, 1)[0]
+        item = struct.unpack("<H", uc.mem_read(G_ITEM, 2))[0]
+        value = struct.unpack("<H", uc.mem_read(G_VAL, 2))[0]
+        level = uc.mem_read(G_LEVEL, 1)[0]
+        table = struct.unpack("<I", uc.mem_read(G_TBL, 4))[0]
+        self.disp.append((level, page, item, value, table))
+        self.gb_after_call = bytes(uc.mem_read(G_BLOCK, G_SAVE))
+        if level == 2:
+            self.l2 += 1
+            if self.accept and page == 0 and table == PG0:
+                for row, f in enumerate(FIELDS):
+                    if f["id"] != item or f["kind"] == 0 or not f["sub"]:
+                        continue
+                    if f["gate"] or value not in f["sub"]:
+                        break
+                    write_field(self, row, value & 1 if f["kind"] == 3 else value)
+                    break
+            elif self.accept and page == 9 and table == PG9:
+                # navv11: page 9 shares the handler; the row table is the only difference
+                for row, f in enumerate(FIELDS9):
+                    if f["id"] != item or f["kind"] == 0 or not f["sub"]:
+                        continue
+                    if f["gate"] or value not in f["sub"]:
+                        break
+                    write_field9(self, row, value & 1 if f["kind"] == 3 else value)
+                    break
+            # pages 2/3: the real handler's default branch writes NOTHING; the mock is just as
+            # honest, so a recipe that should never be sent cannot "succeed" here either.
+        elif level == 1:
+            self.l1 += 1
+        # return: the dispatcher's return value is not a status (documented); the payload ignores it
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def _on_mirror_write(self, uc, access, address, size, value, user):
+        self.writes.append((address, size, value))
+
+    # ---- convenience -------------------------------------------------------------------------
+    def front_px(self):
+        return self.rd(H.FB_A, 0x384000)
+
+    def logtext(self) -> str:
+        return self.log().decode("latin-1", "replace")
+
+    def field(self, row: int) -> int:
+        return read_field(self, row)
+
+    def field9(self, row: int) -> int:
+        return read_field9(self, row)
+
+
+def boot(payload: bytes, cfg: bytes, **kw) -> P11Machine:
+    m = P11Machine(payload, cfg, **kw)
+    T.write_key(m, 0)
+    m.entry()
+    if m.error:
+        raise SystemExit("entry faulted: %s" % m.error)
+    return m
+
+
+def press(m, word: int):
+    """one key press edge + the exchange that decodes it"""
+    T.write_key(m, word)
+    m.wrapper()
+    T.write_key(m, 0)
+    m.wrapper()
+
+
+def seq(m, words):
+    """press a sequence; the key word returns to 0 between presses (a real release edge)"""
+    for w in words:
+        press(m, w)
+
+
+def log_fields(text: str) -> dict:
+    out = {}
+    for line in text.splitlines():
+        for tok in line.split():
+            if "=" in tok:
+                k, v = tok.split("=", 1)
+                if k and (k[0].isalpha() or k[0] == "_"):
+                    out.setdefault(k, []).append(v)
+    return out

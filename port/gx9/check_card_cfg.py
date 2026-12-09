@@ -19,7 +19,7 @@ RANGES = {
     # navv2/navv3 键
     "HOOK": (0, 1), "FRAMES": (1, 6000), "HOLD": (0, 60000), "SETTLE": (0, 60000),
     "WAIT": (0, 60000), "PROBE": (0, 1), "DRAW": (0, 1), "INTACT": (0, 1),
-    "REPAIR": (0, 1), "RERENDER": (0, 1), "PAGE": (0, 8), "SEL": (0, 15),
+    "REPAIR": (0, 1), "RERENDER": (0, 1), "PAGE": (0, 12), "SEL": (0, 31),
     "KEYADDR": (0, 0xFFFFFFFF), "KEY_UP": (0, 0xFFFFFFFF), "KEY_DOWN": (0, 0xFFFFFFFF),
     "KEY_SET": (0, 0xFFFFFFFF), "KEY_BACK": (0, 0xFFFFFFFF), "KEY_AFAE": (0, 0xFFFFFFFF),
     "KEY_PREV": (0, 0xFFFFFFFF), "KEY_NEXT": (0, 0xFFFFFFFF),
@@ -36,6 +36,11 @@ RANGES = {
     #   REAL=0/1  默认 1；0 = 行为与 navv9 逐字节等价（回退开关）
     #   P0L1=0/1/2 默认 1；SET 落在不能写的行时：0 只说一句 / 1 开固件原生界面并交还屏幕 / 2 开了但继续冻结
     "REAL": (0, 1), "P0L1": (0, 2),
+    # navv11 新增（port/gx9/navv11/navanav.c 的 cfg_num() 一一对应）：
+    #   P9REAL=0/1 默认 1；0 = 相机页 9 留在菜单里但全只读（0 次字段读/写/调用）
+    #   P9L1=0/1/2 默认 1；页 9 不能写的行：0 只说一句 / 1 开原生界面并交还屏幕 / 2 开了但继续冻结
+    #   P23L1=0/1 默认 1；相机页 2/3 只预览：1 = 按 SET 开原生界面，0 = 只提示不发调用
+    "P9REAL": (0, 1), "P9L1": (0, 2), "P23L1": (0, 1),
     # nandbak 新增（port/gx9/nandbak/nandbak.c 的 cfg_num() 一一对应）
     "NANDBAK": (0, 1), "FULL": (0, 1),
     "OFFSET": (0x40000000, 0x470BFFFF), "LEN": (1, 0x01000000),
