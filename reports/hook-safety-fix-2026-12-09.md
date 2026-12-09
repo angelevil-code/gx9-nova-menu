@@ -104,16 +104,16 @@ OSDOFF 对应 `osdrel=`：`0=恢复并回读 / 0x41=回读不符 / 0x42=不是�
 **新增 `test_navv4_hooksafe.py`（57 条断言，H1–H7）**，在 navv4/navv5 两个构建里都对本 BIN 跑：
 
 - **H1**（7）正常释放后：站点回原值；**48 B trampoline 仍是完整 blob、不是 0xFF**；`rel=0` 等。
-- **H2**（6）释放后把旧 `B.W` 写回站点（模拟另一核 I-cache）：直接调 `hook_swap()` 返回 0、
+- **H2**（4）释放后把旧 `B.W` 写回站点（模拟另一核 I-cache）：直接调 `hook_swap()` 返回 0、
   `*idxp` 未动；整条 wrapper 路径**真的 swap**（`eglSwapBuffers` 跑到）、无 fault。
 - **H3**（8）站点已是我们的 B.W + 槽位里是旧字面量的 stub：install **收养**，`verdict=HOOKED`、
   `why=0`、`cleaned=1`、`sitew=` 是那个 B.W；字面量被改成本 payload 的 `hook_swap|1`；释放后站点回原值。
 - **H4**（6）站点是别人的 4 字节：`verdict=REFUSE`、`why=0x21`、`sitew=0x12345678`、不写槽位。
 - **H5**（8）用代码钩子在 `ICIALLU` 处把刚写回的字再次改掉（模拟“写了没生效”）：日志 `rel=0x41`、
   站点仍补丁态、**trampoline 不擦**，且旧 B.W 进来仍 pass-through。
-- **H6**（7）同一份 RAM 连续两次 install→release：第二次 `verdict=HOOKED cleaned=1`，不 REFUSE、
+- **H6**（8）同一份 RAM 连续两次 install→release：第二次 `verdict=HOOKED cleaned=1`，不 REFUSE、
   不泄漏槽位，两次释放都回原值。
-- **H7**（15）OSDOFF：释放后 applier 回原值而 **28 B trampoline 保留可执行**（`osdrel=0`）；
+- **H7**（15，另 main() 1 条符号检查）OSDOFF：释放后 applier 回原值而 **28 B trampoline 保留可执行**（`osdrel=0`）；
   applier 已是我们的 B.W 时收养并改写字面量；别人的 applier 字 → `osdst=49 (0x31)`、`osdsite=` 实际字、不覆盖。
 
 **修改的既有测试**：
@@ -200,8 +200,9 @@ sh port/gx9/navv5/build_navv5.sh   → PASS
 
 ## 9. 证据文件
 
-- 构建日志：`port/gx9/navv4/out/build-info.txt`、`port/gx9/navv5/out/build-info.txt`；
-  本次运行的完整输出在 `/tmp/navv4-fix3.log`、`/tmp/navv5-fix1.log`、`/tmp/cards.log`（临时目录）。
+- 构建日志（本次运行的完整输出，已归档）：`port/gx9/navv4/out/build-fix-20261209.log`、
+  `port/gx9/navv5/out/build-fix-20261209.log`；卡包运行：`reports/hook-safety-fix-2026-12-09-cards.log`。
+  每次构建的 `build-info.txt` 在各自 `out/` 下。
 - 反汇编/符号：`port/gx9/navv{4,5}/out/navanav.disasm.txt`、`navanav.readelf.txt`。
 - 新测试：`port/gx9/navv4/test_navv4_hooksafe.py`（H1–H7，57 条）、
   `port/gx9/navv4/test_navv4_novahold_regression.py`。

@@ -58,6 +58,7 @@ sys.path.insert(0, str(HERE.parent / "novanav"))          # the proven key harne
 sys.path.insert(0, str(HERE.parent / "navv4"))            # OsdMachine: real program image + shadow
 import test_novanav_keys as T                             # noqa: E402
 import test_navv4_osdoff as V4                            # noqa: E402
+import v6_harness                                        # noqa: E402,F401  (loader_status)
 from unicorn import UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE   # noqa: E402
 
 H = T.H

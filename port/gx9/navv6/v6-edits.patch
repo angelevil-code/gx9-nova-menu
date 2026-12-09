@@ -9,13 +9,16 @@
   *      though the operator saw 1.  navv4 adopts the page's values as the store baseline at load
   *      (no dirty bit) and a SET confirm commits them; an untouched card still writes no file, a
   *      SET->SET confirm writes the four values the page shows.  See nav_store_v4.h.
-@@ -49,6 +49,19 @@
+@@ -49,6 +49,22 @@
   *      -- writes exactly those 4 bytes, and every way out of the hold puts them back first.  With
   *      MUTEKEY=0 the site is never even read: navv4, bit for bit.
   *      Evidence: reports/swallow-study-2026-12-09.md, navv5/mute_key.h, test_navv5_mutekey.py.
 + *
 + * navv6 (this directory) = navv5 + the two product changes of nav_pages_v6.c, recorded in
-+ * v6-edits.patch and verified by check_navv6.py (navv5/navanav.c + patch == this file, byte for byte):
++ * v6-edits.patch and verified by check_navv6.py (navv5/navanav.c + patch == this file, byte for byte).
++ * navv5 here is the P0-FIXED navv5 of 2026-12-09 (trampoline never wiped, hook_swap's done gate,
++ * the three-state install, the read-back restore and rel=/sitew=/osdsite=/osdrel=), so navv6
++ * carries the same fixes; build_navv6.sh runs test_navv4_hooksafe.py H1-H7 against this binary.
 + *   H. MORE MENU PAGES.  The model grew from 6 pages / 28 rows to 9 pages / 47 rows (Looks,
 + *      Operation, Audio + one row each on Image Quality, Exposure and Focus).  The interaction layer
 + *      is unchanged: MAX_PAGE follows the model (0..8), the page list and the CFG PAGE= knob are the
@@ -29,7 +32,7 @@
   *
   * WHY TWO MODES (and not upstream's left/right change):
   *   menu.c:569 changes an item with LEFT/RIGHT while UP/DOWN move the list, i.e. upstream needs two
-@@ -215,7 +228,7 @@
+@@ -215,7 +231,7 @@
  int nav_fullval;                             /* value index of the last FULL page composition      */
  static int nav_edit_orig;                    /* the value at SET, restored by BACK (cancel)          */
  static int nav_editbands;                    /* bands those value repaints recomposed (log)          */
@@ -38,7 +41,7 @@
  
  /* ---- the measured key word (2026-12-07, eight hardware dumps) ----
   * 0x062191A8 is the first word of the firmware's key-scan structure.  It read 0 in five idle dumps;
-@@ -717,6 +730,10 @@
+@@ -727,6 +743,10 @@
  static void nav_enter_edit(void)
  {
      if (nav_mode == MODE_EDIT) return;
@@ -49,7 +52,7 @@
      nav_edit_row = ui_selected_row();
      nav_edit_orig = ui_value_get(nav_edit_row);
      nav_mode = MODE_EDIT;
-@@ -1475,7 +1492,7 @@
+@@ -1556,7 +1576,7 @@
      if (cfg.val3 < (u32)ui_value_count(3)) ui_value_set(3, (int)cfg.val3);
      /* v2: the four PERSISTENT settings.  nav_store_load_v4() never fails; nav_store_stats[1] counts the
       * loads that got nothing usable, so "the card carried a file" is stats[1]==0.  When the card has no
