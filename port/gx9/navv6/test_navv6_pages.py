@@ -744,6 +744,11 @@ def main() -> int:
         if need not in T.SYMS:
             raise SystemExit(f"symbol {need} missing from {args.readelf}: the build did not produce it")
 
+    # the independent copy of the model's size (nav_pages_v6.c): 9 pages / 47 rows / 147 values
+    ck(len(PAGE_TITLES) == NPAGES == 9, "the test's page table has nine pages", str(NPAGES))
+    ck(sum(PAGE_ROWS.values()) == 47, "the page table has 47 rows", str(sum(PAGE_ROWS.values())))
+    ck(sum(PAGE_VALUES.values()) == 147, "the value lists hold 147 values", str(sum(PAGE_VALUES.values())))
+    ck(PAGE_VALUES[0] == 9, "page 0 now has 9 values (1+2+2+4)", str(PAGE_VALUES[0]))
     print(f"payload  {args.bin} ({len(PAYLOAD)} B)")
     print(f"baseline {args.navv2} ({len(NAVV2)} B)")
     print(f"pack     {PACK_PATH}")

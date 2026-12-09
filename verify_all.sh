@@ -25,6 +25,7 @@ run "navv2 (编辑+保存)" 0 sh port/gx9/navv2/build_navanav.sh
 run "navv3 (多页+强调色)" 0 sh port/gx9/navv3/build_navv3.sh
 run "navv4 (6页+OSDOFF)" 0 sh port/gx9/navv4/build_navv4.sh
 run "navv5 (静音按键)" 0 sh port/gx9/navv5/build_navv5.sh
+run "navprobe (只读探针)" 0 sh port/gx9/navprobe/build_navprobe.sh
 echo "== 独立测试（与构建无关的复跑） =="
 run "slot 自愈" 0 python port/gx9/hookdraw/test_hookdraw_slotclean.py
 run "DISPHOLD 修复/尺子" 0 python port/gx9/hookdraw/test_hookdraw_repair.py

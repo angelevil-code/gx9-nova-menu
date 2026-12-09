@@ -14,12 +14,19 @@
  *
  * FAIL-CLOSED
  *   install() checks the real bytes at the applier and in the loader-slot padding BEFORE writing
- *   anything.  Every write is read back; any mismatch restores the applier, wipes our 28-byte
- *   trampoline back to 0xFF and returns a non-zero status.  disarm(replay=1) replays the saved
- *   firmware records through the still-patched applier with armed=0 (pass-through), which restores
- *   the OSD plane, and only then restores the applier and wipes the trampoline.  If the applier
- *   cannot be restored the trampoline is deliberately left in place with armed=0: the hook then
- *   passes every record through unchanged, which is the only safe failure mode.
+ *   anything, and judges the applier three ways: ORIG (install), OUR_PATCH (a previous flight's
+ *   B.W -- ADOPT it, never refuse, or the site would stay patched for ever) and OTHER (refuse and
+ *   report the word as osdsite=).  Every write is read back; a mismatch restores the applier and
+ *   returns a non-zero status.  disarm(replay=1) replays the saved firmware records through the
+ *   still-patched applier with armed=0 (pass-through), which restores the OSD plane, and only then
+ *   restores the applier -- if, and only if, the site still holds OUR B.W.
+ *
+ *   The 28-byte trampoline is NEVER wiped.  The firmware's cache helper only invalidates the
+ *   calling core, and a core that still holds the old B.W in its I-cache would fault on 0xFF; the
+ *   next install() therefore ADOPTS a leftover trampoline and rewrites it in place (the blob
+ *   differs only in the hook literal).  If the applier cannot be restored it is left with
+ *   g.installed=0, so osd_vis_filter() passes every record through unchanged: the only safe
+ *   failure mode.  (reports/hook-safety-2026-12-09.md P0-1/P0-2/P0-3.)
  *
  * Evidence: reports/osd-deep-2026-12-08.md; out/osd-deep/op_vis_filter_osd.c and
  * out/osd-deep/verify_osd_plane.py (real firmware bytes under unicorn, 7/7 PASS).
@@ -41,6 +48,12 @@
 #define OSD_WHY_RESTORE   0x39u   /* replay did not clear +0x1CC bit0 (site restored)        */
 #define OSD_WHY_UI        0x3Au   /* replay moved the UI plane/source: restored, refused     */
 
+/* osdrel= codes: the verdict of the applier restore (same 0 / 0x4x spelling as navanav's rel=). */
+#define OSD_REL_OK        0x00u   /* original bytes back and read back                       */
+#define OSD_REL_READBK    0x41u   /* the write-back did not read back as the original        */
+#define OSD_REL_NOTOURS   0x42u   /* the site did not hold OUR B.W: not touched              */
+#define OSD_REL_NONE      0x43u   /* nothing was patched: nothing to put back                */
+
 /* 1 when the applier is patched and the trampoline is in the loader slot. */
 unsigned osd_off_installed(void);
 /* 1 when the 28 bytes at 0x03E9F0C8 are our assembled visibility trampoline (the hook literal is
@@ -54,13 +67,17 @@ unsigned osd_off_status(void);
 /* current 0x05EE5DE4+0x1CC shadow word (log osd0=).  Only call it when the OSD path is relevant:
  * the test harness maps this block only for OSDOFF=1 flights. */
 unsigned osd_off_shadow(void);
+/* the applier word install() actually READ (log osdsite=) and the restore verdict (log osdrel=). */
+unsigned osd_off_site_word(void);
+unsigned osd_off_rel(void);
 
 /* Install + capture + arm + replay.  Returns OSD_OK only when the OSD plane was verifiably cleared
  * and the UI plane/source are unchanged; otherwise nothing is left patched. */
 unsigned osd_off_install(void);
 
 /* Disarm.  replay != 0: push every saved firmware record through the patched applier with the
- * filter disarmed, restoring the OSD plane; then restore the applier and wipe the trampoline. */
+ * filter disarmed, restoring the OSD plane; then restore the applier (only if the site still holds
+ * OUR B.W) and leave the trampoline in place -- see FAIL-CLOSED above. */
 void osd_off_disarm(int replay);
 
 #endif /* OSD_OFF_H */

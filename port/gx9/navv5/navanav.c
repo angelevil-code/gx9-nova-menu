@@ -263,6 +263,14 @@ static int nav_editbands;                    /* bands those value repaints recom
 #define WHY_VERIFY  0x27u     /* site read-back mismatch (original restored)           */
 #define WHY_THUMB   0x28u     /* a firmware entry would be called even (ARM state)     */
 
+/* rel= codes: the verdict of the release-path restore.  The 4 original bytes are written, cache-
+ * synced and READ BACK; a mismatch is reported instead of hidden, and the trampoline is never
+ * wiped by it (see unhook()). */
+#define REL_OK       0x00u    /* original bytes back and read back                       */
+#define REL_READBK   0x41u    /* the write-back did not read back as FUNNEL_ORIG         */
+#define REL_NOTOURS  0x42u    /* the site did not hold OUR patch word: not touched       */
+#define REL_NONE     0x43u    /* nothing was patched: nothing to put back                */
+
 extern const u8 stub_h_blob[], stub_h_blob_end[];
 #define STUB_H_HOOK_OFF   0x24u
 #define STUB_H_SITE_OFF   0x28u
@@ -283,7 +291,9 @@ typedef struct {
     u32 rr;                      /* suppressions left until the next re-render   */
     u32 intact_n, intact_ok;     /* frozen frame still ours on the sample grid   */
     u32 repairs;                 /* damaged samples re-composed instead of logged */
-    u32 cleaned;                 /* previous flight's stub cleaned off the padding */
+    u32 cleaned;                 /* previous flight's stub RECYCLED in place (never wiped)      */
+    u32 sitew;                   /* the funnel word read at install (log sitew=)                 */
+    u32 rel;                     /* release restore verdict (log rel=: 0 / 0x4x)                 */
     u32 waited;                  /* ms spent polling for the scan-out record */
     u32 idxflip;                 /* times the record's front index differed from the latched one */
     u32 hb[BANDS];               /* g_band_hash of each composed band (log)       */
@@ -815,13 +825,14 @@ static void key_setup(void)
 static void log_entry(void);
 static void log_final(void);
 
-/* give the borrowed padding back exactly as we found it: after a failure that happened AFTER the
- * stub was copied in, a second run without a power cycle must see 0xFF again (install asserts it). */
 /* Does the padding still hold OUR stub from a previous flight?
- * Never wipe on release: the hook executes THROUGH those bytes.  Clean the leftover on the NEXT
- * install instead, and only when the padding is verifiably our own blob -- the same fix that
- * reports/hw-flight-2.md records for DISPHOLD, where the camera's power-off was measured to leave
- * this RAM in place and the following flight was refused with WHY_SLOT. */
+ * The trampoline is NEVER wiped -- not on release, not after a failed install, not when a later
+ * flight finds a leftover one.  The firmware's cache helper only runs ICIALLU (the CALLING core),
+ * and this payload cannot stop the other cores; a core still holding the old B.W in its I-cache
+ * must find executable bytes here or it faults on 0xFF.  install() therefore ADOPTS a leftover
+ * stub and rewrites it IN PLACE: the blob is byte-identical except the one hook literal, so the
+ * slot never stops being executable.  (reports/hook-safety-2026-12-09.md G2.12/G4.9; DISPHOLD
+ * already measured that the camera's power-off leaves this RAM in place.) */
 static int slot_is_our_stub(void)
 {
     const u8 *blob = stub_h_blob;
@@ -843,25 +854,34 @@ static int slot_is_our_stub(void)
     return 1;
 }
 
-static void wipe_stub(void)
+/* put the original funnel bytes back, but only when the site still holds OUR patch word.
+ * 0 = restored and read back, 0x41 = read-back mismatch, 0x42 = not our word (not touched),
+ * 0x43 = nothing was patched.  The trampoline is deliberately NOT touched (P0-1/P0-3). */
+static u32 restore_site(u32 patched)
 {
-    u32 i;
-    for (i = 0; i < STUB_SLOT_LEN; i++) p_poke8(STUB_SLOT + i, STUB_SLOT_FILL);
-    dcache_clean((void *)STUB_SLOT, STUB_SLOT_LEN);
+    u8 orig[4];
+    u32 ok;
+    if (!patched) return REL_NONE;
+    if (p_peek32(FUNNEL) != patched) return REL_NOTOURS;    /* never write over somebody else */
+    orig[0] = (u8)(FUNNEL_ORIG); orig[1] = (u8)(FUNNEL_ORIG >> 8);
+    orig[2] = (u8)(FUNNEL_ORIG >> 16); orig[3] = (u8)(FUNNEL_ORIG >> 24);
+    mem_copy((u8 *)FUNNEL, orig, 4);
+    dcache_clean((void *)FUNNEL, 4u);
     icache_invalidate_all();
+    ok = (p_peek32(FUNNEL) == FUNNEL_ORIG) ? 1u : 0u;
+    if (!ok) {                                              /* one retry, like osd_off's restore */
+        mem_copy((u8 *)FUNNEL, orig, 4);
+        dcache_clean((void *)FUNNEL, 4u);
+        icache_invalidate_all();
+        ok = (p_peek32(FUNNEL) == FUNNEL_ORIG) ? 1u : 0u;
+    }
+    return ok ? REL_OK : REL_READBK;
 }
 
 static void unhook(void)
 {
-    u8 orig[4];
-    orig[0] = (u8)(st.orig); orig[1] = (u8)(st.orig >> 8);
-    orig[2] = (u8)(st.orig >> 16); orig[3] = (u8)(st.orig >> 24);
-    if (st.patched && p_peek32(FUNNEL) == st.patched) {     /* only undo our own patch */
-        mem_copy((u8 *)FUNNEL, orig, 4);
-        dcache_clean((void *)FUNNEL, 4u);
-        icache_invalidate_all();
-    }
-    st.done = 1u;
+    st.rel = restore_site(st.patched);                      /* never over somebody else's bytes */
+    st.done = 1u;                                           /* a stale B.W is pass-through now */
 }
 
 /* returns 1 = suppress the exchange, 0 = let the funnel run.
@@ -872,6 +892,11 @@ u32 hook_swap(u32 surface, u32 *idxp)
 {
     rec_t r;
     u32 why;
+    /* P0: once the hold is released, a stale B.W (another core's I-cache, or a restore that did
+     * not land) must be HARMLESS.  Returning 0 makes the trampoline replay the two displaced
+     * instructions and continue in the funnel, so the exchange really happens -- and it cannot
+     * leak into this flight's counters or suppress an exchange for ever. */
+    if (st.done) return 0u;
     st.frames++;
     why = rec_find(surface, &r);
     if (why || !idxp) {
@@ -1027,12 +1052,14 @@ static u32 install(void)
     u32 hook_val = THUMB(hook_swap);
     u8 bw[4];
     u8 tmp[STUB_SLOT_LEN];
-    u32 i;
+    u32 i, site, patch;
     st.stub_len = blen;
     if (!(hook_val & 1u)) return WHY_THUMB;                     /* PAYLOAD-RULES 9 */
 
-    /* (a) the funnel we are riding on must be the one we analysed */
-    if (p_peek32(FUNNEL) != FUNNEL_ORIG) return WHY_FUNNEL;
+    /* (a) the funnel we are riding on must be the one we analysed.  Its own 4 bytes are judged
+     *     three ways in (d); the neighbours and the literal are independent of the patch. */
+    site = p_peek32(FUNNEL);
+    st.sitew = site;
     if (p_peek16(FUNNEL_PREV) != 0xE8BDu) return WHY_FUNNEL;
     if (p_peek32(FUNNEL_LIT_ADDR) != FUNNEL_LIT_VALUE) return WHY_FUNNEL;   /* hard-coded address */
     if (p_peek16(CHK_INDEXWRITE) != CHK_INDEXWRITE2) return WHY_FUNNEL;     /* its only caller  */
@@ -1040,25 +1067,51 @@ static u32 install(void)
     /* (b) the loader-hook slot must still be our 1.53 stub (first 8 bytes of out/loader_gx9.bin) */
     if (p_peek32(LOADER_SLOT) != LOADER_SLOT_W0) return WHY_SLOT;
 
-    /* (c0) a previous flight may have left OUR stub here (the camera's power-off does not clear this
-     *      RAM).  Clean it up, but only when it is verifiably our own bytes. */
-    if (p_peek8(STUB_SLOT) != (u8)STUB_SLOT_FILL && slot_is_our_stub()) { wipe_stub(); st.cleaned = 1u; }
-
-    /* (c) the 104 B of padding we borrow must still be untouched */
-    for (i = 0; i < STUB_SLOT_LEN; i++) if (p_peek8(STUB_SLOT + i) != STUB_SLOT_FILL) return WHY_SLOT;
-
-    /* (d) the stub blob is the shape the offsets above claim */
-    if (blen > STUB_SLOT_LEN || STUB_H_HOOK_OFF + 4u > blen || STUB_H_SITE_OFF + 4u > blen
-        || STUB_H_CONT_OFF + 4u > blen) return WHY_BLOB;
-    if (ro_u32(stub_h_blob + STUB_H_HOOK_OFF) != 0u) return WHY_BLOB;
-    if (ro_u32(stub_h_blob + STUB_H_SITE_OFF) != FUNNEL_LIT_ADDR) return WHY_BLOB;
-    if (ro_u32(stub_h_blob + STUB_H_CONT_OFF) != ((FUNNEL_CONT) | 1u)) return WHY_BLOB;
-
-    /* (e) encode the B.W and prove it decodes back to the stub before it is written */
+    /* (c) encode the B.W and prove it decodes back to the stub before it is written */
     if (enc_bw(FUNNEL, STUB_SLOT, bw)) return WHY_ENC;
     if (dec_bw(bw, FUNNEL) != STUB_SLOT) return WHY_ENC;
+    patch = (u32)bw[0] | ((u32)bw[1] << 8) | ((u32)bw[2] << 16) | ((u32)bw[3] << 24);
 
-    /* (f) write the stub with its hook literal filled in, then read the whole thing back */
+    /* (d) the site three ways (P0-2):
+     *     ORIG      -> normal install;
+     *     OUR_PATCH -> ADOPT it.  A previous flight (or a release whose write-back did not land)
+     *                  left OUR B.W here; refusing would strand the site patched for ever, so this
+     *                  install takes the hook over and the stub below gets THIS payload's literal;
+     *     OTHER     -> refuse and log the word (sitew=).  Never write over it. */
+    st.orig = FUNNEL_ORIG;
+    st.patched = 0u;
+    if (site == FUNNEL_ORIG) {
+        /* normal */
+    } else if (site == patch) {
+        st.patched = patch;
+    } else {
+        /* novahold's published code for "the funnel's own bytes are not what we analysed" is
+         * 0x21; the exact word we saw goes into the log as sitew=. */
+        return WHY_FUNNEL;
+    }
+
+    /* (e) the 104 B of padding: untouched 0xFF, or verifiably a trampoline WE wrote before.  It is
+     *     never wiped -- see slot_is_our_stub(): another core may still be executing the old B.W. */
+    if (p_peek8(STUB_SLOT) != (u8)STUB_SLOT_FILL) {
+        if (!slot_is_our_stub()) {
+            st.rel = restore_site(patch);           /* repair a site aimed at unusable bytes */
+            return WHY_SLOT;
+        }
+        st.cleaned = 1u;                            /* recycled in place (log cleaned=) */
+    }
+
+    /* (f) the stub blob is the shape the offsets above claim */
+    if (blen > STUB_SLOT_LEN || STUB_H_HOOK_OFF + 4u > blen || STUB_H_SITE_OFF + 4u > blen
+        || STUB_H_CONT_OFF + 4u > blen
+        || ro_u32(stub_h_blob + STUB_H_HOOK_OFF) != 0u
+        || ro_u32(stub_h_blob + STUB_H_SITE_OFF) != FUNNEL_LIT_ADDR
+        || ro_u32(stub_h_blob + STUB_H_CONT_OFF) != ((FUNNEL_CONT) | 1u)) {
+        if (st.patched) st.rel = restore_site(st.patched);
+        return WHY_BLOB;
+    }
+
+    /* (g) write the stub with its hook literal filled in, then read the whole thing back.  A
+     *     recycled slot differs ONLY in that literal, so the code being executed never changes. */
     for (i = 0; i < blen; i++) tmp[i] = stub_h_blob[i];
     tmp[STUB_H_HOOK_OFF + 0u] = (u8)(hook_val);
     tmp[STUB_H_HOOK_OFF + 1u] = (u8)(hook_val >> 8);
@@ -1066,29 +1119,37 @@ static u32 install(void)
     tmp[STUB_H_HOOK_OFF + 3u] = (u8)(hook_val >> 24);
     for (i = 0; i < blen; i++) p_poke8(STUB_SLOT + i, tmp[i]);
     for (i = 0; i < blen; i++) if (p_peek8(STUB_SLOT + i) != tmp[i]) {
-        for (i = 0; i < STUB_SLOT_LEN; i++) p_poke8(STUB_SLOT + i, STUB_SLOT_FILL);
-        dcache_clean((void *)STUB_SLOT, STUB_SLOT_LEN);
-        icache_invalidate_all();
+        if (st.patched) st.rel = restore_site(st.patched);   /* adopted site: give it back */
+        return WHY_READBK;                                  /* never wipe the slot */
+    }
+    if (p_peek32(STUB_SLOT + STUB_H_HOOK_OFF) != hook_val) {
+        if (st.patched) st.rel = restore_site(st.patched);
         return WHY_READBK;
     }
-    if (p_peek32(STUB_SLOT + STUB_H_HOOK_OFF) != hook_val) return WHY_READBK;
     dcache_clean((void *)STUB_SLOT, STUB_SLOT_LEN);
     icache_invalidate_all();
 
-    /* (g) patch the funnel, flush, read back */
-    st.orig = FUNNEL_ORIG;
-    st.patched = (u32)bw[0] | ((u32)bw[1] << 8) | ((u32)bw[2] << 16) | ((u32)bw[3] << 24);
+    /* (h) patch the funnel (or confirm the adopted B.W), flush, read back.  A write that did not
+     *     land whole is undone UNCONDITIONALLY: we are the ones who just wrote this site. */
+    st.patched = patch;
     for (i = 0; i < 4u; i++) p_poke8(FUNNEL + i, bw[i]);
     dcache_clean((void *)FUNNEL, 4u);
     icache_invalidate_all();
     if (p_peek32(FUNNEL) != st.patched) {
         u8 o[4];
+        st.patched = 0u;                             /* the site is not usable as a patch */
         o[0] = (u8)(FUNNEL_ORIG); o[1] = (u8)(FUNNEL_ORIG >> 8);
         o[2] = (u8)(FUNNEL_ORIG >> 16); o[3] = (u8)(FUNNEL_ORIG >> 24);
-        mem_copy((u8 *)FUNNEL, o, 4);
+        mem_copy((u8 *)FUNNEL, o, 4);                /* undo OUR OWN partial write */
         dcache_clean((void *)FUNNEL, 4u);
         icache_invalidate_all();
-        wipe_stub();                       /* the site is back; the inert stub must not block a retry */
+        st.rel = (p_peek32(FUNNEL) == FUNNEL_ORIG) ? REL_OK : REL_READBK;
+        if (st.rel != REL_OK) {
+            mem_copy((u8 *)FUNNEL, o, 4);
+            dcache_clean((void *)FUNNEL, 4u);
+            icache_invalidate_all();
+            st.rel = (p_peek32(FUNNEL) == FUNNEL_ORIG) ? REL_OK : REL_READBK;
+        }
         return WHY_VERIFY;
     }
     return 0;
@@ -1123,6 +1184,16 @@ static void sb_x2(sbuf *s, u32 v)
     if (!s->n) return; s->p[0] = hx[v & 15u]; s->p++; s->n--;
 }
 
+/* 0 or 0x4x: the release verdict spelling the card log and the tests quote. */
+static void sb_rel(sbuf *s, u32 v)
+{
+    static const char hx[] = "0123456789ABCDEF";
+    if (!v) { sb_d(s, 0u); return; }
+    sb_s(s, "0x");
+    if (!s->n) return; s->p[0] = hx[(v >> 4) & 15u]; s->p++; s->n--;
+    if (!s->n) return; s->p[0] = hx[v & 15u]; s->p++; s->n--;
+}
+
 static void log_emit(u32 final)
 {
     static char log[2300];
@@ -1145,6 +1216,12 @@ static void log_emit(u32 final)
     sb_s(&s, " slot=0x"); sb_x8(&s, STUB_SLOT);
     sb_s(&s, " stub="); sb_d(&s, st.stub_len);
     sb_s(&s, " cleaned="); sb_d(&s, st.cleaned);
+    /* P0: rel= is the release-path verdict (0 = the original bytes are back and read back,
+     * 0x41 = the write-back did not read back, 0x42 = the site was not our patch word and was
+     * left alone, 0x43 = nothing was patched).  sitew= is the funnel word install() actually READ,
+     * so a refusal names what it found instead of only saying "why". */
+    sb_s(&s, " rel="); sb_rel(&s, st.rel);
+    sb_s(&s, " sitew=0x"); sb_x8(&s, st.sitew);
 
     sb_s(&s, "\nrec=0x"); sb_x8(&s, st.rec);
     sb_s(&s, " surf=0x"); sb_x8(&s, st.surf);
@@ -1208,6 +1285,10 @@ static void log_emit(u32 final)
     sb_s(&s, " osd0=0x");
     if (st.osdoff) sb_x8(&s, osd_off_shadow());
     else sb_s(&s, "00000000");
+    /* P0: osdsite= is the applier word the OSD installer READ, osdrel= its restore verdict
+     * (same 0 / 0x4x spelling as rel=).  Both are constants while OSDOFF=0. */
+    sb_s(&s, " osdsite=0x"); sb_x8(&s, osd_off_site_word());
+    sb_s(&s, " osdrel="); sb_rel(&s, osd_off_rel());
     /* navv5 MUTEKEY: mutereq= what the card asked for, mute= 0 (never patched) / 1 (patched) /
      * 0x4x (refused, see mute_key.h), mutest= the site's own 4 bytes as read BEFORE the patch,
      * muteq= the patched word read back, mutel= the release restored the original bytes.  With
@@ -1531,6 +1612,10 @@ int entry(u32 status)
     st.t0 = p_ticks();
     iw = install();
     if (iw) {
+        /* install() may have adopted and then given back a previous flight's patch.  Either way
+         * this flight does NOT own the hook, so a stale B.W must pass through (hook_swap's
+         * st.done gate) instead of counting frames or suppressing an exchange. */
+        st.done = 1u;
         st.why = iw;
         st.verdict = V_REFUSE;
         log_entry();
@@ -1572,8 +1657,7 @@ int entry(u32 status)
             mute_key_release();                               /* navv5: put the key site back FIRST */
             st.mutel = mute_key_released_ok();
             osd_off_disarm(1);                                /* restore the OSD plane first */
-            unhook();                                         /* fail closed: give the site back */
-            wipe_stub();
+            unhook();        /* fail closed: give the site back; the trampoline STAYS (P0-1) */
             st.why = why;
             st.verdict = V_REFUSE;
             log_entry();
@@ -1589,8 +1673,7 @@ int entry(u32 status)
                 mute_key_release();                           /* navv5: put the key site back FIRST */
                 st.mutel = mute_key_released_ok();
                 osd_off_disarm(1);                            /* restore the OSD plane first */
-                unhook();
-                wipe_stub();
+                unhook();             /* fail closed; the trampoline STAYS (P0-1) */
                 st.why = pix;
                 st.verdict = V_REFUSE;
                 log_entry();

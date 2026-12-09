@@ -1,0 +1,682 @@
+#!/usr/bin/env python3
+"""parse_dump.py -- read a navprobe log (a:\\NOVAHOLD.LOG) and check it against the ROM template.
+
+What it does
+------------
+ 1. Rebuilds every dumped block from the log's `[hex]` lines (address-keyed, so it does not care
+    how the payload wrapped them; a second dump of the same address -- the post-injection My Menu
+    view -- is kept under its `name=`).
+ 2. Compares five WINDOWS of the menu block against the GX9 ROM template at 0x0472E69C (read
+    straight out of out/gx9_dec/03_program.bin, program base 0x03E80000).  The runtime menu block
+    is a whole-block memcpy of that template (boot record 0 of 0x03E80100: src 0x0472E69C,
+    dst 0x05EB0000, len 0x28D7C), so "the page tables are identical" is a statement this script
+    derives itself instead of trusting the payload's `cmp` lines.  The block HEAD is live state
+    (page/item/value/level, two function pointers) and is reported, never required.
+    The four extra windows the menu model asked for (page registries 0x05EB0530/0x05EB0590,
+    page 0's table 0x05EB08E0, the My Menu area 0x05EB9660) are compared and reported too.
+ 3. Decodes the image-quality value table at 0x05EB23C0 (22 rows of {u16 id, u16 flags, u32 ptr},
+    0xFFFF-terminated) and prints the flags distribution and the selected row (flags == 0x0102).
+ 4. Lists the G_BLOCK candidates the payload recorded, re-checks every field against the restored
+    bytes, and independently re-scans the restored bytes with the same rule.
+ 5. Checks the My Menu experiment (INJECT=1): the row must be {id 0x19, state 4, type 1,
+    sub = the Dynamic value table page 0 row 9 carries}, the write must read back, the post dump
+    must differ from the pristine one in the first 8 bytes ONLY, and the revert must restore.
+ 6. Checks the log's internal consistency: the `[probe] rgn ... fnv=` value must equal the FNV-1a
+    of the restored bytes, the `[probe] cmp` counts must equal what this script computes over the
+    same window, and every block must arrive with the announced length.
+
+usage
+-----
+    python port/gx9/navprobe/parse_dump.py out/NOVAHOLD.LOG
+    python port/gx9/navprobe/parse_dump.py LOG --template out/gx9_dec/03_program.bin --json
+    python port/gx9/navprobe/parse_dump.py LOG --require-consistent   # exit 4 if it differs
+
+exit: 0 parsed, 3 no dump found, 4 the menu block is NOT identical to the template (only with
+      --require-consistent), 5 a log integrity check failed (fnv / cmp / block / candidate /
+      injection).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import struct
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+# --------------------------------------------------------------------------- the contract
+# The blocks the payload writes.  (name, RAM address, length, template offset or None)
+# The template offset is (address - 0x05EB0000) because the block is one memcpy of the template.
+BLOCKS = [
+    ("menu",   0x05EB0000, 0x1000, 0x0000),   # head + page 0's row table (at +0x800)
+    ("pgt2",   0x05EB2000, 0x0400, 0x2000),   # page 9's row table
+    ("vtab",   0x05EB23C0, 0x0200, 0x23C0),   # image-quality value table
+    ("subt",   0x05EB1F80, 0x0100, 0x1F80),   # the sub-table the +0x2000 rows name
+    ("regA",   0x05EB0530, 0x0080, 0x0530),   # page registry A (11 pages)
+    ("regB",   0x05EB0590, 0x0060, 0x0590),   # page registry B (8 pages)
+    ("pt0e",   0x05EB08E0, 0x0200, 0x08E0),   # page 0's table as the model names it
+    ("mymenu", 0x05EB9660, 0x0100, 0x9660),   # page 0x15: 23 empty slots (My Menu)
+    ("mirror", 0x06137C90, 0x0040, None),     # settings-mirror base twin (C4), not a copy
+]
+# (name, RAM address, length, template offset, must be identical?)
+# The block HEAD is live state; the other four are the "is the copy faithful" windows.
+WINDOWS = [
+    ("head",  0x05EB0000, 0x0800, 0x0000, False),
+    ("pt0",   0x05EB0800, 0x0400, 0x0800, True),
+    ("pt1",   0x05EB2000, 0x0400, 0x2000, True),
+    ("vtab",  0x05EB23C0, 0x0200, 0x23C0, True),
+    ("subt",  0x05EB1F80, 0x0100, 0x1F80, True),
+]
+TPL_ADDR = 0x0472E69C
+TPL_BASE = 0x03E80000
+MENU_BLOCK_LEN = 0x28D7C
+GB_SAVE = 0x28
+GB_ITEM_MAX = 0x200
+GB_LEVEL_MAX = 3
+GB_TBL_LO = 0x05EB0000          # "table -> 0x05EBxxxx"
+GB_TBL_HI = 0x05EC0000
+FULL_TABLE_ROWS = 22            # reports/property-channel-2026-12-09.md: 22 rows, then 0xFFFF
+SEL_FLAGS = 0x0102              # the row whose value is the current selection
+INJ_ID, INJ_STATE, INJ_TYPE = 0x0019, 0x04, 0x01
+
+HEX_RE   = re.compile(r"^\[hex\]\s+([0-9A-Fa-f]{8}):\s*((?:[0-9A-Fa-f]{2}\s*)+)$")
+BLOCK_RE = re.compile(r"^\[probe\]\s+block=([0-9A-Fa-f]{8})\s+len=([0-9A-Fa-f]{8})"
+                      r"(?:\s+name=(\w+))?")
+MATCH_RE = re.compile(r"^\[probe\]\s+match\s+addr=([0-9A-Fa-f]{8})\s+page=([0-9A-Fa-f]{4})"
+                      r"\s+item=([0-9A-Fa-f]{4})\s+value=([0-9A-Fa-f]{4})\s+level=(\d+)"
+                      r"\s+table=([0-9A-Fa-f]{8})")
+CMP_RE   = re.compile(r"^\[probe\]\s+cmp\s+([0-9A-Fa-f]{8})\s+vs\s+tpl:\s+same=(\d+)\s+diff=(\d+)"
+                      r"(?:\s+len=([0-9A-Fa-f]{8}))?")
+CMPD_RE  = re.compile(r"^\[probe\]\s+cmpdiff\s+([0-9A-Fa-f]{8})\s+off=([0-9A-Fa-f]{8})"
+                      r"\s+ram=([0-9A-Fa-f]{2})\s+tpl=([0-9A-Fa-f]{2})")
+RGN_RE   = re.compile(r"^\[probe\]\s+rgn\s+(\w+)=([0-9A-Fa-f]{8})\s+len=([0-9A-Fa-f]{8})"
+                      r"\s+fnv=([0-9A-Fa-f]{8})\s+diff=(\d+)")
+SAMP_RE  = re.compile(r"^\[probe\]\s+sample=(\d+)\s+t=(\d+)")
+MATCHES_RE = re.compile(r"^\[probe\]\s+matches=(\d+)\s+detail=(\d+)(?:\s+wide=(\d+))?")
+SEG_RE   = re.compile(r"^\[probe\]\s+seg\s+i=(\d+)\s+lo=([0-9A-Fa-f]{8})\s+hi=([0-9A-Fa-f]{8})"
+                      r"\s+hits=(\d+)")
+BYTES_RE   = r"((?:[0-9A-Fa-f]{2}[ \t]+)*[0-9A-Fa-f]{2})"
+INJ_PRE_RE = re.compile(r"^\[inject\]\s+pre=([0-9A-Fa-f]{8}):[ \t]*" + BYTES_RE + r"\s*$")
+INJ_SUB_RE = re.compile(r"^\[inject\]\s+sub_src=([0-9A-Fa-f]{8})\s+sub=([0-9A-Fa-f]{8})")
+INJ_WR_RE  = re.compile(r"^\[inject\]\s+wrote=[ \t]*" + BYTES_RE +
+                        r"[ \t]+readback=[ \t]*" + BYTES_RE + r"[ \t]+match=(\d)")
+INJ_REV_RE = re.compile(r"^\[inject\]\s+revert=(\w+)\s+readback=[ \t]*" + BYTES_RE + r"\s*$")
+INJ_REF_RE = re.compile(r"^\[inject\]\s+refuse=0x([0-9A-Fa-f]{2})\s+reason=(\S+)")
+KV_RE    = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=([^\s]+)")
+
+
+# --------------------------------------------------------------------------- model
+@dataclass
+class Match:
+    addr: int
+    page: int
+    item: int
+    value: int
+    level: int
+    table: int
+    raw: bytes = b""
+
+    def rule_ok(self) -> bool:
+        return (self.page == 0 and self.item < GB_ITEM_MAX and self.level <= GB_LEVEL_MAX
+                and GB_TBL_LO <= self.table < GB_TBL_HI)
+
+
+@dataclass
+class Dump:
+    path: str = ""
+    size: int = 0
+    lines: int = 0
+    blocks: dict = field(default_factory=dict)        # addr -> first bytes seen
+    named: dict = field(default_factory=dict)         # name -> bytes (last one wins)
+    block_len: dict = field(default_factory=dict)
+    matches: list = field(default_factory=list)
+    cmps: dict = field(default_factory=dict)
+    cmpdiffs: list = field(default_factory=list)
+    rgns: list = field(default_factory=list)
+    samples: list = field(default_factory=list)
+    matches_line: list = field(default_factory=list)
+    segs: list = field(default_factory=list)
+    inject: dict = field(default_factory=dict)
+    meta: dict = field(default_factory=dict)
+    problems: list = field(default_factory=list)
+
+
+def fnv32(b: bytes) -> int:
+    h = 2166136261
+    for x in b:
+        h = ((h ^ x) * 16777619) & 0xFFFFFFFF
+    return h
+
+
+def _hexbytes(s: str) -> bytes:
+    return bytes(int(t, 16) for t in s.split())
+
+
+def parse_log(text: str, path: str = "") -> Dump:
+    d = Dump(path=path, size=len(text.encode("latin-1")), lines=text.count("\n"))
+    cur = None            # [addr, name, need, bytearray] of the block being collected
+    want_match = None
+    sample = 0
+    for raw in text.splitlines():
+        line = raw.rstrip("\r")
+        m = BLOCK_RE.match(line)
+        if m:
+            a, n, nm = int(m.group(1), 16), int(m.group(2), 16), m.group(3)
+            cur = [a, nm, n, bytearray()]
+            d.block_len[a] = n
+            want_match = None
+            continue
+        m = MATCH_RE.match(line)
+        if m:
+            want_match = Match(*(int(m.group(i), 16) for i in (1, 2, 3, 4, 5, 6)))
+            d.matches.append(want_match)
+            cur = None
+            continue
+        m = HEX_RE.match(line)
+        if m:
+            a, b = int(m.group(1), 16), _hexbytes(m.group(2))
+            if want_match is not None and want_match.addr == a and not want_match.raw:
+                want_match.raw = b
+                want_match = None
+                continue
+            if cur is not None:
+                exp = cur[0] + len(cur[3])
+                if a == exp and len(cur[3]) + len(b) <= cur[2]:
+                    cur[3].extend(b)
+                    if len(cur[3]) == cur[2]:
+                        blk = bytes(cur[3])
+                        d.blocks.setdefault(cur[0], blk)
+                        if cur[1]:
+                            d.named[cur[1]] = blk
+                        cur = None
+                else:
+                    d.problems.append("block %08X: hex line at %08X breaks the expected %08X"
+                                      % (cur[0], a, exp))
+                    cur = None
+            continue
+        m = CMP_RE.match(line)
+        if m:
+            d.cmps[int(m.group(1), 16)] = {"same": int(m.group(2)), "diff": int(m.group(3)),
+                                           "len": int(m.group(4), 16) if m.group(4) else None}
+            continue
+        m = CMPD_RE.match(line)
+        if m:
+            d.cmpdiffs.append({"ram": int(m.group(1), 16), "off": int(m.group(2), 16),
+                               "ram_byte": int(m.group(3), 16), "tpl_byte": int(m.group(4), 16)})
+            continue
+        m = RGN_RE.match(line)
+        if m:
+            d.rgns.append({"name": m.group(1), "addr": int(m.group(2), 16),
+                           "len": int(m.group(3), 16), "fnv": int(m.group(4), 16),
+                           "diff": int(m.group(5)), "sample": sample})
+            continue
+        m = SAMP_RE.match(line)
+        if m:
+            sample = int(m.group(1))
+            d.samples.append({"n": sample, "t": int(m.group(2))})
+            continue
+        m = MATCHES_RE.match(line)
+        if m:
+            d.matches_line.append({"matches": int(m.group(1)), "detail": int(m.group(2)),
+                                   "wide": int(m.group(3)) if m.group(3) else None,
+                                   "sample": sample})
+            continue
+        m = SEG_RE.match(line)
+        if m:
+            d.segs.append({"i": int(m.group(1)), "lo": int(m.group(2), 16),
+                           "hi": int(m.group(3), 16), "hits": int(m.group(4))})
+            continue
+        m = INJ_PRE_RE.match(line)
+        if m:
+            d.inject["pre_addr"] = int(m.group(1), 16)
+            d.inject["pre"] = _hexbytes(m.group(2))
+            continue
+        m = INJ_SUB_RE.match(line)
+        if m:
+            d.inject["sub_src"] = int(m.group(1), 16)
+            d.inject["sub"] = int(m.group(2), 16)
+            continue
+        m = INJ_WR_RE.match(line)
+        if m:
+            d.inject["wrote"] = _hexbytes(m.group(1))
+            d.inject["readback"] = _hexbytes(m.group(2))
+            d.inject["match"] = int(m.group(3))
+            continue
+        m = INJ_REV_RE.match(line)
+        if m:
+            d.inject["revert"] = m.group(1)
+            d.inject["revert_rb"] = _hexbytes(m.group(2))
+            continue
+        m = INJ_REF_RE.match(line)
+        if m:
+            d.inject["refuse"] = int(m.group(1), 16)
+            d.inject["reason"] = m.group(2)
+            continue
+        if line.startswith("[probe]"):
+            for k, v in KV_RE.findall(line):
+                d.meta.setdefault(k, v)
+    if cur is not None:
+        d.problems.append("block %08X: log ends at %d/%d bytes"
+                          % (cur[0], len(cur[3]), cur[2]))
+    return d
+
+
+def load_template(path, base: int = TPL_BASE, addr: int = TPL_ADDR) -> bytes:
+    data = Path(path).read_bytes()
+    if addr < base:
+        raise SystemExit("template address %08X is below the image base %08X" % (addr, base))
+    off = addr - base
+    if off >= len(data):
+        raise SystemExit("template address %08X is past the end of %s (%d B)"
+                         % (addr, path, len(data)))
+    return data[off:]
+
+
+def block_bytes(d: Dump, name: str, addr: int):
+    if name in d.named:
+        return d.named[name]
+    return d.blocks.get(addr)
+
+
+def window_bytes(d: Dump, addr: int, ln: int):
+    """The bytes of [addr, addr+ln) out of whichever (first) block covers them, or None."""
+    for baddr, b in d.blocks.items():
+        if baddr <= addr and addr + ln <= baddr + len(b):
+            o = addr - baddr
+            return b[o:o + ln]
+    return None
+
+
+# --------------------------------------------------------------------------- analysis
+def gap_runs(a: bytes, b: bytes) -> list:
+    out, start = [], None
+    for i in range(min(len(a), len(b))):
+        if a[i] != b[i]:
+            if start is None:
+                start = i
+        elif start is not None:
+            out.append((start, i - start))
+            start = None
+    if start is not None:
+        out.append((start, min(len(a), len(b)) - start))
+    return out
+
+
+def value_table(vtab: bytes) -> dict:
+    rows = []
+    for o in range(0, len(vtab) - 8 + 1, 8):
+        rid, flags = struct.unpack_from("<HH", vtab, o)
+        ptr = struct.unpack_from("<I", vtab, o + 4)[0]
+        if rid == 0xFFFF:
+            break
+        rows.append({"off": o, "id": rid, "flags": flags, "ptr": ptr})
+    hist = {}
+    for r in rows:
+        hist[r["flags"]] = hist.get(r["flags"], 0) + 1
+    return {"rows": rows, "hist": hist,
+            "selected": [r for r in rows if r["flags"] == SEL_FLAGS], "count": len(rows)}
+
+
+def find_gblock(buf: bytes, base: int, item_max: int = GB_ITEM_MAX,
+                level_max: int = GB_LEVEL_MAX, tbl_lo: int = GB_TBL_LO,
+                tbl_hi: int = GB_TBL_HI) -> list:
+    """The payload's rule, re-implemented (probe.h).  Only windows fully inside `buf` are tested."""
+    hits = []
+    for i in range(0, len(buf) - GB_SAVE + 1, 4):
+        page, item = struct.unpack_from("<HH", buf, i)
+        if page != 0 or item >= item_max:
+            continue
+        level = buf[i + 0x0A]
+        table = struct.unpack_from("<I", buf, i + 0x0C)[0]
+        if level > level_max or not (tbl_lo <= table < tbl_hi):
+            continue
+        value = struct.unpack_from("<H", buf, i + 4)[0]
+        hits.append({"addr": base + i, "page": page, "item": item, "value": value,
+                     "level": level, "table": table, "raw": buf[i:i + GB_SAVE]})
+    return hits
+
+
+def _hx(b) -> str:
+    return " ".join("%02X" % x for x in b) if b else ""
+
+
+def analyse(d: Dump, tpl: bytes | None) -> dict:
+    rep = {"log": {"path": d.path, "size": d.size, "lines": d.lines},
+           "payload": {k: v for k, v in ((k, d.meta.get(k)) for k in (
+               "navprobe", "v", "gxld", "verdict", "when", "patched", "hooks", "done",
+               "samples_done", "cut", "ovf", "logfail", "flushes", "why", "cfg", "cfgfile",
+               "probe", "dumpmenu", "hookreq", "hook", "draw", "intact", "repair", "frames",
+               "hold", "settle", "sample_ms", "inject", "revert", "log", "total_matches",
+               "wide")) if v is not None},
+           "samples": d.samples, "blocks": [], "windows": [], "menu_consistent": None,
+           "value_table": None, "matches": [], "matches_line": d.matches_line, "segs": d.segs,
+           "inject": None, "problems": list(d.problems), "rescan_count": 0, "rescan": []}
+
+    # ---- 1. the blocks that arrived, with the fnv the payload logged for them
+    for name, addr, ln, off in BLOCKS:
+        b = block_bytes(d, name, addr)
+        logged = [x for x in d.rgns if x["addr"] == addr]
+        r = {"name": name, "addr": addr, "len": ln, "have": len(b) if b else 0, "tpl_off": off,
+             "log_fnv": logged[-1]["fnv"] if logged else None, "fnv_ok": None}
+        if b is None:
+            rep["problems"].append("block %s (%08X): not present in the log" % (name, addr))
+        elif len(b) != ln:
+            rep["problems"].append("block %s: %d of %d bytes" % (name, len(b), ln))
+        if b is not None and r["log_fnv"] is not None:
+            r["fnv_ok"] = (fnv32(b) == r["log_fnv"])
+            if not r["fnv_ok"]:
+                rep["problems"].append("block %s: fnv=%08X in the log but %08X over the restored "
+                                       "bytes" % (name, r["log_fnv"], fnv32(b)))
+        rep["blocks"].append(r)
+
+    # ---- 2. the windows: the template comparison this script derives itself
+    for name, addr, ln, off, required in WINDOWS:
+        b = window_bytes(d, addr, ln)
+        w = {"name": name, "addr": addr, "len": ln, "tpl_off": off, "required": required,
+             "same": None, "diff": None, "first_diffs": []}
+        if b is None:
+            w["note"] = "not dumped"
+        elif tpl is None or off + ln > len(tpl):
+            w["note"] = "no template"
+        else:
+            t = tpl[off:off + ln]
+            same = sum(1 for x, y in zip(b, t) if x == y)
+            w["same"], w["diff"] = same, ln - same
+            w["first_diffs"] = [{"off": o, "run": n} for o, n in gap_runs(b, t)[:8]]
+            if addr in d.cmps:
+                c = d.cmps[addr]
+                cw = min(c["len"] or ln, ln)
+                csame = sum(1 for i in range(cw) if b[i] == t[i])
+                if (c["same"], c["diff"]) != (csame, cw - csame):
+                    rep["problems"].append("cmp %08X in the log says same=%d diff=%d over %d B but "
+                                           "the restored bytes give same=%d diff=%d"
+                                           % (addr, c["same"], c["diff"], cw, csame, cw - csame))
+        rep["windows"].append(w)
+    # the four extra windows the menu model asked for are compared too, informationally
+    for name, addr, ln, off in BLOCKS:
+        if off is None or name in ("menu", "pgt2", "vtab", "subt"):
+            continue
+        b = block_bytes(d, name, addr)
+        w = {"name": name, "addr": addr, "len": ln, "tpl_off": off, "required": False,
+             "same": None, "diff": None, "first_diffs": []}
+        if b is None:
+            w["note"] = "not dumped"
+        elif tpl is None or off + ln > len(tpl):
+            w["note"] = "no template"
+        else:
+            t = tpl[off:off + ln]
+            same = sum(1 for x, y in zip(b, t) if x == y)
+            w["same"], w["diff"] = same, ln - same
+            w["first_diffs"] = [{"off": o, "run": n} for o, n in gap_runs(b, t)[:8]]
+        rep["windows"].append(w)
+
+    req = [w for w in rep["windows"] if w["required"]]
+    if req and all(w["diff"] is not None for w in req):
+        rep["menu_consistent"] = all(w["diff"] == 0 for w in req)
+
+    # ---- 3. the value table
+    vtab = window_bytes(d, 0x05EB23C0, 0x200)
+    if vtab:
+        vt = value_table(vtab)
+        rep["value_table"] = {"count": vt["count"],
+                              "hist": {("%04X" % k): v for k, v in sorted(vt["hist"].items())},
+                              "selected": [{"id": "%04X" % r["id"], "off": r["off"],
+                                            "ptr": "%08X" % r["ptr"]} for r in vt["selected"]],
+                              "rows": [{"id": "%04X" % r["id"], "flags": "%04X" % r["flags"],
+                                        "ptr": "%08X" % r["ptr"]} for r in vt["rows"]]}
+        if vt["count"] != FULL_TABLE_ROWS:
+            rep["problems"].append("value table: %d rows, the documented table has %d"
+                                   % (vt["count"], FULL_TABLE_ROWS))
+        if len(vt["selected"]) != 1:
+            rep["problems"].append("value table: %d rows carry the selected flag %04X, expected 1"
+                                   % (len(vt["selected"]), SEL_FLAGS))
+
+    # ---- 4. the candidates the payload recorded, re-checked against the restored bytes
+    for m in d.matches:
+        ok = m.rule_ok()
+        raw_ok = None
+        for name, addr, ln, off in BLOCKS:
+            b = block_bytes(d, name, addr)
+            if b and addr <= m.addr and m.addr + GB_SAVE <= addr + len(b):
+                o = m.addr - addr
+                if m.raw:
+                    raw_ok = (b[o:o + GB_SAVE] == m.raw)
+                    if not raw_ok:
+                        rep["problems"].append("match %08X: the 0x28 bytes in the log differ from "
+                                               "the restored block" % m.addr)
+                break
+        rep["matches"].append({"addr": "%08X" % m.addr, "page": "%04X" % m.page,
+                               "item": "%04X" % m.item, "value": "%04X" % m.value,
+                               "level": m.level, "table": "%08X" % m.table,
+                               "rule_ok": ok, "raw_ok": raw_ok, "raw": m.raw.hex().upper()})
+        if not ok:
+            rep["problems"].append("match %08X does not satisfy the documented rule" % m.addr)
+
+    # ---- 5. independent re-scan of the dumped bytes (deduped: the blocks overlap on purpose)
+    found = {}
+    for name, addr, ln, off in BLOCKS:
+        b = block_bytes(d, name, addr)
+        if b and name != "mymenu_post":
+            for h in find_gblock(b, addr):
+                found.setdefault(h["addr"], h)
+    rep["rescan"] = [{"addr": "%08X" % a, "item": "%04X" % h["item"],
+                      "table": "%08X" % h["table"]} for a, h in sorted(found.items())]
+    rep["rescan_count"] = len(found)
+    recorded = {m["addr"] for m in rep["matches"]}
+    for a in found:
+        if ("%08X" % a) not in recorded:
+            rep["problems"].append("re-scan found %08X inside a dumped block but the payload did "
+                                   "not record it" % a)
+
+    # ---- 5b. the recorded candidate count must match the match lines it wrote
+    if d.matches_line:
+        last = d.matches_line[-1]
+        if last["detail"] != len(d.matches):
+            rep["problems"].append("[probe] matches: detail=%d but the log carries %d match lines"
+                                   % (last["detail"], len(d.matches)))
+
+    # ---- 6. the My Menu experiment
+    if d.inject:
+        rep["inject"] = _analyse_inject(d, rep)
+    return rep
+
+
+def _analyse_inject(d: Dump, rep: dict) -> dict:
+    inj = {"requested": str(rep["payload"].get("inject", "?")) == "1",
+           "revert_req": str(rep["payload"].get("revert", "?")),
+           "pre": None, "sub": None, "sub_src": None, "wrote": None, "readback": None,
+           "match": None, "revert": None, "revert_rb": None, "refuse": None, "reason": None,
+           "post_diff_only_row": None, "status": "unknown"}
+    for k in ("pre", "sub", "sub_src", "wrote", "readback", "match", "revert", "revert_rb",
+              "refuse", "reason"):
+        if k in d.inject:
+            inj[k] = d.inject[k]
+    if "refuse" in d.inject:
+        inj["status"] = "refused"
+    elif d.inject.get("wrote"):
+        inj["status"] = "applied"
+    pre = d.inject.get("pre")
+    wrote = d.inject.get("wrote")
+    if inj["status"] == "applied" and pre is not None and any(pre):
+        rep["problems"].append("[inject] a row was written although the slot was not all zero")
+    if wrote is not None and len(wrote) == 8:
+        rid, state, typ = struct.unpack_from("<HBB", wrote, 0)
+        sub = struct.unpack_from("<I", wrote, 4)[0]
+        if (rid, state, typ) != (INJ_ID, INJ_STATE, INJ_TYPE):
+            rep["problems"].append("[inject] wrote {id=%04X,state=%d,type=%d}, expected "
+                                   "{0019,4,1}" % (rid, state, typ))
+        if not (GB_TBL_LO <= sub < GB_TBL_LO + MENU_BLOCK_LEN):
+            rep["problems"].append("[inject] wrote a sub 0x%08X outside the menu block" % sub)
+        if "sub" in d.inject and sub != d.inject["sub"]:
+            rep["problems"].append("[inject] wrote sub=0x%08X but read sub=0x%08X from 0x%08X"
+                                   % (sub, d.inject["sub"], d.inject.get("sub_src", 0)))
+        if d.inject.get("readback") is not None and bytes(d.inject["readback"]) != wrote:
+            rep["problems"].append("[inject] the write did not read back as written")
+        if d.inject.get("match") == 0:
+            rep["problems"].append("[inject] match=0: the payload's own read-back failed")
+    # the post-injection view of the same 0x100 bytes
+    pre_blk = d.named.get("mymenu")
+    post = d.named.get("mymenu_post")
+    if post is not None and pre_blk is not None:
+        runs = gap_runs(post, pre_blk)
+        inj["post_diff_runs"] = [(o, n) for o, n in runs]
+        # every differing byte must lie inside the 8-byte row we wrote (bytes that happened to be
+        # equal before and after simply do not appear in the run list)
+        only_row = all(o >= 0 and o + n <= 8 for o, n in runs)
+        inj["post_diff_only_row"] = only_row
+        if not only_row:
+            # the pristine block was taken earlier in the flight, so allow the payload's pre bytes
+            # to be the authority; anything beyond the row is still a problem
+            rep["problems"].append("[inject] the post-injection dump differs from the pristine one "
+                                   "beyond the 8-byte row: %s" % runs[:4])
+        if wrote and post[0:8] != bytes(wrote):
+            rep["problems"].append("[inject] the post-injection dump does not hold the row")
+    elif post is not None and wrote:
+        if post[0:8] != bytes(wrote):
+            rep["problems"].append("[inject] the post-injection dump does not hold the row")
+    if d.inject.get("revert") == "ok":
+        if bytes(d.inject.get("revert_rb", b"")) != bytes(pre or b""):
+            rep["problems"].append("[inject] revert=ok but the read-back is not the original bytes")
+    elif d.inject.get("revert") == "fail":
+        rep["problems"].append("[inject] revert=fail: the 8 bytes were NOT restored")
+    elif d.inject.get("revert") == "skipped":
+        if inj["revert_req"] == "1" and d.inject.get("wrote"):
+            rep["problems"].append("[inject] revert=skipped although REVERT=1 and a row was "
+                                   "written")
+    return inj
+
+
+# --------------------------------------------------------------------------- printing
+def print_report(rep: dict, out=None) -> None:
+    out = sys.stdout if out is None else out
+
+    def p(*a):
+        print(*a, file=out)
+
+    lg = rep["log"]
+    p("navprobe log: %s (%d B, %d lines)" % (lg["path"], lg["size"], lg["lines"]))
+    if rep["payload"]:
+        p("payload: " + " ".join("%s=%s" % (k, v) for k, v in rep["payload"].items()))
+    if rep["samples"]:
+        p("samples: %d (%s)" % (len(rep["samples"]),
+                                " ".join("t=%d" % s["t"] for s in rep["samples"])))
+    p("")
+    p("blocks restored from [hex]:")
+    for b in rep["blocks"]:
+        p("  %-8s %08X  %5d/%5d B  fnv=%s" % (b["name"], b["addr"], b["have"], b["len"],
+                                              "ok" if b["fnv_ok"] else
+                                              ("MISMATCH" if b["fnv_ok"] is False else "-")))
+    p("")
+    p("windows compared with the ROM template %08X:" % TPL_ADDR)
+    for w in rep["windows"]:
+        if w["diff"] is None:
+            p("  %-6s %08X +%06X  %s" % (w["name"], w["addr"], w["tpl_off"], w.get("note", "-")))
+            continue
+        if w["diff"] == 0:
+            verdict = "IDENTICAL"
+        else:
+            verdict = "differs: " + ", ".join("+%04X/%d" % (x["off"], x["run"])
+                                              for x in w["first_diffs"][:4])
+        p("  %-6s %08X +%06X  same=%4d diff=%3d  %-11s %s"
+          % (w["name"], w["addr"], w["tpl_off"], w["same"], w["diff"], verdict,
+             "REQUIRED" if w["required"] else "informational"))
+    if rep["menu_consistent"] is True:
+        p("")
+        p("MENU BLOCK: CONSISTENT -- pt0, pt1, the value table and the sub-table are byte-identical")
+        p("  to the ROM template; only the live head differs.")
+    elif rep["menu_consistent"] is False:
+        p("")
+        p("MENU BLOCK: DIFFERS from the ROM template (see the required windows above).")
+    else:
+        p("")
+        p("MENU BLOCK: cannot be judged (a required window is missing or there is no template).")
+    if rep["value_table"]:
+        vt = rep["value_table"]
+        sel = ", ".join("%s (row +0x%02X -> %s)" % (s["id"], s["off"], s["ptr"])
+                        for s in vt["selected"]) or "none"
+        p("")
+        p("value table 0x05EB23C0: %d rows, flags %s" % (vt["count"], vt["hist"]))
+        p("  selected row (flags %04X): %s" % (SEL_FLAGS, sel))
+    p("")
+    p("G_BLOCK candidates: %d recorded, %d re-scanned inside the dumped blocks"
+      % (len(rep["matches"]), rep["rescan_count"]))
+    for m in rep["matches"]:
+        p("  %s page=%s item=%s value=%s level=%d table=%s  rule=%s raw=%s"
+          % (m["addr"], m["page"], m["item"], m["value"], m["level"], m["table"],
+             "ok" if m["rule_ok"] else "BAD", "ok" if m["raw_ok"] in (True, None) else "BAD"))
+    if rep["matches_line"]:
+        p("  per sample: " + " ".join("sample %d: matches=%d detail=%d wide=%s"
+                                      % (x["sample"], x["matches"], x["detail"], x["wide"])
+                                      for x in rep["matches_line"]))
+    if rep["segs"]:
+        p("  segments: " + " ".join("[%08X..%08X hits=%d]" % (s["lo"], s["hi"], s["hits"])
+                                    for s in rep["segs"]))
+    if rep["inject"]:
+        j = rep["inject"]
+        p("")
+        p("My Menu experiment 0x05EB9660 (INJECT): %s, REVERT=%s"
+          % ("requested" if j["requested"] else "not requested", j["revert_req"]))
+        if j["status"] == "refused":
+            p("  refused: 0x%02X %s -- no row was written" % (j["refuse"], j["reason"]))
+        elif j["status"] == "applied":
+            p("  pre  = %s  (the empty slot)" % _hx(j["pre"]))
+            p("  sub  = %08X (copied from %08X, page 0 row 9 = i.Dynamic)"
+              % (j["sub"], j["sub_src"]))
+            p("  wrote= %s  readback= %s  match=%s"
+              % (_hx(j["wrote"]), _hx(j["readback"]), j["match"]))
+            if j.get("post_diff_runs") is not None:
+                p("  the post-injection dump differs from the pristine one in %s"
+                  % (["+0x%02X/%d" % r for r in j["post_diff_runs"]] or "nothing"))
+            p("  revert=%s readback=%s" % (j["revert"], _hx(j["revert_rb"])))
+            if j["revert"] == "skipped" and j["revert_req"] == "0":
+                p("  (REVERT=0: the row stays until power-off; the boot memcpy restores it)")
+    if rep["problems"]:
+        p("")
+        p("PROBLEMS (%d):" % len(rep["problems"]))
+        for x in rep["problems"]:
+            p("  - " + x)
+    else:
+        p("")
+        p("log integrity: OK (fnv, cmp counts, block lengths, candidates, injection)")
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("log", help="a:\\NOVAHOLD.LOG copied off the card")
+    ap.add_argument("--template", default=str(Path(__file__).resolve().parents[3] /
+                                              "out" / "gx9_dec" / "03_program.bin"),
+                    help="GX9 program image (default out/gx9_dec/03_program.bin)")
+    ap.add_argument("--template-base", default=hex(TPL_BASE))
+    ap.add_argument("--template-addr", default=hex(TPL_ADDR))
+    ap.add_argument("--json", action="store_true", help="print the parsed report as JSON")
+    ap.add_argument("--require-consistent", action="store_true",
+                    help="exit 4 unless the required windows match the template")
+    a = ap.parse_args(argv)
+
+    text = Path(a.log).read_bytes().decode("latin-1")
+    d = parse_log(text, path=a.log)
+    if not d.blocks and not d.block_len:
+        print("no [probe] block= lines: this is not a navprobe dump", file=sys.stderr)
+        return 3
+    tpl = None
+    try:
+        tpl = load_template(a.template, int(a.template_base, 0), int(a.template_addr, 0))
+    except SystemExit as exc:
+        print("template unavailable (%s): the template comparison is skipped" % exc, file=sys.stderr)
+        print("  pass --template with a copy of out/gx9_dec/03_program.bin to enable it",
+              file=sys.stderr)
+    rep = analyse(d, tpl)
+    if a.json:
+        print(json.dumps(rep, indent=2))
+    else:
+        print_report(rep)
+    if rep["problems"]:
+        return 5
+    if a.require_consistent and rep["menu_consistent"] is not True:
+        return 4
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

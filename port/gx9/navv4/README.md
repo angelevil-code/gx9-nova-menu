@@ -2,7 +2,7 @@
 
 本目录是**纯新增**产物：`port/gx9/navv3/` 的完整副本作为起点，只改本目录内的文件。
 `navv2/`、`navv3/`、`novahold/`、`novanav/`、`hookdraw/`、`repo/` 全部是只读输入；
-`build_navv4.sh` 在构建前后各校验一次受保护目录清单（`out/protected-before.txt`，642 个文件的
+`build_navv4.sh` 在构建前后各校验一次受保护目录清单（`out/protected-before.txt`，476 个文件的
 路径/大小/mtime）和已发布 BIN 的 sha256，任一变化即拒绝出包。
 
 - 产物：`out/GX9LDR_NAVV4.BIN`（GXLD，入口 `0x00A13009`，Thumb）
@@ -73,11 +73,15 @@
   `last_v[2][11]`），再 armed 后通过**已打补丁的入口**重放该记录，并回读 `+0x1CC` 验证 bit0=0、
   回读 `+0x190`/`+0x120` 验证未变。
 - **退出/失败 disarm**：release/失败路径 `osd_off_disarm(1)` 先 replay 最后一次固件记录恢复 OSD 平面，
-  再恢复 applier 原始 4 字节，最后把 28 B trampoline 擦回 0xFF。任何安装/回读失败一律不写/回滚，
-  返回 `OSD_WHY_*` 码；失败不会影响菜单本身，只记录 `osdoff=0 osdst=<code>`。
+  再恢复 applier 原始 4 字节；**28 B trampoline 不擦**（P0-1：固件只做本核 ICIALLU，另一核 I-cache
+  可能仍持有 B.W，擦成 0xFF 会让它当场崩）。下一次 `osd_off_install()` 用 `osd_off_slot_matches()`
+  原地收养并改写 hook 字面量；只恢复属于我们的站点字（`osdrel=` 0 / 0x41 / 0x42 / 0x43 如实上报）。
+  任何安装/回读失败一律不写/回滚，返回 `OSD_WHY_*` 码；失败不会影响菜单本身，只记录
+  `osdoff=0 osdst=<code> osdsite=<字>`。
 - **日志**：`osdreq=`（CFG 请求）、`osdoff=`（本次安装成功过）、`osdarm=`（当前是否 armed）、
   `osdst=`（0=OK，其余为失败码）、`osd0=0x%08X`（日志时刻 `0x05EE5DE4+0x1CC` 的值；disarm 后
-  就是恢复后的值）。
+  就是恢复后的值）、`osdsite=0x%08X`（install 读到的 applier 原字）、`osdrel=`（恢复判定：
+  0=已恢复并回读 / 0x41=回读不符 / 0x42=不是我们的字、未写 / 0x43=从未打补丁）。
 
 卡片开关：
 
@@ -88,15 +92,16 @@ OSDOFF=1
 测试（`test_navv4_osdoff.py`，真实固件 builder/applier + A1-liveview 影子块）：
 O0 OSDOFF=0 与 navv3 影子块逐字节相同；O1 LCD 下 `+0x1CC` bit0=0 且 `+0x190/+0x120` 不变；
 O2 EVF/out!=0 时 filter 不改 `v[8]`，且与 stock applier 结果一致；O3 BACK 退出后 `+0x1CC`
-恢复原值、applier/槽位还原；O4 槽位被污染时 install 一个字节都不写。
+恢复原值、applier 还原、trampoline **保留可执行**（不擦 0xFF，`osdrel=0`）；O4 槽位被别人写过时
+install 一个字节都不写。
 
 ## 构建链与自洽性
 
-`v4-edits.patch`（34 个 hunk / 5 个文件）是唯一的“差异来源”，`check_navv4.py` 用严格上下文
+`v4-edits.patch`（43 个 hunk / 5 个文件）是唯一的“差异来源”，`check_navv4.py` 用严格上下文
 （无 fuzz）把每个文件重建后与 navv4 源码逐字节比较，并断言每个文件的 hunk 数：
 
 ```
-navv3/navanav.c    --(18)--> navv4/navanav.c
+navv3/navanav.c    --(27)--> navv4/navanav.c
 navv3/ui.c         --( 6)--> navv4/ui.c
 navv3/ui.h         --( 2)--> navv4/ui.h
 navlib/nav_pages.c --( 5)--> navv4/nav_pages_v4.c
@@ -109,7 +114,7 @@ navlib/nav_pages.h --( 3)--> navv4/nav_pages_v4.h
 
 ## 构建步骤（`build_navv4.sh`）
 
-1. 受保护 BIN sha256 + 642 文件清单校验（前后各一次）
+1. 受保护 BIN sha256 + 476 文件清单校验（前后各一次）
 2. 汇编 swap stub（48 B）和 visibility trampoline（28 B，链接在 0x03E9F0C8）
 3. 编译上游 `gfx.c/assets.c`（哈希不变）、平台层、i18n、`ui.c`、`navanav.c`、
    `nav_pages_v4.c`、`nav_store_v4.c`、`osd_off.c`、两个 blob
@@ -118,11 +123,13 @@ navlib/nav_pages.h --( 3)--> navv4/nav_pages_v4.h
    Thumb 位、red line、栈预算、卡片契约、CJK、provenance）
 6. 重新生成 `NOVALANG.BIN`（`port/gx9/cjk/mklang.py`，49,584 B，16 KB 余量）
 7. `test_navv4_edit.py` 406 条 + `test_navv4_store.py` 38 条 + `test_navv4_pages.py` 263 条 +
-   `test_navv4_osdoff.py` 38 条
-8. novahold 三个验收套件（KEYADDR=0）124 条回归
+   `test_navv4_osdoff.py` 43 条 + `test_navv4_hooksafe.py` 57 条（P0-1/P0-2/P0-3 的专项契约）
+8. novahold 三个验收套件（KEYADDR=0）128 条回归；`test_navv4_novahold_regression.py` 复用
+   `novanav/test_novanav_regression.py` 的 KEYADDR=0 机制，只把“REFUSE 后 trampoline 擦成 0xFF”
+   这一条被 P0-1 取代的断言换成“trampoline 仍可执行 + 旧 B.W 跳进来是 pass-through”
 9. 复制到 `out/GX9LDR_NAVV4.BIN`，写 `out/build-info.txt`
 
-合计 **1,198 条断言**（329 静态 + 406 + 38 + 263 + 38 + 124）。
+合计 **1,264 条断言**（329 静态 + 406 + 38 + 263 + 43 + 57 + 128）。
 
 ## 真机前注意
 

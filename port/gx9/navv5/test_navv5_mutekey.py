@@ -195,7 +195,7 @@ def t1_mutekey0_is_navv4(payload: bytes, navv4: bytes) -> None:
     ck(bool(l4) and bool(l5), "both flights wrote a card log")
     f5, f4 = fields_of(l5), fields_of(l4)
     # gxld= prints the GXLD size word of the image that is running, so it is the ONE field that must
-    # differ (208460 B vs 207472 B: the MUTEKEY code) and it must differ exactly that way.
+    # differ (208780 B vs 207792 B: the MUTEKEY + P0 code) and it must differ exactly that way.
     size5, size4 = "0x%08X" % len(payload), "0x%08X" % len(navv4)
     ck(f5.get("gxld") == [size5] and f4.get("gxld") == [size4],
        "gxld= is each image's own size word (the only field that may differ)", f"{size5}/{size4}")

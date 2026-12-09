@@ -154,8 +154,13 @@ echo "build_navv4.sh: pages + accent + six-page + CJK contract (P1-P6)"
 echo "build_navv4.sh: OSDOFF contract against the real builder/applier (O0-O4)"
 "$PY" -B test_navv4_osdoff.py --bin "$OUT/navv4.bin" --readelf "$OUT/navanav.readelf.txt"
 
+echo "build_navv4.sh: P0 hook-recovery contract (H1-H7: adopt, pass-through, rel=0x4x, two cycles)"
+"$PY" -B test_navv4_hooksafe.py --bin "$OUT/navv4.bin" --readelf "$OUT/navanav.readelf.txt"
+
 echo "build_navv4.sh: regression -- novahold's own acceptance suites, KEYADDR=0, THIS binary"
-"$PY" -B ../novanav/test_novanav_regression.py --bin "$OUT/navv4.bin"
+echo "build_navv4.sh:   (one assertion superseded by P0-1: the 0xFF wipe after a REFUSE is now"
+echo "build_navv4.sh:    'the leftover trampoline is executable and a stale B.W passes through')"
+"$PY" -B test_navv4_novahold_regression.py --bin "$OUT/navv4.bin"
 
 cp "$OUT/navv4.bin" "$FINAL"
 END=$(grep -E ' [TtBbDd] _end$' "$OUT/navanav.nm.txt" | cut -d' ' -f1)

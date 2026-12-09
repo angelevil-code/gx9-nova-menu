@@ -39,7 +39,7 @@ int ui_row_count(void);
 const char *ui_title(void);
 
 /* ---- navv3 A / navv4 / navv6: the page model (navv6/nav_pages_v6.c) ---------------------------
- * Nine pages, 47 rows, 145 values (navv5's six plus Looks, Operation, Audio and four rows on the
+ * Nine pages, 47 rows, 147 values (navv5's six plus Looks, Operation, Audio and four rows on the
  * existing pages).  ui_init() builds page 0 once (entry calls it before anything reads a value);
  * ui_set_page()/ui_page_next()/ui_page_prev() REPLACE title, rows and card at once, so the caller
  * must recompose the page (a page flip is not a row repaint).  The selection is kept per page.

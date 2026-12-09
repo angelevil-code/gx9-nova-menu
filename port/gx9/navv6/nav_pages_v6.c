@@ -4,7 +4,7 @@
  * pages + navv4's Video/Overlays) with navv6's additions.  Every line that was in navv5's model and
  * is not one of the two changes below is byte-identical to it.
  *
- *   CHANGE 1 -- MORE PAGES: 6 pages / 28 rows / 121 values -> 9 pages / 47 rows / 145 values.
+ *   CHANGE 1 -- MORE PAGES: 6 pages / 28 rows / 121 values -> 9 pages / 47 rows / 147 values.
  *     page 6 "Looks"      pages.c:269 pg_looks, rows pages.c:154-172
  *     page 7 "Operation"  natmenu_table.inc:749 subtab, rows :661,:663,:666,:667,:669
  *     page 8 "Audio"      natmenu_table.inc:745 subtab, rows :633,:635,:636

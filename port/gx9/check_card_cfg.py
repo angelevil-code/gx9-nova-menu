@@ -24,10 +24,19 @@ RANGES = {
     "KEY_SET": (0, 0xFFFFFFFF), "KEY_BACK": (0, 0xFFFFFFFF), "KEY_AFAE": (0, 0xFFFFFFFF),
     "KEY_PREV": (0, 0xFFFFFFFF), "KEY_NEXT": (0, 0xFFFFFFFF),
     # navv4 新增
-    "OSDOFF": (0, 1), "MUTEKEY": (0, 1), "PANELW": (0, 2048), "PATTERN": (0, 1), "INV": (0, 1),
+    "OSDOFF": (0, 1), "MUTEKEY": (0, 1),
+    # navprobe 新增
+    "DUMPMENU": (0, 1), "INJECT": (0, 1), "REVERT": (0, 1),
+    "SAMPLE_MS": (100, 60000), "SAMPLES": (1, 16),
+    "SCANLO": (0x04000000, 0x0FFFFFFF), "SCANHI": (0x04000000, 0x0FFFFFFF), "PANELW": (0, 2048), "PATTERN": (0, 1), "INV": (0, 1),
 }
 DEFAULTS = {"FRAMES": 300, "HOLD": 15000, "OSDOFF": 0, "SETTLE": 3000, "PROBE": 1, "DRAW": 1, "INTACT": 1}
 MAX_SIZE = 512
+
+
+def is_probe_mode(seen):
+    """探测型载荷不交互，键位映射可选（navprobe 用 PROBE/DUMPMENU 标识）。"""
+    return "PROBE" in seen or "DUMPMENU" in seen
 
 
 def main() -> int:
@@ -58,9 +67,12 @@ def main() -> int:
         else:
             print(f"  ✓ {k}={v}")
         seen.add(k)
-    for k in ("KEY_UP", "KEY_DOWN", "KEY_SET", "KEY_BACK"):
-        if k not in seen:
-            print(f"  ! 缺少 {k}（改值/退出会不可用）"); bad += 1
+    if is_probe_mode(seen):
+        print("  · 探测型载荷（PROBE/DUMPMENU）：不要求键位映射")
+    else:
+        for k in ("KEY_UP", "KEY_DOWN", "KEY_SET", "KEY_BACK"):
+            if k not in seen:
+                print(f"  ! 缺少 {k}（改值/退出会不可用）"); bad += 1
     print()
     print("PASS -- 每个值都在 payload 接受的范围内" if bad == 0 else f"FAIL -- {bad} 处问题")
     return 0 if bad == 0 else 1

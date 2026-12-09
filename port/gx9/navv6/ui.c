@@ -44,7 +44,7 @@
  */
 #include "menu.h"
 #include "i18n.h"           /* tr(): upstream ui_wrap() translates before wrapping (ui.c:165) */
-#include "nav_pages_v6.h"   /* navv6: the page model (9 pages / 47 rows / 145 values)            */
+#include "nav_pages_v6.h"   /* navv6: the page model (9 pages / 47 rows / 147 values)            */
 #include "ui.h"             /* navv3: this file's own contract, so the compiler checks it       */
 
 /* ---- theme: menu.c:17-18, field by field ---- */

@@ -797,13 +797,15 @@ def main() -> int:
 
     # navv4 = navv3 + navv4/v4-edits.patch (five files) + the two new store-wrapper files.  The
     # patch must touch exactly those five targets and each section's hunk count is pinned.
+    # navanav.c: 18 hunks before the 2026-12-09 P0 hook-safety fix, 27 after (the adopt state, the
+    # restoring unhook, the three-way install and the rel=/sitew= log fields).
     V4P = HERE / "v4-edits.patch"
     v4files = patch_files(V4P.read_text(encoding="utf-8"))
     want4 = ["port/gx9/navv4/navanav.c", "port/gx9/navv4/ui.c", "port/gx9/navv4/ui.h",
              "port/gx9/navv4/nav_pages_v4.c", "port/gx9/navv4/nav_pages_v4.h"]
     ck(sorted(v4files) == sorted(want4),
        "v4-edits.patch touches exactly the five navv4 sources", ",".join(sorted(v4files)))
-    for name, base, nh in (("navanav.c", V3 / "navanav.c", 18),
+    for name, base, nh in (("navanav.c", V3 / "navanav.c", 27),
                            ("ui.c", V3 / "ui.c", 6),
                            ("ui.h", V3 / "ui.h", 2),
                            ("nav_pages_v4.c", HERE.parent / "navlib" / "nav_pages.c", 5),

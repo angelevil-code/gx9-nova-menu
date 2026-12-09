@@ -50,7 +50,11 @@ static struct {
     u32 skipped_blank;          /* v[1] == 0: output is being blanked                      */
     u8  installed;
     u8  armed;
+    u8  adopt;                  /* the site already held OUR B.W (a previous flight)       */
     u8  have[2];                /* last_v[] valid per output                               */
+    u32 site;                   /* the applier word read at install (log osdsite=)         */
+    u32 patch;                  /* the B.W word this module installs (0 = never built)     */
+    u32 rel;                    /* restore verdict (log osdrel=: OSD_REL_*)                */
     u32 last_v[2][11];          /* the firmware's own record, for replay                   */
 } g;
 
@@ -82,16 +86,9 @@ static u32 slot_all_ff(void)
     return 1;
 }
 
-static void wipe_stubv(void)
-{
-    u32 i;
-    for (i = 0; i < OSD_STUBV_LEN; i++) p_poke8(OSD_STUBV + i, 0xFFu);
-    dcache_clean((void *)OSD_STUBV, OSD_STUBV_LEN);
-    icache_invalidate_all();
-}
-
-/* restore the applier prologue; 1 = read-back confirms the original bytes */
-static u32 restore_site(void)
+/* put the applier prologue back and read it back.  The ONLY writer of those bytes on the way
+ * out; the caller decides whether writing is allowed. */
+static u32 put_orig(void)
 {
     u8 orig[4];
     u32 i, ok;
@@ -107,7 +104,16 @@ static u32 restore_site(void)
         icache_invalidate_all();
         ok = (p_peek32(OSD_APPLIER) == OSD_APPLIER_ORIG) ? 1u : 0u;
     }
-    return ok;
+    return ok ? OSD_REL_OK : OSD_REL_READBK;
+}
+
+/* restore the applier prologue only when the site still holds OUR B.W; OSD_REL_* verdict.
+ * The trampoline is deliberately NOT touched here (P0-1/P0-3). */
+static u32 restore_site(void)
+{
+    if (!g.patch) return OSD_REL_NONE;
+    if (p_peek32(OSD_APPLIER) != g.patch) return OSD_REL_NOTOURS;  /* never over foreign bytes */
+    return put_orig();
 }
 
 static void lock_acq(u32 *ctx) { ((osd_lock_fn)THUMB(OSD_LOCK_ACQ))(OSD_LOCK_ID, ctx); }
@@ -132,6 +138,9 @@ static void replay(const u32 *v)
 u32 osd_vis_filter(u32 *v)
 {
     u32 out, i;
+    /* P0: after a release (or a failed install) g.installed is 0, so a core that still jumps here
+     * passes the record through UNCHANGED -- returning 0 makes the trampoline continue into the
+     * real applier.  That is the safe failure mode the header promises. */
     if (g.magic != OSD_MAGIC || !g.installed) return 0u;
     if (!v || ((u32)v & 3u)) { g.rejected++; return 0u; }
     out = v[0];
@@ -152,6 +161,8 @@ unsigned osd_off_installed(void) { return g.installed ? 1u : 0u; }
 unsigned osd_off_armed(void) { return (g.installed && g.armed) ? 1u : 0u; }
 unsigned osd_off_status(void) { return g.status; }
 unsigned osd_off_shadow(void) { return p_peek32(OSD_SHADOW + OSD_REG_OSD0); }
+unsigned osd_off_site_word(void) { return g.site; }
+unsigned osd_off_rel(void) { return g.rel; }
 
 unsigned osd_off_slot_matches(void)
 {
@@ -171,7 +182,7 @@ static void fail_after_patch(u32 status)
     g.armed = 0;
     if (g.have[0]) replay(g.last_v[0]);                 /* restore the OSD plane we may have cleared */
     g.status = status;
-    if (restore_site()) wipe_stubv();                   /* only wipe once the site no longer jumps */
+    g.rel = restore_site();         /* restore only OUR word; the trampoline is never wiped */
     g.installed = 0;
     g.armed = 0;
 }
@@ -185,15 +196,13 @@ unsigned osd_off_install(void)
     g.status = OSD_OK;
     if (g.installed) return OSD_OK;
 
-    /* (a) the applier and its continuation must still be the firmware we analysed */
-    if (p_peek32(OSD_APPLIER) != OSD_APPLIER_ORIG) { g.status = OSD_WHY_SITE; return g.status; }
+    /* (a) the applier's continuation and the loader slot must still be the firmware we analysed */
     if (p_peek8(OSD_CONT) != 0x04u || p_peek8(OSD_CONT + 1u) != 0x46u) {
         g.status = OSD_WHY_CONT; return g.status;
     }
     if (p_peek32(OSD_LOADER_W0) != 0xB088B57Fu) {        /* the swap hook owns the same slot */
         g.status = OSD_WHY_SLOT; return g.status;
     }
-    if (!slot_all_ff()) { g.status = OSD_WHY_SLOT; return g.status; }
 
     /* (b) the embedded trampoline is the one stubv.S produced: 28 B, zero hook literal, and the
      * replay tail B.W must encode 0x03E9F0C8+0x12 -> 0x0407F9AE exactly. */
@@ -202,10 +211,31 @@ unsigned osd_off_install(void)
     if (enc_bw(OSD_STUBV + 0x12u, OSD_CONT, want) != 0) { g.status = OSD_WHY_BLOB; return g.status; }
     for (i = 0; i < 4u; i++) if (stubv_blob[0x12u + i] != want[i]) { g.status = OSD_WHY_BLOB; return g.status; }
 
-    /* (c) B.W from the applier to the trampoline, proven to decode back before it is written */
+    /* (c) B.W from the applier to the trampoline, proven to decode back, then the site three ways
+     *     (P0-2): ORIG / OUR_PATCH (a previous flight's B.W -- ADOPT it; refusing would strand the
+     *     applier patched for ever) / OTHER (refuse; osdsite= names the bytes). */
     if (enc_bw(OSD_APPLIER, OSD_STUBV, bw) != 0) { g.status = OSD_WHY_ENC; return g.status; }
+    g.site = p_peek32(OSD_APPLIER);
+    g.patch = (u32)bw[0] | ((u32)bw[1] << 8) | ((u32)bw[2] << 16) | ((u32)bw[3] << 24);
+    if (g.site == OSD_APPLIER_ORIG) {
+        g.adopt = 0u;
+    } else if (g.site == g.patch) {
+        g.adopt = 1u;
+    } else {
+        g.status = OSD_WHY_SITE;
+        return g.status;
+    }
 
-    /* (d) write the trampoline with the hook literal, read the whole thing back */
+    /* (d) the 28-byte trampoline: 0xFF, or verifiably OUR own from an earlier flight.  It is never
+     * wiped (another core may still be jumping here) and rewriting it in place is safe because
+     * the blob differs only in the one hook literal. */
+    if (!slot_all_ff() && !osd_off_slot_matches()) {
+        g.rel = restore_site();                  /* repair a site aimed at unusable bytes */
+        g.status = OSD_WHY_SLOT;
+        return g.status;
+    }
+
+    /* (e) write the trampoline with the hook literal, read the whole thing back */
     hook = ((u32)(void *)osd_vis_filter) | 1u;
     if (!(hook & 1u)) { g.status = OSD_WHY_ENC; return g.status; }
     for (i = 0; i < blen; i++) tmp[i] = stubv_blob[i];
@@ -215,29 +245,26 @@ unsigned osd_off_install(void)
     tmp[OSD_STUBV_HOOK + 3u] = (u8)(hook >> 24);
     for (i = 0; i < blen; i++) p_poke8(OSD_STUBV + i, tmp[i]);
     for (i = 0; i < blen; i++) if (p_peek8(OSD_STUBV + i) != tmp[i]) {
-        wipe_stubv();
+        g.rel = restore_site();                  /* adopted site: give it back, never wipe */
         g.status = OSD_WHY_STUB;
         return g.status;
     }
     if (p_peek32(OSD_STUBV + OSD_STUBV_HOOK) != hook) {
-        wipe_stubv();
+        g.rel = restore_site();
         g.status = OSD_WHY_STUB;
         return g.status;
     }
     cache_sync();
 
-    /* (e) patch the applier, read it back; a mismatch restores the site and wipes the trampoline */
-    {
-        u32 patched = (u32)bw[0] | ((u32)bw[1] << 8) | ((u32)bw[2] << 16) | ((u32)bw[3] << 24);
-        for (i = 0; i < 4u; i++) p_poke8(OSD_APPLIER + i, bw[i]);
-        dcache_clean((void *)OSD_APPLIER, 4u);
-        icache_invalidate_all();
-        if (p_peek32(OSD_APPLIER) != patched) {
-            restore_site();
-            wipe_stubv();
-            g.status = OSD_WHY_PATCH;
-            return g.status;
-        }
+    /* (f) patch the applier, read it back; a mismatch puts the original bytes back (this module
+     * just wrote the site, so undoing it unconditionally is correct here) */
+    for (i = 0; i < 4u; i++) p_poke8(OSD_APPLIER + i, bw[i]);
+    dcache_clean((void *)OSD_APPLIER, 4u);
+    icache_invalidate_all();
+    if (p_peek32(OSD_APPLIER) != g.patch) {
+        g.rel = put_orig();                      /* undo OUR OWN partial write */
+        g.status = OSD_WHY_PATCH;
+        return g.status;
     }
 
     g.magic = OSD_MAGIC;
@@ -246,7 +273,7 @@ unsigned osd_off_install(void)
     g.calls = g.cleared = g.rejected = g.skipped_blank = 0u;
     g.have[0] = g.have[1] = 0u;
 
-    /* (f) capture the firmware's own 11-word record: the applier only runs on a mask change, so
+    /* (g) capture the firmware's own 11-word record: the applier only runs on a mask change, so
      * force the real builder once (force=1 ignores the mask argument and re-applies the cache).
      * The filter is still disarmed, so this pass only saves the record and changes nothing. */
     {
@@ -263,7 +290,7 @@ unsigned osd_off_install(void)
     ui_mode = p_peek32(OSD_SHADOW + OSD_REG_UI);
     ui_src = p_peek32(OSD_SHADOW + OSD_REG_UI_SRC);
 
-    /* (g) arm and replay the saved record through the patched entry.  Only then does v[8] reach
+    /* (h) arm and replay the saved record through the patched entry.  Only then does v[8] reach
      * the firmware's own leaf and clear +0x1CC bit0. */
     g.armed = 1u;
     replay(g.last_v[0]);
@@ -299,7 +326,7 @@ void osd_off_disarm(int replay_records)
             g.have[out] = 0u;
         }
     }
-    if (restore_site()) wipe_stubv();                    /* site first: never leave a B.W into 0xFF */
+    g.rel = restore_site();          /* only OUR word; the trampoline is never wiped (P0-1) */
     g.installed = 0u;
     g.armed = 0u;
     g.status = OSD_OK;

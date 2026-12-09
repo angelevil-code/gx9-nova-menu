@@ -13,6 +13,9 @@ Why a wrapper instead of editing the shared generator:
   * the same wrapper is where navv6 raises the pack buffer ceiling, if the translations need it:
     i18n_pack_v6.c's LANG_MAX and mklang.LANG_MAX must agree, so both are set from here.
 
+It also merges lang_zh_v6.txt into the shared zh.txt's translations (see parse()): navv6's Chinese
+lines cannot live in the shared file because build_navv5.sh pins the pack it generates from it.
+
 usage: python port/gx9/navv6/mklang_v6.py [out/NOVALANG.BIN]
 """
 from __future__ import annotations
@@ -28,8 +31,25 @@ sys.dont_write_bytecode = True
 
 import mklang  # noqa: E402  (port/gx9/cjk/mklang.py, read-only)
 
-EXTRA = HERE / "lang_extra.txt"
+EXTRA = HERE / "lang_extra.txt"       # English keys this build adds to the catalogue
+ZH_EXTRA = HERE / "lang_zh_v6.txt"    # Chinese lines this build adds to the shared zh.txt
 _BASE_ENGLISH = mklang.english        # the shared catalogue, captured before the override
+_BASE_PARSE = mklang.parse            # the shared parser, captured before the override
+
+
+def parse(path):
+    """the shared parser, plus navv6's Chinese lines merged into the zh entry.
+
+    The shared port/gx9/cjk/lang/zh.txt is an INPUT of the PROTECTED navv5 build, which pins the
+    sha256 of the pack it generates from it (build_navv5.sh:182).  Appending navv6's translations
+    there would make navv5's build fail, so navv6 keeps them in lang_zh_v6.txt and merges them here;
+    the shared file stays exactly what navv5 consumed."""
+    meta, tr, unsure = _BASE_PARSE(path)
+    if os.path.basename(path) == "zh.txt" and ZH_EXTRA.exists():
+        m2, t2, u2 = _BASE_PARSE(str(ZH_EXTRA))
+        tr.update(t2)
+        unsure.extend(u2)
+    return meta, tr, unsure
 
 # navv6's payload copy of i18n_pack.c uses this ceiling; keep the two in step.  navv5's shared copy
 # uses 64 KiB, which navv6's longer pack would cross, so navv6 raises BOTH halves here.
@@ -54,9 +74,11 @@ def main() -> int:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     out = args[0] if args else str(HERE / "out" / "NOVALANG.BIN")
     mklang.english = english
+    mklang.parse = parse
     mklang.LANG_MAX = LANG_MAX
     sys.argv = ["mklang_v6.py", out]
-    print("mklang_v6.py: LANG_MAX %d B (i18n_pack_v6.c), catalogue = en.txt + %s" % (LANG_MAX, EXTRA.name))
+    print("mklang_v6.py: LANG_MAX %d B (i18n_pack_v6.c), catalogue = en.txt + %s, zh = zh.txt + %s"
+          % (LANG_MAX, EXTRA.name, ZH_EXTRA.name))
     return mklang.main()
 
 

@@ -42,7 +42,7 @@ PARENT_BIN="$NOVA/out/GX9LDR_NAVV4.BIN"
 GUARD_BINS="$NOVA/out/GX9LDR_NOVAHOLD.BIN $NOVA/out/GX9LDR_NOVAHOLD_ZH.BIN $NOVA/out/GX9LDR_NOVAHOLD_PIN_ZH.BIN $NOVA/out/GX9LDR_NOVANAV.BIN $NOVA/out/GX9LDR_NOVANAV_EDIT.BIN $NOVA/out/GX9LDR_NAVV2.BIN $NOVA/out/GX9LDR_NAVV3.BIN"
 # navv5 derives from navv4: its sources are an INPUT, and its BIN must be the one this build's
 # provenance was verified against (a rebuilt-and-changed navv4 would invalidate "navv5 = navv4+MUTEKEY")
-PARENT_BIN_SHA=ee57f17699da8ace0ea0ad2b8422343cdc27050844b7af1e99165055547801d0
+PARENT_BIN_SHA=c73e051cbeb4c0c1f11e566eb70c6d88beef4da939bcfb0edf41b632976ae3ab
 # the language pack is unchanged by MUTEKEY: navv5 regenerates it and requires the same bytes
 NOVALANG_SHA=dfa9ce19c0d38803149c3951204ea0859a4bf109d15763a3e3311e809a808d20
 NOVALANG_LEN=49584
@@ -197,8 +197,13 @@ echo "build_navv5.sh: pages + accent + six-page + CJK contract (P1-P6)"
 echo "build_navv5.sh: OSDOFF contract against the real builder/applier (O0-O4)"
 "$PY" -B ../navv4/test_navv4_osdoff.py --bin "$OUT/navv5.bin" --readelf "$OUT/navanav.readelf.txt"
 
+echo "build_navv5.sh: P0 hook-recovery contract on THIS binary (H1-H7)"
+"$PY" -B ../navv4/test_navv4_hooksafe.py --bin "$OUT/navv5.bin" --readelf "$OUT/navanav.readelf.txt"
+
 echo "build_navv5.sh: regression -- novahold's own acceptance suites, KEYADDR=0, THIS binary"
-"$PY" -B ../novanav/test_novanav_regression.py --bin "$OUT/navv5.bin"
+echo "build_navv5.sh:   (one assertion superseded by P0-1: the 0xFF wipe after a REFUSE is now"
+echo "build_navv5.sh:    'the leftover trampoline is executable and a stale B.W passes through')"
+"$PY" -B ../navv4/test_navv4_novahold_regression.py --bin "$OUT/navv5.bin"
 
 cp "$OUT/navv5.bin" "$FINAL"
 END=$(grep -E ' [TtBbDd] _end$' "$OUT/navanav.nm.txt" | cut -d' ' -f1)

@@ -23,7 +23,7 @@
  
  /* clean+invalidate, ARM mode (even address): only to drop stale cache lines before READING a
   * buffer the GPU may have rewritten (the INTACT probe). Never in the paint path. */
-@@ -303,6 +312,15 @@
+@@ -313,6 +322,15 @@
      u32 osdoff;                  /* 1 = osd_off_install() succeeded                            */
      u32 osdarm;                  /* 1 = the filter is armed right now                          */
      u32 osdst;                   /* last OSD_* status code (0 = ok)                            */
@@ -39,7 +39,7 @@
      u32 t0, done, logged_entry, logged_final;
      u32 patched, orig, stub_len;
      u32 rec, surf, idx, stride, w, h, front, back;
-@@ -322,6 +340,10 @@
+@@ -332,6 +350,10 @@
      /* navv4: OSDOFF=1 clears the camera OSD plane (AF grid/arrows) on the LCD output while our
       * frame stays up; 0 is the default and installs nothing, so the v3 display path is untouched. */
      u32 osdoff;
@@ -50,7 +50,7 @@
  } cfg_t;
  
  static hstate st;
-@@ -869,8 +891,12 @@
+@@ -894,8 +916,12 @@
      st.idx = r.idx; st.stride = r.stride; st.front = r.front; st.back = r.back;
  
      /* release: budget exhausted -> restore the funnel and let THIS exchange happen for real.
@@ -64,7 +64,7 @@
          osd_off_disarm(1);
          nav_persist();
          unhook();
-@@ -890,6 +916,8 @@
+@@ -915,6 +941,8 @@
              st.keyword = kw;
              if (press) {
                  if (nav_key(press)) {                        /* KEY_BACK: novahold's release path */
@@ -73,7 +73,7 @@
                      osd_off_disarm(1);
                      nav_persist();
                      unhook();
-@@ -1084,6 +1112,15 @@
+@@ -1145,6 +1173,15 @@
      static const char hx[] = "0123456789ABCDEF";
      int sh;
      for (sh = 28; sh >= 0; sh -= 4) { if (!s->n) return; s->p[0] = hx[(v >> sh) & 15u]; s->p++; s->n--; }
@@ -88,11 +88,11 @@
 +    if (!s->n) return; s->p[0] = hx[v & 15u]; s->p++; s->n--;
  }
  
- static void log_emit(u32 final)
-@@ -1171,6 +1208,17 @@
-     sb_s(&s, " osd0=0x");
-     if (st.osdoff) sb_x8(&s, osd_off_shadow());
-     else sb_s(&s, "00000000");
+ /* 0 or 0x4x: the release verdict spelling the card log and the tests quote. */
+@@ -1252,6 +1289,17 @@
+      * (same 0 / 0x4x spelling as rel=).  Both are constants while OSDOFF=0. */
+     sb_s(&s, " osdsite=0x"); sb_x8(&s, osd_off_site_word());
+     sb_s(&s, " osdrel="); sb_rel(&s, osd_off_rel());
 +    /* navv5 MUTEKEY: mutereq= what the card asked for, mute= 0 (never patched) / 1 (patched) /
 +     * 0x4x (refused, see mute_key.h), mutest= the site's own 4 bytes as read BEFORE the patch,
 +     * muteq= the patched word read back, mutel= the release restored the original bytes.  With
@@ -107,7 +107,7 @@
      sb_s(&s, " keyreads="); sb_d(&s, st.keyreads);
      sb_s(&s, " redraws="); sb_d(&s, st.redraws);
      sb_s(&s, " navbands="); sb_d(&s, st.navbands);
-@@ -1278,6 +1326,11 @@
+@@ -1359,6 +1407,11 @@
       * installs no visibility hook and writes not one byte of the OSD path -- v3's picture, bit for
       * bit.  OSDOFF=1 is the AF grid/arrow killer (reports/osd-deep-2026-12-08.md). */
      cfg.osdoff = 0u;
@@ -119,7 +119,7 @@
  }
  
  static u32 cfg_num(const char *buf, u32 i, u32 k, u32 lo, u32 hi, u32 *out)
-@@ -1353,6 +1406,8 @@
+@@ -1434,6 +1487,8 @@
              if (cfg_num(cfgbuf, i, k, 0u, MAX_PAGE, &cfg.page0)) { cfg.keys++; got = 1; }
          } else if ((k = key_match(cfgbuf, i, "OSDOFF")) != 0) {
              if (cfg_num(cfgbuf, i, k, 0u, 1u, &cfg.osdoff)) { cfg.keys++; got = 1; }
@@ -128,7 +128,7 @@
          } else if ((k = key_match(cfgbuf, i, "SEL")) != 0) {
              if (cfg_num(cfgbuf, i, k, 0u, MAX_SEL, &cfg.sel0)) { cfg.keys++; got = 1; }
          } else if ((k = key_match(cfgbuf, i, "VAL0")) != 0) {
-@@ -1495,11 +1550,27 @@
+@@ -1580,11 +1635,27 @@
          st.osdarm = (st.osdoff && osd_off_armed()) ? 1u : 0u;
      }
  
@@ -154,14 +154,14 @@
 +            mute_key_release();                               /* navv5: put the key site back FIRST */
 +            st.mutel = mute_key_released_ok();
              osd_off_disarm(1);                                /* restore the OSD plane first */
-             unhook();                                         /* fail closed: give the site back */
-             wipe_stub();
-@@ -1515,6 +1586,8 @@
+             unhook();        /* fail closed: give the site back; the trampoline STAYS (P0-1) */
+             st.why = why;
+@@ -1599,6 +1670,8 @@
          if (cfg.draw) {
              pix = front_looks_like_pixels(r.front, r.stride);
              if (pix) {
 +                mute_key_release();                           /* navv5: put the key site back FIRST */
 +                st.mutel = mute_key_released_ok();
                  osd_off_disarm(1);                            /* restore the OSD plane first */
-                 unhook();
-                 wipe_stub();
+                 unhook();             /* fail closed; the trampoline STAYS (P0-1) */
+                 st.why = pix;

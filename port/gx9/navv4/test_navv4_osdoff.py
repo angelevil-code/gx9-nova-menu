@@ -20,10 +20,12 @@ compiled install()/filter()/disarm() functions, not a Python model.
       not modify v[8]; the filter called directly with v[8]=1 leaves it 1, and the output-1 shadow
       word at +0x1CC is unchanged.  v[4..6] and v[7] are untouched in both cases.
   O3  DISARM: the normal BACK release replays the saved firmware record back through the still
-      patched applier (restoring +0x1CC bit0=1), restores the applier prologue and wipes the
-      28-byte trampoline back to 0xFF.  The final log says osdarm=0 and osd0=...1.
-  O4  FAIL-CLOSED: if the 28-byte slot is not 0xFF (someone else's bytes), install() writes NOTHING
-      and returns a status code; the applier stays original and the shadow block does not change.
+      patched applier (restoring +0x1CC bit0=1) and restores the applier prologue.  The 28-byte
+      trampoline is deliberately NOT wiped (P0-1: a core may still hold the B.W in its I-cache):
+      it stays the assembled blob, and the log says osdrel=0.
+  O4  FAIL-CLOSED: if the 28-byte slot is not 0xFF and not our own trampoline (someone else's
+      bytes), install() writes NOTHING and returns a status code; the applier stays original and
+      the shadow block does not change.
 
 usage: python port/gx9/navv4/test_navv4_osdoff.py [--bin out/GX9LDR_NAVV4.BIN]
                                                     [--navv3 out/GX9LDR_NAVV3.BIN]
@@ -65,8 +67,10 @@ PROBE_B = 0x0405F2CC
 BUILDER = 0x0406C2B2
 APPLIER = 0x0407F9AA
 APPLIER_ORIG = bytes.fromhex("10b5ceb0")
+APPLIER_ORIG_W = 0xB0CEB510
 STUBV = 0x03E9F0C8
 STUBV_LEN = 28
+STUBV_HOOK = 0x18
 BLOCK = 0x05EE5DE4
 BLOCK_SZ = 0x400
 REG_UI, REG_UISRC, REG_OSD0 = 0x190, 0x120, 0x1CC
@@ -144,6 +148,16 @@ def block_word(m, off, out=0):
     return u32(m, BLOCK + out * 0x400 + off)
 
 
+def stubv_expected(m):
+    """the payload's OWN 28-byte visibility trampoline with its run-time hook literal filled in.
+
+    P0-1: after a release this blob must still be at 0x03E9F0C8.  The literal is osd_vis_filter|1,
+    so the bytes that a stale B.W would execute are a valid call into this payload."""
+    blob = bytearray(rd(m, SYMS["stubv_blob"][0], STUBV_LEN))
+    blob[STUBV_HOOK:STUBV_HOOK + 4] = struct.pack("<I", SYMS["osd_vis_filter"][0] | 1)
+    return bytes(blob)
+
+
 def boot(payload, cfg):
     m = OsdMachine(payload, cfg)
     T.write_key(m, 0)
@@ -213,6 +227,11 @@ def o1_osdoff1_lcd(payload: bytes) -> None:
        f"{kv(log, 'osd0')} vs 0x{osd0:08X}")
     ck(kv(log, "osdst") == "0", "the log says osdst=0 (install/replay verified)",
        str(kv(log, "osdst")))
+    ck(m.call(SYMS["osd_off_site_word"][0]) == APPLIER_ORIG_W,
+       "install() read the original applier word (log osdsite=)",
+       hex(m.call(SYMS["osd_off_site_word"][0])))
+    ck(kv(log, "osdsite") == "0x%08X" % APPLIER_ORIG_W,
+       "the log's osdsite= is that word", str(kv(log, "osdsite")))
 
 
 # --------------------------------------------------------------------------- O2
@@ -278,13 +297,19 @@ def o3_disarm_restores(payload: bytes) -> None:
        "disarmed: UI plane/source are unchanged", f"0x{block_word(m, REG_UI):08X}")
     ck(rd(m, APPLIER, 4) == APPLIER_ORIG, "disarmed: applier prologue restored",
        rd(m, APPLIER, 4).hex())
-    ck(rd(m, STUBV, STUBV_LEN) == b"\xFF" * STUBV_LEN,
-       "disarmed: the trampoline area is 0xFF again")
+    ck(rd(m, STUBV, STUBV_LEN) == stubv_expected(m),
+       "disarmed: the trampoline is NOT wiped -- it still holds the assembled blob (executable)",
+       rd(m, STUBV, 8).hex())
+    ck(m.call(SYMS["osd_off_rel"][0]) == 0x00,
+       "disarmed: osdrel=0 (the applier restore read back)",
+       hex(m.call(SYMS["osd_off_rel"][0])))
     log = m.log()
     ck(kv(log, "osdoff") == "1" and kv(log, "osdarm") == "0",
        "final log: osdoff=1 (sticky) osdarm=0 (live)", f"{kv(log, 'osdoff')}/{kv(log, 'osdarm')}")
     ck(kv(log, "osd0") == "0x%08X" % block_word(m, REG_OSD0),
        "final log: osd0= is the restored word", f"{kv(log, 'osd0')}")
+    ck(kv(log, "osdrel") == "0", "final log: osdrel=0 (the restore read back)",
+       str(kv(log, "osdrel")))
 
 
 # --------------------------------------------------------------------------- O4
@@ -306,6 +331,9 @@ def o4_fail_closed(payload: bytes) -> None:
     ck(shadow0(m) == pre, "the whole shadow block is unchanged (no bytes written to the OSD path)")
     ck(rd(m, STUBV, STUBV_LEN) == b"\x00" * STUBV_LEN,
        "the dirty trampoline area was not partially overwritten")
+    ck(m.call(SYMS["osd_off_rel"][0]) == 0x42,
+       "the site was not ours: osdrel=0x42 (nothing written over it)",
+       hex(m.call(SYMS["osd_off_rel"][0])))
     ck(kv(m.log(), "osdoff") is None, "no log was written (install never touched the card)")
 
 
@@ -327,7 +355,8 @@ def main() -> int:
     T.SYMS = T.load_syms(Path(args.readelf))
     SYMS = T.SYMS
     for need in ("osd_vis_filter", "osd_off_install", "osd_off_disarm", "osd_off_shadow",
-                 "osd_off_armed", "osd_off_slot_matches"):
+                 "osd_off_armed", "osd_off_slot_matches", "osd_off_site_word", "osd_off_rel",
+                 "stubv_blob"):
         if need not in T.SYMS:
             raise SystemExit(f"symbol {need} missing from {args.readelf}")
     print(f"payload {len(PAYLOAD):,} B  v3 baseline {len(NAVV3):,} B")

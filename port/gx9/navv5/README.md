@@ -112,15 +112,16 @@ clean+invalidate+回读；站点是别人的字节时**绝不覆盖**（`mutel=0
 | `../navv4/test_navv4_edit.py` | 406 | navv4 的 EDIT 契约，跑在**本 BIN** 上 |
 | `test_navv5_store.py` | 38 | navv4 的持久化套件（S1–S8），只把载荷路径改成 navv5 |
 | `../navv4/test_navv4_pages.py` | 263 | 6 页/28 行/121 值 + 强调色 + CJK |
-| `../navv4/test_navv4_osdoff.py` | 38 | OSDOFF O0–O4（真 builder/applier） |
-| `../novanav/test_novanav_regression.py` | 124 | novahold 三个验收套件（KEYADDR=0） |
-| **合计** | **1390** | 0 failed |
+| `../navv4/test_navv4_osdoff.py` | 43 | OSDOFF O0–O4（真 builder/applier；O3 断言 trampoline 不擦） |
+| `../navv4/test_navv4_hooksafe.py` | 57 | P0 钩子恢复契约 H1–H7（收养 / pass-through / rel=0x4x / 两次循环 / OSDOFF） |
+| `../navv4/test_navv4_novahold_regression.py` | 128 | novahold 三个验收套件（KEYADDR=0；一条 0xFF 回滚断言被 P0-1 取代） |
+| **合计** | **1456** | 0 failed |
 
 T1–T6 具体覆盖（条数为**各自断言数**，合计 136）：
 
 | 小节 | 条数 | 断言什么 |
 |---|---|---|
-| **T1** | 12 | `MUTEKEY=0` 与 navv4 **逐字节一致**：`0x384000` B 冻结帧相同、`0x400` B 显示影子块相同、navv4 写的 **80 个日志字段**值全同（唯一允许不同的是 `gxld=`：它打印镜像自己的尺寸字，208,460 vs 207,472 是构造使然）、站点 **0 次读、0 次写**、5 个 mute 字段是常量 |
+| **T1** | 12 | `MUTEKEY=0` 与 navv4 **逐字节一致**：`0x384000` B 冻结帧相同、`0x400` B 显示影子块相同、navv4 写的 **80 个日志字段**值全同（唯一允许不同的是 `gxld=`：它打印镜像自己的尺寸字，208,780 vs 207,792 是构造使然）、站点 **0 次读、0 次写**、5 个 mute 字段是常量 |
 | **T1b** | 6 | 显式写 `MUTEKEY=0`：只剩 `cfg=` +1（多解析一行），帧/影子块/其余字段仍与 navv4 相同 |
 | **T2** | 18 | `MUTEKEY=1` → 站点变成 `01 20 70 47`，邻居不动；注入 14 步键序列（NAV 移动 + SET 进 EDIT + 改值 + 确认 + BACK），与 `MUTEKEY=0` 的**选择轨迹逐步相同、每一步的帧相同、keys/redraws/navbands/edits/editbands 全同**；写审计：只有站点 4 字节被写（装 4 + 还 4 = 8 次），键字/键记录/busy latch/调用者**零写** |
 | **T3** | 21 | 4 条退出路径逐条构造：HOLD 到期、KEY_BACK、帧数耗尽、`entry()` 像素闸门回滚——每条都断言站点恢复 `30 b5 85 b0`、`mutel=1`、`mute=1`、该次交换真的 swap |
@@ -155,7 +156,7 @@ nav_store_v4.c                          #include "../navlib/nav_store.c"（sha25
 5. `check_navv5.py` 366 条
 6. `verify_mutekey_site.py` 19 条（站点证据，从本次镜像重推）
 7. 重新生成 `NOVALANG.BIN` 并要求 sha256 == navv4 的（**MUTEKEY 不加任何字符串**）
-8. `test_navv5_mutekey.py` 136 条 + navv4 的 edit/store/pages/osdoff（745 条）+ novahold 回归（124 条）
+8. `test_navv5_mutekey.py` 136 条 + navv4 的 edit/store/pages/osdoff/hooksafe（806 条）+ novahold 回归（128 条）
 9. 复制到 `out/GX9LDR_NAVV5.BIN`，写 `out/build-info.txt`，再校验一次受保护清单与 7 个 BIN
 
 ## 8. 卡片开关 / 真机建议

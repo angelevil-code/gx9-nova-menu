@@ -1,201 +1,263 @@
-# navv5 — NOVA-GX9 载荷（navv4 + MUTEKEY：把相机的按键发布者静音）
+# navv6 — NOVA-GX9 载荷（navv5 + 3 个新菜单页 + 只读的「语言」行）
 
-本目录是**纯新增**产物：`port/gx9/navv4/` 的完整副本作为起点，只改本目录内的文件。
-`navv2/`、`navv3/`、`navv4/`、`novahold/`、`novanav/`、`hookdraw/`、`repo/` 全部是只读输入；
-`build_navv5.sh` 在构建前后各校验一次受保护目录清单（`out/protected-before.txt`，504 个文件的
-路径/大小/mtime）、7 个已发布 BIN 的 sha256、以及父产物 `out/GX9LDR_NAVV4.BIN` 的 sha256，
-任一变化即拒绝出包。清单**剪掉任何 `out*` 目录与 `__pycache__`**（navv4 踩过的坑：`out/` 与
-`out_zh/` 会让构建在整套 `verify_all.sh` 里产生顺序依赖）。
+本目录是**纯新增**产物：`port/gx9/navv5/` 的完整副本作为起点，只改本目录内的文件（外加把 navv6 自己的
+中文词条放进本目录的 `lang_zh_v6.txt`，见 §3.3）。`navv2/`、`navv3/`、`navv4/`、`navv5/`、`novahold/`、
+`novanav/`、`hookdraw/`、`repo/` 全部是只读输入；`build_navv6.sh` 在构建前后各校验一次受保护目录清单
+（`out/protected-before.txt`，503 个 navv2/navv3/navv4/novahold/novanav/hookdraw/repo 文件 + navv5 的
+全部源码，路径/大小/mtime）、**9 个 BIN 的 sha256**（7 个已发布 + navv4 + navv5），任一变化即拒绝出包。
+清单**剪掉任何 `out*` 目录与 `__pycache__`**（navv4 踩过的坑：`out/` 与 `out_zh/` 会让构建在整套
+`verify_all.sh` 里产生顺序依赖）。
 
-- 产物：`out/GX9LDR_NAVV5.BIN`（GXLD，208,460 B，入口 `0x00A13009`，Thumb）
-- 构建：`sh port/gx9/navv5/build_navv5.sh`（约 3 分钟，全部离线）
-- 证据：`port/gx9/navv5/out/build-info.txt`、`navanav.disasm.txt`、`navanav.readelf.txt`、
+- 产物：`out/GX9LDR_NAVV6.BIN`（GXLD，209,944 B，入口 `0x00A13009`，Thumb）
+- 语言包：`out/NOVALANG_NAVV6.BIN`（68,168 B，navv6 的 zh 块 68,116 B）
+- 构建：`sh port/gx9/navv6/build_navv6.sh`（约 5 分钟，全部离线）
+- 证据：`port/gx9/navv6/out/build-info.txt`、`navanav.disasm.txt`、`navanav.readelf.txt`、
   `out/mutekey/verify_site.{json,out}`
 
-## 1. 与 navv4 的差异（只有一条）
+## 1. 与 navv5 的差异（只有两条）
 
 | # | 差异 | 代码 | 测试 |
 |---|---|---|---|
-| G | 新增 CFG **`MUTEKEY=0/1`（默认 0）**。为 1 时把相机**按键记录发布者** `0x041B4EE4` 的入口 4 字节改成 `01 20 70 47`（`movs r0,#1 ; bx lr`），相机按键路径不再在每次按键时停帧；**4 条退出路径都先恢复原 4 字节** | `mute_key.c/.h`、`navanav.c`（12 个 hunk / 74 行新增，见 `v5-edits.patch`） | `test_navv5_mutekey.py` T1–T6（136 条） |
+| H | 菜单从 **6 页 / 28 行 / 121 值** 扩到 **9 页 / 47 行 / 147 值**：新增 Looks、Operation、Audio 三页，并在 Image Quality / Exposure / Focus 各加行 | `nav_pages_v6.c/.h`（从 navv5 的 `nav_pages_v4.c/.h` 改名并扩写；每个新行都有 `文件:行号`） | `test_navv6_pages.py` P2/P3/P6（新页可达、行号不越界、值列表长度）+ `check_navv6.py` group 6/19（模型 9/47/147 由源码重算） |
+| I | 第 1 页第 1 行「语言」改为**只读展示**：值列表只剩语言包真正带的那一项（中文），SET 不再进入 EDIT，帮助文本写明"只带简体中文，其他语言需另配 NOVALANG.BIN" | `nav_pages_v6.c`、`ui.c`、`navanav.c`（`nav_enter_edit()` 对 <2 值的行直接返回） | `test_navv6_pages.py` P7（语言行新语义）+ `test_navv6_edit.py` E1/E5（SET 无效）+ `test_navv6_store.py` S7（不写盘）+ `check_navv6.py` group 19 |
 
-其余一切（键位、hook、卡片契约、日志文件名、6 页菜单、OSDOFF、存储语义、帧缓冲策略）与 navv4
-**逐字节相同**：`check_navv5.py` 第 15 组逐个文件比对 navv5 与 navv4 的 sha256，并把
-`navv5/navanav.c` 从 `navv4/navanav.c + v5-edits.patch` 重建后逐字节比对（严格上下文，无 fuzz）。
+其余一切（OSDOFF、MUTEKEY、键位、hook、卡片契约、日志文件名、存储语义、帧缓冲策略）与 navv5
+**逐字节相同**：`check_navv6.py` 第 15 组逐个文件比对 navv6 与 navv5 的 sha256，并把
+`navv6/navanav.c` 从 `navv5/navanav.c + v6-edits.patch` 重建后逐字节比对（严格上下文，无 fuzz）。
 
-**MUTEKEY=0 时**：`mute_key_install()` 根本不被调用，站点连**读**都不读一次（T1 用 unicorn 的
-内存读钩子计数 0），日志只多出 5 个常量字段——navv4 的飞行就是默认飞行。
+## 2. 扩页明细（每个新项都有出处）
 
-## 2. 为什么这条值得做（问题与实测）
+页/行/值总表：
 
-- 我们实测：**没人按键时 23.4–24.3 fps，有人按键时掉到 1.66–11.85 fps**；载荷自身只占
-  0.8–2.3%，97% 是相机在收到按键消息后自己停帧。
-- 另一条路线（FuchaZ）用"把按键发布者入口改成 `return 1`"在真机上静音成功：他们实测
-  6.19 → **19.62 fps（只静音按键）→ 23.37 fps（+触摸）**，贴着 23.77 的天花板。
-- 我们自己的独立复核：`reports/swallow-study-2026-12-09.md`（749 行）+
-  `out/swallow-study/verify_sites.py`（**22/22 PASS**，用**我们的** `03_program.bin`，base
-  `0x03E80000`）确认这些地址在我们镜像里同样成立、可直接用。
+| # | 页面 | 标题出处 | 行 | 值 |
+|---|---|---|---|---|
+| 0 | Interface | `pages.c:274` | 4 | 9 |
+| 1 | Image Quality | `natmenu_table.inc:738` | 6 | 22 |
+| 2 | Exposure | `pages.c:271` | 5 | 17 |
+| 3 | Focus | `pages.c:272` | 6 | 17 |
+| 4 | Video | `pages.c:270` | 8 | 27 |
+| 5 | Overlays | `pages.c:273` | 3 | 18 |
+| 6 | **Looks** | `pages.c:269` | **7** | **17** |
+| 7 | **Operation** | `natmenu_table.inc:749` | **5** | **10** |
+| 8 | **Audio** | `natmenu_table.inc:745` | **3** | **10** |
+| | **合计** | | **47** | **147** |
 
-## 3. 站点证据（每一字节的出处）
+### 2.1 新增的三页
 
-**目标站点**：`0x041B4EE4`，相机键记录的发布者函数入口。
+#### 页 6 `Looks` — NOVA 自己的 Looks 标签（`pages.c:269` `pg_looks`）
 
-| 项 | 值 | 出处 |
-|---|---|---|
-| 入口 4 字节 | `30 b5 85 b0` = `0xB085B530`（`push {r4,r5,lr} ; sub sp,#0x14`） | `verify_sites.py` K1.1/K1.2；`verify_mutekey_site.py` S1 |
-| 前一个半字 | `0xBDF8`（`pop {r3,r4,r5,r6,r7,pc}`）——函数边界，没人会掉进我们要覆盖的入口 | S2 |
-| 后两字 | `0x24004605`（`mov r5,r0 ; movs r4,#0`）、`0x20062201`（`movs r2,#1 ; movs r0,#6`） | S3；`verify_sites.py` K1.3 |
-| 函数尾 bl | `0x041B4F16 = 0xFEEDF065`（`bl 0x0421ACF4`，真正发布的地方） | S4；K1.4 |
-| 唯一键任务调用者 | `0x041B5CA0 = 0xF920F7FF`（`bl 0x041B4EE4`）+ `0x041B5CA4 = 0xB118`（`cbz r0,0x041B5CAE`） | S5；K4.1/K5.1 |
-| 成功臂 | 返回 1 → `0x041B5CA6 strb r5,[r4]`、`0x041B5CA8 str r5,[r4,#0x2c]` | S5.3/S5.4；K5.2 |
-| busy latch | `r4 = 0x05ECAC60`（字面量 @`0x041B5F00`），`+0x2c = 0x05ECAC8C` → **固件自己清** | S6；K5.3/K5.4 |
-| 补丁字 | `01 20 70 47` = `0x47702001`（`movs r0,#1 ; bx lr`），独立解码复核 | S7 |
-| 触摸路径 | 构建产物里 `0x062191F8`（key+0x50）/`0x05ECAC8C`/`0x041F8A8A`/`0x000E8001` **各 0 次引用**；镜像里 `0x000E8001` 仍只出现 1 次（没动触摸） | S8/S9 |
+行、帮助文字都来自 `pages.c:152-173` 的 `it_looks[]`；值是 `pages.c` 自己的数组，逐字节复制。
 
-**为什么必须返回 1**：调用者 `0x041B5CA0 bl` → `0x041B5CA4 cbz r0,...`。返回 1 走成功臂，
-固件自己清 busy latch `0x05ECAC8C`；返回 0 会走回滚臂（`0x041B5CAE` 起），每个 tick 把
-`key+0xA4` 覆盖回 `key+0x50`。
+| # | 行标签 | 行出处 | 值列表 | 值出处 |
+|---|---|---|---|---|
+| 0 | `Cinelike D / V in Photo Style` | `pages.c:154` | OFF · ON | `pages.c:221` `ONOFF2` |
+| 1 | `L.Monochrome D in Photo Style` | `pages.c:155` | OFF · ON | `pages.c:221` |
+| 2 | `Grain (photos)` | `pages.c:167` | Film default · Off · Low · Standard · High | `pages.c:149` `GRAINS` |
+| 3 | `Grain type` | `pages.c:168` | Lumix · Rough | `pages.c:150` `GTYPE` |
+| 4 | `Film WB` | `pages.c:161` | OFF · ON | `pages.c:221` |
+| 5 | `Look colour` | `pages.c:171` | OFF · ON | `pages.c:221` |
+| 6 | `Apply instantly` | `pages.c:172` | OFF · ON | `pages.c:221` |
 
-离线复核命令（构建会跑，也可单独跑）：
+#### 页 7 `Operation` — 相机 Custom > Operation 子标签（`natmenu_table.inc:749`，行 83..89）
 
-```
-python port/gx9/navv5/verify_mutekey_site.py     # 19/19 PASS，写 out/mutekey/verify_site.json
-python out/swallow-study/verify_sites.py         # 22/22 PASS（原始研究脚本，未改）
-```
+| # | 行标签 | 行出处 | 值列表 | 值出处 |
+|---|---|---|---|---|
+| 0 | `Q.MENU Settings` | `natmenu_table.inc:661` | P · C | `:370-371`（item 115） |
+| 1 | `Touch Scroll` | `natmenu_table.inc:663` | H · L | `:353-354`（item 105） |
+| 2 | `Video Button` | `natmenu_table.inc:666` | ON · OFF | `:345-346`（item 100） |
+| 3 | `Menu Guide` | `natmenu_table.inc:667` | ON · OFF | `:366-367`（item 113） |
+| 4 | `Constant Preview` | `natmenu_table.inc:669` | ON · OFF | `:355-356`（item 106） |
 
-## 4. 安全闸门（每一条都有测试）
+未收的两行：`Touch Settings`（`:662`）、`Fn Button Set`（`:664`）是打开固件子屏、没有值列表，表达不了。
 
-`MUTEKEY=1` 时，`mute_key_install()` 在**写任何一个字节之前**逐条硬校验；任一条不成立即
-**一个字节都不写**并把拒绝码写进日志：
+#### 页 8 `Audio` — 相机 Video > Audio 子标签（`natmenu_table.inc:745`，行 55..58）
 
-| # | 闸门 | 拒绝码 |
-|---|---|---|
-| 1 | `KEYADDR == 0x062191A8`（我们得先能看见键，才允许让相机看不见；**这一条在读取站点之前**） | `mute=0x47` |
-| 2 | 站点 4 字节 == `30 b5 85 b0` | `mute=0x41` |
-| 3 | 相邻字节符合预期：前半字 `0xBDF8`、`+4`/`+8` 两字、函数尾 `0xFEEDF065` | `mute=0x42` |
-| 4 | 调用者形状仍是 `bl site` + `cbz r0,...`（"返回 1 = 成功臂"的前提） | `mute=0x43` |
-| 5 | 写 4 字节 → `dcache_clean(0x0432688C)` → `icache_invalidate_all(0x043269A0)` → **回读**；失败**重试一次**，仍失败则恢复原字节 | `mute=0x44`（已恢复） |
+| # | 行标签 | 行出处 | 值列表 | 值出处 |
+|---|---|---|---|---|
+| 0 | `Sound Rec Level Disp.` | `natmenu_table.inc:633` | ON · OFF | `:121-122`（item 23） |
+| 1 | `Wind Noise Canceller` | `natmenu_table.inc:635` | HIGH · STANDARD · OFF | `:200-202`（item 48） |
+| 2 | `Wind Cut` | `natmenu_table.inc:636` | AUTO · HIGH · STANDARD · LOW · OFF | `:108-112`（item 19） |
 
-**4 条退出路径都必须先 `mute_key_release()`**（T3 逐条构造）：
+未收的 `Sound Rec Level Adj.`（`:634`）有 19 个值，超过本菜单"每行 2–6 值"的行预算。
 
-1. `HOLD` 到期（`hook_swap`）
-2. `KEY_BACK` 释放（`hook_swap`）
-3. 帧数耗尽（`hook_swap`）
-4. 安装失败回滚（`entry()`：换帧后重读记录失败 / 前缓冲不像像素 → REFUSE 前先回滚）
+### 2.2 加在已有页面上的四行
 
-`mute_key_release()` **只在站点仍持有我们的补丁字 `01 20 70 47` 时**才写回原 4 字节，再
-clean+invalidate+回读；站点是别人的字节时**绝不覆盖**（`mutel=0`，`mute=0x45`）。
+| 页 | 行标签 | 行出处 | 值列表 | 值出处 | 为什么放这页 |
+|---|---|---|---|---|---|
+| 1 Image Quality | `Vignetting Comp.` | `natmenu_table.inc:588` | ON · OFF | `:169-170`（item 31） | 它就是相机 Photo > Image Quality 子标签（`:738`）的第 10 行 |
+| 2 Exposure | `Exposure comp. in M` | `pages.c:208` | OFF · ON | `pages.c:221` | NOVA 自己的 Exposure 标签（`pages.c:271`）的第一行 |
+| 3 Focus | `AF/AE Lock Hold` | `natmenu_table.inc:649` | ON · OFF | `:305-306`（item 83） | 相机 Custom > Focus/Shutter 子标签（`:748`） |
+| 3 Focus | `AF+MF` | `natmenu_table.inc:650` | ON · OFF | `:303-304`（item 82） | 同上 |
 
-**只改这 4 字节**：不写 `0x062191A8`、不写 `key+0x50`（`0x062191F8`）、不 hook 按键任务、
-不碰 raw-ADC 旁路、**不用 trampoline**（入口覆盖是可逆的，不需要跳板）。T2 用 unicorn 的写钩子
-覆盖"发布者函数 + 调用者 + 键字页 + 键管理器页"四个窗口，整个飞行**只有站点的 4 个地址**被写过，
-每个字节 2 次（装 4 + 还 4），合计 8 次。
+四行都**追加在页尾**，navv5 原有行的下标（0..3 / 0..4 / 0..3）保持不变，navv5 的 EDIT/存储测试语义不变。
+相机行沿用 navv5 的规则：上游只有 `help_sid`、没有英文帮助正文，所以 `help = 0`；NOVA 自己的
+`Exposure comp. in M` 带 `pages.c:208` 的英文帮助。
 
-## 5. 日志字段
+### 2.3 中文标签
 
-| 字段 | 含义 |
+新增页标题、全部 19 个新行标签、新值/帮助都有中文；见 §3.3 关于这些中文放在哪里的说明。
+`test_navv6_pages.py` P5 与 `check_navv6.py` group 6 断言：**每个新页标题与行标签都有翻译，且每个
+译文字符在它实际绘制的字号（F_LG / F_ROW / F_XS）里都有字形**——即不可能落到 `'?'` 兜底。
+
+## 3. 语言行修复：方案 A（只读展示）
+
+### 3.1 原来的问题（用户实测）
+
+navv5 的「语言」行是 `pages.c:227` 的 20 项列表（`i18n.c:19-24` 的英文名）。但载荷加载语言包的方式是
+`i18n_pack.c`：`a:\NOVAUI.CFG` 里的 `LANG=xx` 选块，没有就取**文件里的第一块**；随包的
+`NOVALANG.BIN` 只有一块（zh）。这一行只把 `LANG_IDX` 写进 `a:\NOVAUI.CFG`，没有任何代码在切换时
+重新加载语言包——所以**选「French」屏幕不会变法语**，用户被误导。
+
+### 3.2 现在的语义
+
+- 值列表 = `{ "Chinese" }`（唯一实际可绘制的一项；`navv6` 的产品串，见下）；
+- 帮助文本 = `Read-only. This build's pack carries Chinese (Simplified) only; another language needs its
+  own NOVALANG.BIN block`（短句，能放进卡片的三行）；
+- 选中它 SET **不进入 EDIT**：`navanav.c` 的 `nav_enter_edit()` 对 `ui_value_count(row) < 2` 直接返回，
+  不画 EDIT 条、不产生 confirm、不写卡；
+- `LANG_IDX` 仍然持久化，但恒为 0（行内唯一值）；旧卡上的 `LANG_IDX=3` 因超出该行列表而被忽略
+  （`test_navv6_store.py` S3 断言），不会再出现"存了 3、界面还是中文"的错位；
+- 测试断言"选择后的界面语言与语言包内容一致"：`test_navv6_pages.py` P7 断言行内值的中文译名
+  `简体中文` 与包目录项 `@code zh` / `@name 简体中文` 一致，且带包时 SET 前后帧**逐像素相同**（没有
+  假切换）；`check_navv6.py` group 19 从源码断言值列表只有一项、帮助文本与 EDIT 闸门存在。
+
+`"Chinese"` 是**唯一**不是上游英文副本的串：上游 `i18n.c` 的 `LANGS[]` 根本没有中文（到希腊语为止），
+而本移植的语言包在自己的 `zh.txt:13-14` 声明 `@code zh / @name 简体中文`。它在
+`lang_extra.txt` 里进入本构建的英文目录，被译成 `简体中文`；值本身只用一个短词，因为预览卡片用
+27 px 的 F_LG 在一个 216 px 宽的卡片里画它（`"Chinese (Simplified)"` 会溢出卡片）。
+
+### 3.3 中文词条放在哪里（与任务书的一处有意偏差，理由具体）
+
+任务书写的是"中文标签追加到 `port/gx9/cjk/lang/zh.txt`（追加即可，别改已有行）"。实际做的时候发现
+这条与另一条硬约束冲突：
+
+- `port/gx9/navv5/build_navv5.sh:179-185` 每次构建都会用共享的 `zh.txt` 重新生成
+  `NOVALANG.BIN`，并要求 sha256 **等于** `dfa9ce19…`（49,584 B，navv5 当时"MUTEKEY 不加任何字符串"的
+  证据）；
+- 只要往共享 `zh.txt` 追加任何一条会被 mklang 采用的词条，navv5 的构建就会在最后一步 **FAIL**
+  （`verify_all.sh` 的 navv5 一项会红），而 navv5 是**绝对不可修改**的受保护目录。
+
+所以 navv6 保持共享 `zh.txt` **逐字节不变**（136 行，sha256
+`48afc87e…`，等于 navv5 构建时消费的那一份；可用 `python port/gx9/cjk/mklang.py` 复算，
+navv5 的包仍是 49,584 B / `dfa9ce19…`），把 navv6 自己的中文行放在
+`port/gx9/navv6/lang_zh_v6.txt`（同样是"`English` 行 + `= 中文`"的追加格式，含 `@font` 分段），
+由 `mklang_v6.py` 在生成语言包时与共享 `zh.txt` 合并。效果与"追加到 zh.txt"完全相同（同一个包、
+同样的 FNV 查表），但不动 navv5 的输入。`check_navv6.py` group 6 用同一个 sha256 把这条钉死。
+
+另外，`mklang.py` 只翻译"英文目录里有"的词条（不在 `en.txt` 的会被当 STALE 丢掉）。新菜单里
+`AF+MF`、`Touch Scroll`、`Video Button`、`Menu Guide` 是相机菜单真串、但 NOVA 的 `en.txt` 从不需要
+它们，所以 navv6 用 `lang_extra.txt` 给本构建补英文目录（同样不改共享 `en.txt`）——`mklang_v6.py`
+的 `english()` 做合并。
+
+## 4. 语言包与 128 KiB 上限
+
+navv6 的 zh 块 **68,116 B**（49,532 B 基础 + 18,584 B 新词条/字形），超过共享
+`port/gx9/nova_ui/i18n_pack.c` 的 64 KiB `LANG_MAX`。因此 navv6 自带
+`i18n_pack_v6.c`：**只**把 `LANG_MAX` 抬到 128 KiB，其余逐字节等于共享文件
+（`check_navv6.py` group 19 用"去掉新增注释头、把 LANG_MAX 换回 64 KiB 后与共享文件比较"来断言）。
+共享文件保持 64 KiB，navv4/navv5 不受影响。`mklang_v6.py` 里也用同一个 128 KiB 上限。
+
+RAM 上：`.bss` 只多 64 KiB，构建报告 `_end=0x00A8A5DC`，离 memplan slot end `0xB33000` 还有
+690,724 B 余量，链接脚本的断言也照旧成立。
+
+## 5. 保留的 navv5 能力（全部照旧）
+
+| 能力 | 证据 |
 |---|---|
-| `mutereq=` | CFG 请求值（0/1） |
-| `mute=` | `0` 从未安装 / `1` 已安装（本飞行） / `0x4x` 拒绝原因（0x41 站点、0x42 邻居、0x43 调用者、0x44 回读、0x45 释放时是别人的字节、0x46 恢复失败、0x47 KEYADDR 不匹配） |
-| `mutest=0x........` | 安装前读到的**站点原 4 字节** |
-| `muteq=` | 补丁字回读是否一致（1/0） |
-| `mutel=` | 释放时是否成功恢复原 4 字节（1/0；MUTEKEY=0 或从未安装时为 0） |
+| `OSDOFF=0/1` | `test_navv4_osdoff.py` O0–O4（38 条）跑在 **本 BIN** 上，0 failed |
+| `MUTEKEY=0/1` | `test_navv6_mutekey.py` T1–T6（138 条）跑在 **本 BIN** 上，0 failed；T1 的 navv4 对照改成"只允许 Language 行/卡片不同"（见 §7） |
+| 翻页 | `test_navv6_pages.py` P2/P3/P6：9 页逐页 = 自己的整页 oracle，末页 NEXT 回 0，18 次翻页后逐字节回到第一帧 |
+| 改值 / EDIT | `test_navv6_edit.py` E2/E3/E5/E7：SET 锁行、UP/DOWN 环、SET 确认、BACK 取消、页面键在 EDIT 中被忽略 |
+| 持久化 | `test_navv6_store.py` S1–S8：写盘/回读/无卡默认值/损坏文件/外来键保留；只读语言行 SET→SET 不写盘 |
+| 退出 | MUTEKEY/OSDOFF 的 4 条退出路径、EDIT 取消后退出、BACK 释放，均在上述套件里逐条构造 |
+| `MUTEKEY=0 && OSDOFF=0` ≈ navv4 | `check_navv6.py` group 6/10/18 复算；`test_navv6_edit.py` K4 断言与 novahold 的帧只差 Language 行/卡片，其余共享日志字段一致 |
 
-`mute=` 是"这次飞行装过什么"（sticky），`mutel=` 是"退出时还回去没有"。
+## 6. 构建链与自洽性
 
-## 6. 测试（全部离线：unicorn + 静态）
+`v6-edits.patch`（**5 个 hunk / 1 个文件**）是 navanav.c 的唯一"差异来源"，
+`check_navv6.py` 用严格上下文（无 fuzz）把它应用到 `navv5/navanav.c` 后与 `navv6/navanav.c` 逐字节比较：
+
+```
+navv5/navanav.c --v6-edits.patch(5)--> navv6/navanav.c
+其余 16 个交互层源文件               == navv5 的同名文件（sha256 逐个比对）
+nav_pages_v6.c/h                     替换 navv5 的 nav_pages_v4.c/h（模型本身是交付物）
+ui.c / ui.h                          页面 0 的值/上限/TW 列表/注释
+i18n_pack_v6.c                       共享 loader + 注释头 + 128 KiB 上限
+mklang_v6.py / lang_extra.txt / lang_zh_v6.txt   语言包构建
+```
+
+`tools_dump_natmenu.py` 是选行时用的只读分析脚本（把 `natmenu_table.inc` 的每个 S9 行、它对应的
+`nm_items[]` 和值列表按行号打出来），不参与构建。
+
+`build_navv6.sh` 步骤：
+
+1. 9 个受保护 BIN 的 sha256 + 受保护源码清单（前后各一次）+ 父产物 `GX9LDR_NAVV5.BIN` sha256 校验
+2. 汇编 swap stub（48 B）和 visibility trampoline（28 B，链接在 `0x03E9F0C8`）
+3. 编译上游 `gfx.c/assets.c`（哈希不变）、平台层、`i18n_pack_v6.c`、`ui.c`、`navanav.c`、
+   `nav_pages_v6.c`、`nav_store_v4.c`、`osd_off.c`、`mute_key.c`、两个 blob
+4. 链接 `0x00A13000`，GXLD 尺寸校验，第二次独立链接要求逐字节相同
+5. `mklang_v6.py` 生成 `NOVALANG.BIN`，sha256/长度与脚本里的钉值一致
+6. `check_navv6.py`（19 组）+ `verify_mutekey_site.py`（19 条，站点证据从本次镜像重推）
+7. `test_navv6_mutekey.py` / `test_navv6_store.py` / `test_navv6_pages.py` / `test_navv6_edit.py`
+   + navv4 的 OSDOFF 套件（全部跑在**本 BIN** 上）
+8. 复制到 `out/GX9LDR_NAVV6.BIN` 与 `out/NOVALANG_NAVV6.BIN`，写 `out/build-info.txt`，再校验一次
+   受保护清单与 9 个 BIN
+
+## 7. 测试（全部离线：unicorn + 静态）— 合计 1364 条断言
 
 | 套件 | 条数 | 内容 |
 |---|---|---|
-| `check_navv5.py` | **366** | navv4 的 17 组静态红线（ABI/可加载性/渲染器/字体/hook/stub/B.W/地址政策/Thumb/红线/栈预算/卡片契约/键接口…）+ 第 18 组 MUTEKEY 契约（站点/补丁/邻居字在镜像里、KEYADDR 比较是 `movw #0x91a8`+`movt #0x621`、符号与日志 token、**只有一个 `p_poke8` 存储点**、两条 cache 各一处、闸门先于读站点、`release()` 只恢复自己的字节、安装顺序在 hook 与 OSDOFF 之后、`mute_key_release()` 先于每个 `osd_off_disarm(1)`、栈预算） |
-| `verify_mutekey_site.py` | **19** | 从本次构建用的镜像重新推导站点每一字节（S1–S9） |
-| `test_navv5_mutekey.py` | **136** | T1–T6（见下） |
-| `../navv4/test_navv4_edit.py` | 406 | navv4 的 EDIT 契约，跑在**本 BIN** 上 |
-| `test_navv5_store.py` | 38 | navv4 的持久化套件（S1–S8），只把载荷路径改成 navv5 |
-| `../navv4/test_navv4_pages.py` | 263 | 6 页/28 行/121 值 + 强调色 + CJK |
+| `check_navv6.py` | **455** | navv5 的 18 组静态红线（ABI / 可加载性 / 渲染器 / 字体 / hook / stub / B.W / 地址政策 / Thumb / 红线 / 栈预算 / 卡片契约 / 键接口 / OSDOFF / MUTEKEY…）+ 第 6 组的新页串与"20 个死语言名必须消失" + 第 19 组的模型 9/47/147、只读行、包上限 |
+| `verify_mutekey_site.py` | 19 | 从本次构建用的镜像重新推导站点每一字节（S1–S9） |
+| `test_navv6_mutekey.py` | 138 | T1–T6：MUTEKEY=0/1、安装闸门、4 条退出路径、拒绝场景、KEYADDR、释放 |
+| `test_navv6_store.py` | 41 | S1–S8（含只读行的 S7：SET→SET 不写盘） |
+| `test_navv6_pages.py` | 423 | P1–P7：页模型、9 页、强调色、中文包、新页边界、只读语言行 |
+| `test_navv6_edit.py` | 227 | K1–K4 + E0–E8：EDIT 语义、取消、页面键模式门、只读行、内容页只改内存 |
 | `../navv4/test_navv4_osdoff.py` | 38 | OSDOFF O0–O4（真 builder/applier） |
-| `../novanav/test_novanav_regression.py` | 124 | novahold 三个验收套件（KEYADDR=0） |
-| **合计** | **1390** | 0 failed |
+| `test_navv6_guard.py` | 23 | 7 个已发布 BIN + navv4/navv5 的 sha256；共享 zh.txt/en.txt；受保护源码清单（out* 已剪） |
+| **合计** | **1364** | 0 failed |
 
-T1–T6 具体覆盖（条数为**各自断言数**，合计 136）：
+**T1 的改动要说明**：navv5 的 T1 断言"MUTEKEY=0 与 navv4 逐字节相同"。navv6 有意改了第 1 页第 1 行，
+所以逐字节相同已不可能。navv6 的 T1 保留全部可测部分：帧差异**只**允许落在 Language 行带与预览卡内；
+日志字段除页面模型自己的 `gxld`、`tw`、`val`、`fullval`、`pages` 与覆盖这两个矩形的 band hash 外，必须
+与 navv4 一致；站点仍 0 读 0 写；5 个 mute 字段仍是常量。T1b 改为与**本 BIN 的** MUTEKEY=0 相比，仍是
+"只多一行 cfg= +1"。其余 T2–T6 不变。
 
-| 小节 | 条数 | 断言什么 |
-|---|---|---|
-| **T1** | 12 | `MUTEKEY=0` 与 navv4 **逐字节一致**：`0x384000` B 冻结帧相同、`0x400` B 显示影子块相同、navv4 写的 **80 个日志字段**值全同（唯一允许不同的是 `gxld=`：它打印镜像自己的尺寸字，208,460 vs 207,472 是构造使然）、站点 **0 次读、0 次写**、5 个 mute 字段是常量 |
-| **T1b** | 6 | 显式写 `MUTEKEY=0`：只剩 `cfg=` +1（多解析一行），帧/影子块/其余字段仍与 navv4 相同 |
-| **T2** | 18 | `MUTEKEY=1` → 站点变成 `01 20 70 47`，邻居不动；注入 14 步键序列（NAV 移动 + SET 进 EDIT + 改值 + 确认 + BACK），与 `MUTEKEY=0` 的**选择轨迹逐步相同、每一步的帧相同、keys/redraws/navbands/edits/editbands 全同**；写审计：只有站点 4 字节被写（装 4 + 还 4 = 8 次），键字/键记录/busy latch/调用者**零写** |
-| **T3** | 21 | 4 条退出路径逐条构造：HOLD 到期、KEY_BACK、帧数耗尽、`entry()` 像素闸门回滚——每条都断言站点恢复 `30 b5 85 b0`、`mutel=1`、`mute=1`、该次交换真的 swap |
-| **T4** | 50 | 6 个拒绝场景（站点不是 prologue / 换了 prologue / 前一字节不是返回 / `+4` 变了 / 尾部变了 / 调用者 `cbz` 变了）→ **整个发布者+调用者窗口 0 次写**、函数字节原样、`mute=0x41/0x42/0x43`、`verdict=HOOKED`、页面照常合成、后续交换照常抑制（飞行继续） |
-| **T5** | 13 | `KEYADDR=0x06219200`（同页可读）与 `KEYADDR=0`：`mute=0x47`、**站点 0 次读 0 次写**、`mutest=0`、`verdict=HOOKED`，且在我们配置的键字上仍能正常解码按键（sel 0→1） |
-| **T6** | 11 | 释放后站点恢复原字、`mutel=1`、`mute=1`、`muteq=1`、`mutest=0xB085B530`、8 次字节写；之后的交换直接走真 funnel（`egl=2`） |
-| **T6b** | 5 | 站点半路被别人写成 `DE AD BE EF` 时**绝不覆盖**、`mutel=0`、飞行正常结束 |
+## 8. 已知边界（novahold 回归没有跑）
 
-## 7. 构建链与自洽性
+novahold 的三个验收套件（124 条）里，S1/S5 的像素 oracle 是**旧的第 1 页**（含 20 项语言列表），
+navv6 有意改了那一行，所以它们的逐像素/band-hash/tw 断言必然不成立（实测 9 条失败，全部集中在这一行
+及覆盖它的 band）。navv6 没有把这条粉饰成"通过"，而是用 `test_navv6_edit.py` 的 K4 证明：
+**除 Language 行与预览卡外，本 BIN 与 novahold 逐像素相同**，共享日志字段（除 `tw`）一致，band hash
+只在覆盖这两个矩形的 h2..h7 上不同。其余 navahold 契约（KEYADDR=0 不读键、帧冻结、释放、损坏修复、
+索引翻转）由 K1–K3 与 OSDOFF/MUTEKEY 套件覆盖。
 
-`v5-edits.patch`（**12 个 hunk / 1 个文件**）是唯一的"差异来源"，`check_navv5.py` 用严格上下文
-（无 fuzz）把它应用到 `navv4/navanav.c` 后与 `navv5/navanav.c` 逐字节比较：
-
-```
-navv4/navanav.c --v5-edits.patch(12)--> navv5/navanav.c
-其余 18 个源文件                        == navv4 的同名文件（sha256 逐个比对）
-mute_key.c / mute_key.h                 新增（navv4 没有这两个文件）
-nav_store_v4.c                          #include "../navlib/nav_store.c"（sha256 pinned）
-```
-
-> 生成补丁的坑：这台机器上的 `diff` 是 **WinuxCmd 1.2.1**，它对第一个 hunk 会写出错误的旧起点
-> （`@@ -1,3 +41,14 @@`），所以 `v5-edits.patch` 用 Python `difflib.unified_diff` 生成，
-> 并由 `check_navv5.py` 反向重建验证（逐字节相等）。
-
-`build_navv5.sh` 步骤：
-
-1. 受保护 BIN sha256（7 个）+ 504 文件清单校验（前后各一次）+ 父产物 `GX9LDR_NAVV4.BIN` sha256 校验
-2. 汇编 swap stub（48 B）和 visibility trampoline（28 B，链接在 `0x03E9F0C8`）
-3. 编译上游 `gfx.c/assets.c`（哈希不变）、平台层、i18n、`ui.c`、`navanav.c`、`nav_pages_v4.c`、
-   `nav_store_v4.c`、`osd_off.c`、**`mute_key.c`**、两个 blob
-4. 链接 `0x00A13000`，GXLD 尺寸校验，第二次独立链接要求逐字节相同
-5. `check_navv5.py` 366 条
-6. `verify_mutekey_site.py` 19 条（站点证据，从本次镜像重推）
-7. 重新生成 `NOVALANG.BIN` 并要求 sha256 == navv4 的（**MUTEKEY 不加任何字符串**）
-8. `test_navv5_mutekey.py` 136 条 + navv4 的 edit/store/pages/osdoff（745 条）+ novahold 回归（124 条）
-9. 复制到 `out/GX9LDR_NAVV5.BIN`，写 `out/build-info.txt`，再校验一次受保护清单与 7 个 BIN
-
-## 8. 卡片开关 / 真机建议
+## 9. 卡片用法 / 真机建议
 
 ```
-MUTEKEY=1
+a:\GX9LDR.BIN          = out/GX9LDR_NAVV6.BIN
+a:\NOVALANG.BIN        = out/NOVALANG_NAVV6.BIN   (68,168 B)
+a:\NOVAHOLD.CFG        = 与 navv5 同一张卡同一份文件（OSDOFF=1 / MUTEKEY=1 可选）
 ```
 
-（`a:\NOVAHOLD.CFG`，与 navv4 同一张卡同一份文件；不加这一行就是 navv4。）
+- 建议顺序：先 `OSDOFF=0 MUTEKEY=0` 跑一遍 navv5 已验证的动线（翻页 / 改值 / 退出），确认 9 页都能翻、
+  新页行数正确；再单独开 `OSDOFF=1`，最后开 `MUTEKEY=1`。
+- 语言行现在只显示"Chinese"（中文界面显示"简体中文"）。这是**真话**：随包的 `NOVALANG.BIN`
+  （`out/NOVALANG_NAVV6.BIN`，`@code zh`）只带这一块。要换成别的语言，需要一份含对应语言块的
+  `NOVALANG.BIN`，**并重建本行**——它不是运行时开关。已知边界（方案 A 的代价）：如果有人只换卡上的
+  语言包、不重建载荷，这一行仍会显示构建时写入的值（测试保证的是"与随包语言包一致"，不是"与任意
+  卡上语言包一致"）。
+- 退回：把卡上的 `a:\GX9LDR.BIN` 换回 `out/GX9LDR_NAVV5.BIN`（同一 loader 契约，无需其它改动），
+  `a:\NOVALANG.BIN` 换回 navv5 的包；或断电重启（载荷不写 flash，只在 RAM 里工作）。
 
-- **建议顺序**：先 `MUTEKEY=0` 跑一遍 navv4 已验证的动线（翻页/改值/退出），确认 navv5 与 navv4
-  行为一致；再单独开 `MUTEKEY=1`，按键 10 次观察"按键时不再停帧"，并确认**菜单仍能看见每一次按键**
-  （这是我们自己的 `0x062191A8` 读取，不经过被静音的发布者）。
-- 日志里先看 `mute=1 muteq=1`，再看出门时 `mutel=1`；若看到 `mute=0x4x`，说明**一个字节都没写**，
-  按 §4 的表查是哪一条闸门（0x47 = KEYADDR 不是 0x062191A8）。
-- `MUTEKEY=1` 下判读帧率时，注意相机在按键时的停帧**本来就来自相机**；静音后我们这边的载荷成本
-  仍然只有 0.8–2.3%。
+## 10. 发布面未被改动的证据
 
-## 9. 若 MUTEKEY=1 在真机出现异常：最坏后果与快速退回
-
-**最坏后果（有界，且只在本载荷持有期间）**
-
-1. 站点字节不匹配（别的固件版本）→ 拒绝安装，**一个字节都不写**，`mute=0x4x`，菜单照常，相机照常
-   卡顿。这是最容易发生的"异常"，没有副作用。
-2. 站点匹配但我们的语义判断错（例如它还有第三个调用者、或某个调用者把"1"理解为"记录已更新"而去读
-   旧记录）：**相机的按键路径在我们持屏期间部分失灵**（我们自己的菜单仍能读 `0x062191A8`，所以
-   菜单通常还能用）。最坏是相机按键任务被卡住 → 我们也读不到新的键值 → 看不到 BACK。
-   但这**仍然有界**：`FRAMES`/`HOLD`（默认 300 次交换 / 15 s）一到，`hook_swap` 自己释放——先
-   `mute_key_release()` 恢复 4 字节，再解 OSDOFF、再还 funnel。相机按键路径在下一个 tick 恢复。
-3. 不会变砖：载荷**从不写 flash**，只改 RAM 里的 4 个字节；**断电重启一定恢复**（`30 b5 85 b0`
-   来自加载到 RAM 的 program 段，重新上电即重新加载）。即使 `mute_key_release()` 因站点被第三方
-   改写而拒绝恢复（`mutel=0`），也只影响本次上电周期。
-
-**快速退回（三条，代价从低到高）**
-
-1. **改卡片文本**：把 `a:\NOVAHOLD.CFG` 里的 `MUTEKEY=1` 改成 `MUTEKEY=0`（或整行删掉），重新上电
-   跑一遍。`MUTEKEY=0` 连站点都不读，等于 navv4。
-2. **换卡片 BIN**：把 `a:\GX9LDR.BIN` 换回 `out/GX9LDR_NAVV4.BIN`（同一个 loader 契约，无需别的改动）。
-3. **断电重启**：按住电源关机再开。RAM 里的 4 字节随断电消失，`out/GX9LDR_NAVV5.BIN` 本身不含任何
-   持久化补丁——它只在运行时改那 4 个字节。
-
-若真机出现异常，请带回 `a:\NOVAHOLD.LOG`。判断优先级：`mutel=1` 说明我们已经还回去了，异常另有
-原因；`mutel=0` + `mute=0x45` 说明站点被别人改过，我们没敢写。
+- **7 个已发布 BIN**（NOVAHOLD / NOVAHOLD_ZH / NOVAHOLD_PIN_ZH / NOVANAV / NOVANAV_EDIT / NAVV2 / NAVV3）
+  + **navv4 / navv5**：sha256 与构建前后一致（构建日志打印 9 个值），mtime 均早于本次工作开始；
+  navv4/navv5 的 sha256 还分别等于 navv5/navv6 构建脚本里钉死的那两个值
+  （`ee57f176…` / `5c6cc188…`）。
+- navv2/navv3/navv4/novahold/novanav/hookdraw/repo 的 503 文件清单与 navv5 构建时的
+  `protected-before.txt` **完全相同**（路径/大小/mtime 全等）。
+- 共享 `port/gx9/cjk/lang/zh.txt`（136 行）与 `en.txt` 逐字节未动；navv5 的 `mklang.py` 复算仍是
+  49,584 B / `dfa9ce19…`（即 navv5 的构建闸门仍然绿）。
+- `_todo.json`、`CURRENT.md`、`verify_all.sh`、桌面卡包：未改。

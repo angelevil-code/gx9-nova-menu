@@ -185,6 +185,12 @@ LANG_MAX_V6 = 128 * 1024
 # the pack navv6 ships (build_navv6.sh pins the sha256 after generating it; group 19 re-checks the
 # block bound from the file itself when --pack is given)
 PACK_NAME = "NOVALANG.BIN"
+# The shared Chinese catalogue is an INPUT of the protected navv5 build (build_navv5.sh:182 pins the
+# pack it generates from it).  navv6 must NOT append to it; its own lines live in lang_zh_v6.txt and
+# mklang_v6.py merges them at pack time.  These two hashes pin that arrangement.
+ZH_TXT_SHA = "48afc87e7b099d240b2d2d379501e237ed9c9224909569c2fd20f4294386bc8b"
+ZH_TXT_LINES = 136
+EN_TXT_SHA = "d65e843d7ea5446c3cb9fa9e14ea6c9124a66eff31dc254f13ceea93a016e711"
 # navv4's new store wrapper must include the base module, not fork it.  This is the sha256 of
 # port/gx9/navlib/nav_store.c, i.e. the exact bytes nav_store_v4.c pulls in.
 NAV_STORE_C_SHA = "16c274304407fbbcf74cabfdab81aa9277c033e380381b9936af4a5cf01c9d37"
@@ -592,12 +598,23 @@ def main() -> int:
     en = set((ROOT / "port" / "gx9" / "cjk" / "lang" / "en.txt").read_text(
         encoding="utf-8").splitlines())
     extra = set((HERE / "lang_extra.txt").read_text(encoding="utf-8").splitlines())
-    zht = (ROOT / "port" / "gx9" / "cjk" / "lang" / "zh.txt").read_text(encoding="utf-8")
+    zh_shared = ROOT / "port" / "gx9" / "cjk" / "lang" / "zh.txt"
+    zht = zh_shared.read_text(encoding="utf-8") + "\n" + (HERE / "lang_zh_v6.txt").read_text(
+        encoding="utf-8")
     for raw_key in CJK_KEYS_V4 + CJK_KEYS_V6:
         key = raw_key.decode("latin-1")
         ck(key in en or key in extra, f"CJK: {key!r} is in the build's English catalogue")
         ck(re.search(r"(?m)^" + re.escape(key) + r"\n= .+$", zht) is not None,
-           f"CJK: {key!r} has a translation in zh.txt")
+           f"CJK: {key!r} has a translation in zh.txt + lang_zh_v6.txt")
+    # the shared catalogue is exactly what the protected navv5 build consumed: navv6 adds its lines
+    # in lang_zh_v6.txt, never by editing this file
+    ck(sha256(zh_shared) == ZH_TXT_SHA,
+       "port/gx9/cjk/lang/zh.txt is byte-identical to what navv5's build pinned", sha256(zh_shared)[:12])
+    ck(len(zh_shared.read_text(encoding="utf-8").splitlines()) == ZH_TXT_LINES,
+       "the shared zh.txt still has its 136 lines (no append, no edit)", str(ZH_TXT_LINES))
+    ck(sha256(ROOT / "port" / "gx9" / "cjk" / "lang" / "en.txt") == EN_TXT_SHA,
+       "the shared en.txt is untouched", EN_TXT_SHA[:12])
+    ck((HERE / "lang_zh_v6.txt").exists(), "navv6's own Chinese catalogue exists")
 
     # ---- 7. hook contract -------------------------------------------------
     group("7. hook contract in the image")
@@ -863,7 +880,8 @@ def main() -> int:
     ck(not (HERE / "nav_pages_v4.c").exists() and not (HERE / "nav_pages_v4.h").exists(),
        "the navv5 page-model filenames are gone (no stale copy)")
     for f in ("nav_pages_v6.c", "nav_pages_v6.h", "i18n_pack_v6.c", "mklang_v6.py",
-              "lang_extra.txt", "check_navv6.py", "build_navv6.sh", "v6-edits.patch"):
+              "lang_extra.txt", "lang_zh_v6.txt", "check_navv6.py", "build_navv6.sh",
+              "v6-edits.patch", "test_navv6_guard.py"):
         ck((HERE / f).exists(), f"{f} is present (new or renamed in navv6)")
     ck((HERE / "ui.h").read_text(encoding="utf-8") != (V5DIR / "ui.h").read_text(encoding="utf-8"),
        "ui.h documents the nine-page model (comments changed, no code)")
@@ -1040,8 +1058,36 @@ def main() -> int:
     print(f"\n[info] size={len(raw)} B  _end=0x{end:X}  bss={bss} B  "
           f"margin_to_slot_end={SLOT_END - end} B")
     # ---- 19. the read-only Language row and the pack that backs it -----------------
-    group("19. read-only Language row (one value, pack truth, no EDIT path)")
+    group("19. the model's size and the read-only Language row (one value, pack truth, no EDIT path)")
     model = (HERE / "nav_pages_v6.c").read_text(encoding="utf-8")
+    # the model's size, re-derived from the source: 9 pages / 47 rows / 147 values.  The row tables
+    # refer to their value arrays with NA(V_*), so the totals cannot drift silently.
+    arrays = {}
+    for am in re.finditer(r"static const char \*const (V_\w+)\[\] = \{(.*?)\};", model, re.S):
+        arrays[am.group(1)] = len(re.findall(r'"(?:[^"\\]|\\.)*"', am.group(2)))
+    rows_n = vals_n = 0
+    per_table = {}
+    for rm in re.finditer(r"static const nav_row (R_\w+)\[\] = \{(.*?)\n\};", model, re.S):
+        names = re.findall(r"NA\((V_\w+)\)", rm.group(2))
+        rows_n += len(names)
+        vals_n += sum(arrays.get(n, 0) for n in names)
+        per_table[rm.group(1)] = sum(arrays.get(n, 0) for n in names)
+    # per-page value-list lengths, against the number this README/build-info reports
+    WANT_VALUES = {"R_IFACE": 9, "R_IQ": 22, "R_EXPO": 17, "R_FOCUS": 17, "R_VIDEO": 27,
+                   "R_OVER": 18, "R_LOOKS": 17, "R_OPERATION": 10, "R_AUDIO": 10}
+    for table, n in WANT_VALUES.items():
+        ck(per_table.get(table) == n,
+           f"{table} has {n} values (sum of its NA(V_*) lists)", str(per_table.get(table)))
+    model_hdr = (HERE / "nav_pages_v6.h").read_text(encoding="utf-8")
+    ck("#define NAV_MAX_PAGES 9" in model_hdr, "nav_pages_v6.h declares NAV_MAX_PAGES 9",
+       "9 pages")
+    ck(rows_n == 47, "the row tables hold 47 rows", str(rows_n))
+    ck(vals_n == 147, "their value lists hold 147 values", str(vals_n))
+    info = re.search(r"static const nav_page_info INFO\[\] = \{(.*?)\};", model, re.S)
+    pages = re.findall(r'\{ "([^"]+)", (\d+) \}', info.group(1)) if info else []
+    ck(len(pages) == 9 and sum(int(n) for _, n in pages) == 47,
+       "INFO matches: 9 pages whose row counts sum to 47",
+       str([(t, n) for t, n in pages]))
     m = re.search(r"static const char \*const V_LANG1\[\] = \{(.*?)\};", model, re.S)
     ck(m is not None and m.group(1).strip() == '"Chinese"',
        "V_LANG1 holds exactly the one language the pack carries",
