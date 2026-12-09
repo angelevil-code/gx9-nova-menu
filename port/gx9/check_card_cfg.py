@@ -19,14 +19,17 @@ RANGES = {
     # navv2/navv3 键
     "HOOK": (0, 1), "FRAMES": (1, 6000), "HOLD": (0, 60000), "SETTLE": (0, 60000),
     "WAIT": (0, 60000), "PROBE": (0, 1), "DRAW": (0, 1), "INTACT": (0, 1),
-    "REPAIR": (0, 1), "RERENDER": (0, 1), "PAGE": (0, 5), "SEL": (0, 15),
+    "REPAIR": (0, 1), "RERENDER": (0, 1), "PAGE": (0, 8), "SEL": (0, 15),
     "KEYADDR": (0, 0xFFFFFFFF), "KEY_UP": (0, 0xFFFFFFFF), "KEY_DOWN": (0, 0xFFFFFFFF),
     "KEY_SET": (0, 0xFFFFFFFF), "KEY_BACK": (0, 0xFFFFFFFF), "KEY_AFAE": (0, 0xFFFFFFFF),
     "KEY_PREV": (0, 0xFFFFFFFF), "KEY_NEXT": (0, 0xFFFFFFFF),
     # navv4 新增
     "OSDOFF": (0, 1), "MUTEKEY": (0, 2),
+    # navv7+ 新增：SMP 广播开关 / 选择性静音的位掩码（navv9 的卡显式写 SMPSYNC=1）
+    "SMPSYNC": (0, 1), "MUTE_MASK": (0, 0xFFFFFFFF),
     # navprobe 新增
-    "DUMPMENU": (0, 1), "INJECT": (0, 1), "REVERT": (0, 1),
+    "DUMPMENU": (0, 1), "INJECT": (0, 1), "MYMENU": (0, 1), "WATCH": (0, 20000),
+    "REVERT": (0, 1),
     "SAMPLE_MS": (100, 60000), "SAMPLES": (1, 16),
     "SCANLO": (0x04000000, 0x0FFFFFFF), "SCANHI": (0x04000000, 0x0FFFFFFF), "PANELW": (0, 2048), "PATTERN": (0, 1), "INV": (0, 1),
     # navset 新增（port/gx9/navset/navset.c 的 cfg_num() 一一对应）

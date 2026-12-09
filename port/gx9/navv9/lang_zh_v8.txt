@@ -1,0 +1,128 @@
+# navv8's Chinese lines.  The build merges this file into port/gx9/cjk/lang/zh.txt at pack time
+# (mklang_v8.py) instead of appending to the shared file, because build_navv5.sh pins the sha256 of
+# the pack it generates from that file: an append there would fail a PROTECTED payload's build.
+# Every line below is append-only in the same format.  English keys are FNV-1a lookup keys, so they
+# must match nav_pages_v8.c / ui.c / navanav.c byte for byte.
+
+# ---------------------------------------------------------------------------------------------
+# A. navv6's Chinese lines, carried forward verbatim (bash: the same file, for the same reason).
+#    navv6 pages 6 Looks / 7 Operation / 8 Audio + the rows added to pages 1..3, and the read-only
+#    Language row of page 0.  APPENDED ONLY: every line above this divider is untouched.
+# ---------------------------------------------------------------------------------------------
+@font F_ROW F_XS
+Vignetting Comp.
+= 暗角补偿
+Exposure comp. in M
+= M档曝光补偿
+AF/AE Lock Hold
+= AF/AE锁定保持
+AF+MF
+= 对焦+手动
+Cinelike D / V in Photo Style
+= 电影风格D/V
+L.Monochrome D in Photo Style
+= L.单色D
+Grain (photos)
+= 颗粒（照片）
+Grain type
+= 颗粒类型
+Film WB
+= 胶片白平衡
+Look colour
+= 风格色彩
+Apply instantly
+= 即时应用
+Q.MENU Settings
+= 快捷菜单
+Touch Scroll
+= 触摸滚动
+Video Button
+= 视频按钮
+Menu Guide
+= 菜单指南
+Constant Preview
+= 常亮预览
+Sound Rec Level Disp.
+= 录音电平显示
+Wind Noise Canceller
+= 降风噪
+Wind Cut
+= 风声抑制
+
+# page titles (F_LG)
+@font F_LG
+Looks
+= 风格
+Operation
+= 操作
+Audio
+= 音频
+
+# the read-only Language row: value drawn by value_of() (F_MDB -> F_MD pack), the big value in the
+# preview card (F_LG) and the card's 5-item list (F_SM)
+@font F_MD F_LG F_SM
+Chinese
+= 简体中文
+
+# Help line (F_SM).  The English key is the row's help text in nav_pages_v8.c.
+@font F_SM
+Read-only. This build's pack carries Chinese (Simplified) only; another language needs its own NOVALANG.BIN block
+= 只读 本语言包只含简体中文 其他语言需另配语言块
+
+# ---------------------------------------------------------------------------------------------
+# B. navv8 additions.
+# ---------------------------------------------------------------------------------------------
+
+# B1. H1: the preview mark's help text (nav_pages_v8.c HELP_PREVIEW), drawn in the preview card at
+#     F_SM.  仅预览 is the phrase the contract names, and test_navv8_ux.py asserts it appears for
+#     every row of pages 1..8.
+@font F_SM
+Preview only: does not change the camera
+= 仅预览 不改相机
+
+# B2. H3/M2: the hint row's words, per mode.  ui.c draws a hint LABEL with g_textb(&F_SM, ...), so
+#     F_SM is the only pack these need.  navv6 had no zh entry for any of its five words, which is
+#     why the review saw a Chinese menu with an all-English key legend.
+@font F_SM
+Select
+= 选择
+Page
+= 翻页
+Change
+= 修改
+Exit
+= 退出
+Value
+= 改值
+Confirm
+= 确认
+Cancel
+= 取消
+
+# B3. L1/L2/L3: the transient hint-row messages (navanav.c nav_toast_show), also F_SM.
+@font F_SM
+First row
+= 已是第一行
+Last row
+= 已是最后一行
+First page
+= 已是第一页
+Last page
+= 已是最后一页
+List wraps
+= 列表首尾相接
+Read-only row
+= 只读行
+
+# B4. L4: the accent colour row offers four values (nav_pages_v8.c V_THEMES = Lumix yellow /
+#     Leica red / Teal / Mono) but zh.txt only translated "Lumix yellow" -- and translated "Amber",
+#     which this menu does not offer.  Without these the Chinese UI showed "Teal" and "Mono" in
+#     English.  Values are drawn by value_of() at F_MDB (borrows the F_MD pack), the card's big
+#     value at F_LG and the card's list at F_SM, so all three packs need them.
+@font F_MD F_LG F_SM
+Leica red
+= 徕卡红
+Teal
+= 青色
+Mono
+= 单色

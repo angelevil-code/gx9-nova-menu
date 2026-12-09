@@ -1,0 +1,300 @@
+--- port/gx9/navv6/navanav.c
++++ port/gx9/navv8/navanav.c
+@@ -232,6 +232,12 @@
+ int nav_fullval;                             /* value index of the last FULL page composition      */
+ static int nav_edit_orig;                    /* the value at SET, restored by BACK (cancel)          */
+ static int nav_editbands;                    /* bands those value repaints recomposed (log)          */
++/* navv8: the mode is VISIBLE now, so its repaints are a third path with their own counters, and the
++ * hint row carries a short-lived message.  All declared here because compose() -- which resets them
++ * -- is far above the code that sets them. */
++static int nav_toast_left;                   /* frames left of the hint-row toast (0 = none)          */
++static int nav_wrap_hinted;                  /* the "list wraps" notice was shown in this EDIT session */
++#define TOAST_FRAMES 24                      /* ~1 s: the release paths already assume 24 fps         */
+ static u32 nav_seal_rc;                      /* navv6: payload_verify() verdict (0 = sealed, 1 = old format) */
+ #define MAX_PAGE      8u                     /* navv6: nav_page_count() is 9, i.e. 0..8             */
+ 
+@@ -333,6 +339,12 @@
+      * on screen).  Counted apart from keyev so the log can show "the key was seen and blocked",
+      * not "the key was never decoded" -- the regression asserts this number. */
+     u32 pageblocked;             /* page-key presses ignored because the mode is EDIT             */
++    /* navv8: the EDIT mode is visible, so entering/leaving it and the hint-row toasts are their own
++     * repaint paths.  The log distinguishes them from a value step (nav_editbands) so a regression
++     * can say WHICH path a key press took, not merely that pixels moved. */
++    u32 modebands;               /* bands recomposed by a MODE change (row frame + hint words)    */
++    u32 hintbands;               /* bands recomposed by a hint-row repaint (toast on / toast off)  */
++    u32 toasts;                  /* hint-row toasts shown ("First page", "Read-only row", ...)     */
+     /* navv4 OSDOFF: requested (CFG), actually armed at install, and the last install code.  The
+      * "armed" bit is sticky for the log so osdoff=1 still names what the flight asked for after
+      * the release path has already disarmed it; osdarm= is the live state. */
+@@ -590,6 +602,10 @@
+ static u32 compose(u32 base, u32 stride)
+ {
+     u32 band, h0 = 0;
++    /* navv8: a full composition redraws the hint row from scratch, so a toast that was on screen for
++     * a previous page must not survive into this one. */
++    ui_toast_end();
++    nav_toast_left = 0;
+     st.fullsel = (u32)ui_selected_row();          /* which sel bands=/band0= belong to (log) */
+     st.fullpage = (u32)ui_page_index();           /* ... and which page (navv3 A, log fullpage=) */
+     nav_fullval = ui_value_get(ui_selected_row());/* ... and which value they belong to (log) */
+@@ -623,6 +639,10 @@
+     span = (u32)(y1 - y0 - 1) * stride + (u32)x1 * BYTES_PX;
+     plat_flush((void *)(base + (u32)y0 * stride), (span + 31u) & ~31u);
+ }
++
++/* navv8: defined below, but nav_move()/nav_page_step() come first and both use them. */
++static void nav_toast_show(const char *msg);
++static void nav_redraw_mode(int r, int with_card);
+ 
+ /* Repaint rows `ra` and `rb` and nothing else.  Each band that the two rows cross is composed
+  * again from the SAME page code (ui_draw_row -> row(), which now fills its own rectangle first),
+@@ -663,8 +683,11 @@
+ static void nav_move(int delta)
+ {
+     int old = ui_selected_row(), nw = old + delta, n = ui_row_count(), scrolled;
+-    if (nw < 0) nw = 0;
+-    if (nw >= n) nw = n - 1;
++    /* navv8 L1: the clamp itself is unchanged (a 4-row window reads better clamped than wrapping),
++     * but the `return` no longer leaves the screen untouched -- the hint row says why nothing moved.
++     * navv4/5/6: "↓ 到底 / ↑ 到顶（NAV）: 没有（直接 return，不重绘）" -- review section 2. */
++    if (nw < 0) { nav_toast_show("First row"); return; }
++    if (nw >= n) { nav_toast_show("Last row"); return; }
+     if (nw == old) return;
+     scrolled = ui_set_selected_row(nw);
+     if (!st.composed) return;
+@@ -686,17 +709,114 @@
+  * one-page model never repaints). */
+ static void nav_page_step(int delta)
+ {
+-    int changed;
++    int changed, from = ui_page_index(), last = ui_page_count() - 1;
+     if (nav_mode == MODE_EDIT) { st.pageblocked++; return; }
+     changed = (delta < 0) ? ui_page_prev() : ui_page_next();
+     if (!changed) return;
+     st.pagesw++;
+     if (st.composed) st.h_exp = compose(st.front, st.stride);
++    /* navv8 L1/L3: ui_page_next()/prev() WRAP.  navv6 flipped from page 9 to page 1 with no page
++     * number anywhere on screen, so the review called it "用户会以为卡住了 / 重置了".  The top bar now
++     * carries "9/9", and the wrap itself is named for a moment.  Set AFTER compose(), which clears
++     * any toast (a full recompose repaints the hint row from scratch). */
++    if ((delta < 0 && from == 0) || (delta > 0 && from == last))
++        nav_toast_show(delta < 0 ? "Last page" : "First page");
+ }
+ 
+ /* ---- EDIT mode (navanav) ---------------------------------------------------------------------
+- * Entering EDIT paints nothing (the page does not change when the mode does -- the operator sees the
+- * first value step, and the log records mode=), so nav_redraw_edit below is the only new drawing. */
++ * navv8 reverses navv4..navv6's design decision here.
++ *
++ * WHAT NAVV6 DID: "Entering EDIT paints nothing (the page does not change when the mode does -- the
++ * operator sees the first value step, and the log records mode=)".  navv4's suite turned that into
++ * an assertion ("entering EDIT wrote not one framebuffer byte"), so it could not regress.
++ *
++ * WHY IT IS WRONG: it is a measured description of the field report.  The operator presses SET, the
++ * screen is byte-identical, so they press again -- and that second SET is a CONFIRM, which also
++ * paints nothing, leaving them in NAV.  The next DOWN then moves the selection instead of the value.
++ * reports/ux-review-2026-12-09.md H3.  Three consecutive no-ops on one key.
++ *
++ * WHAT NAVV8 DOES: a mode change repaints exactly two rectangles -- the locked row and the hint row
++ * -- and both now differ between the modes:
++ *     the row   "just selected" (rail 3 px, no frame) vs "locked for editing" (2 px frame, rail 5 px,
++ *               a ">" cursor); ui.c row() draws the difference from ui_edit_begin()'s mirror.
++ *     the hints "Select / Page / Change / Exit" vs "Value / Confirm / Cancel"; ui.c hints() reads the
++ *               same mirror.
++ * Nothing else is written, so the "a repaint is pixel-identical to a whole page" property survives:
++ * the pixel test compares the result against a full composition in the same mode. */
++
++/* navv8 L1: the hint row as its own repaint target.  One band (9) contains it and nothing else. */
++static void nav_redraw_hints(void)
++{
++    int hx, hy, hw, hh, b;
++    ui_hints_box(&hx, &hy, &hw, &hh);
++    for (b = 0; b < BANDS; b++) {
++        int dy = (int)b * BAND_H;
++        int lo = hy > dy ? hy : dy;
++        int hi = (hy + hh) < (dy + BAND_H) ? (hy + hh) : (dy + BAND_H);
++        if (hi <= lo) continue;
++        g_band(band_buf, dy, BAND_H);
++        ui_draw_hints();
++        present_rect(st.front, st.stride, hx, hx + hw, lo, hi, dy);
++        if (cfg.intact) st.hb_osd[b] = hash_fb_band(st.front, st.stride, (u32)b);
++        st.hintbands++;
++    }
++}
++
++/* navv8 L1: say why a key did nothing.  The message is an English catalogue key, translated at draw
++ * time like every other string, and it lives for TOAST_FRAMES suppressed exchanges -- so it clears
++ * itself without the operator having to press anything. */
++static void nav_toast_show(const char *msg)
++{
++    ui_toast(msg);
++    nav_toast_left = TOAST_FRAMES;
++    st.toasts++;
++    if (st.composed) nav_redraw_hints();
++}
++
++static void nav_toast_tick(void)
++{
++    if (!nav_toast_left) return;
++    if (--nav_toast_left) return;
++    ui_toast_end();
++    if (st.composed) nav_redraw_hints();
++}
++
++/* The two rectangles a MODE change writes.  `with_card` adds the preview card for the one caller
++ * that also puts a value back (BACK in EDIT).  Same band loop as nav_redraw_edit(): compose once per
++ * band, present only the rectangles this call owns. */
++static void nav_redraw_mode(int r, int with_card)
++{
++    int ax, ay, aw, ah, hx, hy, hw, hh, px, py, pw, ph, b;
++    ui_row_box(r, &ax, &ay, &aw, &ah);
++    ui_hints_box(&hx, &hy, &hw, &hh);
++    if (with_card) ui_preview_box(&px, &py, &pw, &ph);
++    else { px = py = 0; pw = ph = 0; }
++    for (b = 0; b < BANDS; b++) {
++        int dy = (int)b * BAND_H;
++        int rlo = ay > dy ? ay : dy;
++        int rhi = (ay + ah) < (dy + BAND_H) ? (ay + ah) : (dy + BAND_H);
++        int hlo = hy > dy ? hy : dy;
++        int hhi = (hy + hh) < (dy + BAND_H) ? (hy + hh) : (dy + BAND_H);
++        int plo = py > dy ? py : dy;
++        int phi = (py + ph) < (dy + BAND_H) ? (py + ph) : (dy + BAND_H);
++        if (rhi <= rlo && hhi <= hlo && phi <= plo) continue;
++        g_band(band_buf, dy, BAND_H);
++        /* ONLY the elements that really cross this band.  gfx.c's g_fill/g_rrect/g_text CLAMP a
++         * rectangle to the band instead of rejecting it, so drawing row(1) into the band that holds
++         * the hint row would paint a clamped copy of the row ON TOP of the hint strip -- the pixels
++         * exist in band_buf and this function then presents that very rectangle.  (Measured: it put
++         * 12,213 px of U_ROW_SEL in the hint band and made "confirm without editing" differ from the
++         * NAV frame by 15,296 px.) */
++        if (rhi > rlo) ui_draw_row(r);
++        if (with_card && phi > plo) ui_draw_preview();
++        if (hhi > hlo) ui_draw_hints();
++        if (rhi > rlo) present_rect(st.front, st.stride, ax, ax + aw, rlo, rhi, dy);
++        if (phi > plo) present_rect(st.front, st.stride, px, px + pw, plo, phi, dy);
++        if (hhi > hlo) present_rect(st.front, st.stride, hx, hx + hw, hlo, hhi, dy);
++        if (cfg.intact) st.hb_osd[b] = hash_fb_band(st.front, st.stride, (u32)b);
++        st.modebands++;
++    }
++}
+ 
+ /* Repaint the edited row AND the preview card, and not one pixel more.
+  * A value change moves the big value text, the highlight inside the 5-item list window and (for a
+@@ -731,27 +851,40 @@
+  * on the same index, writes nothing and repaints nothing -- same rule as a clamped nav_move(). */
+ static void nav_edit_step(int delta)
+ {
+-    int n = ui_value_count(nav_edit_row), old, nw;
++    int n = ui_value_count(nav_edit_row), old, nw, wrapped = 0;
+     if (n <= 1) return;
+     old = ui_value_get(nav_edit_row);
+     nw = old + delta;
+-    if (nw < 0) nw = n - 1; else if (nw >= n) nw = 0;
++    if (nw < 0) { nw = n - 1; wrapped = 1; } else if (nw >= n) { nw = 0; wrapped = 1; }
+     if (nw == old) return;
+     ui_value_set(nav_edit_row, nw);
+     nav_edits++;
+     if (st.composed) nav_redraw_edit(nav_edit_row);
++    /* navv8 L2: the list joins end to end (that is menu.c:127's arithmetic), and it used to do so
++     * silently -- on Language in navv5, UP from the first entry jumped to "Greek" with no
++     * explanation.  Said ONCE per EDIT session: a 2-value row would otherwise flash the hint row at
++     * every second press, which is noise rather than feedback. */
++    if (wrapped && !nav_wrap_hinted) { nav_wrap_hinted = 1; nav_toast_show("List wraps"); }
+ }
+ 
+ static void nav_enter_edit(void)
+ {
++    int r;
+     if (nav_mode == MODE_EDIT) return;
++    r = ui_selected_row();
+     /* navv6 I: a row with fewer than two values has nothing to cycle (the Language row is the one
+-     * such row: the pack carries one language).  SET then does nothing at all -- no EDIT band, no
+-     * confirm, no store write -- so the row really is a read-only display, not a one-item editor. */
+-    if (ui_value_count(ui_selected_row()) < 2) return;
+-    nav_edit_row = ui_selected_row();
+-    nav_edit_orig = ui_value_get(nav_edit_row);
++     * such row: the pack carries one language).  SET then enters no EDIT, confirms nothing and
++     * writes no store -- so the row really is a read-only display, not a one-item editor.
++     * navv8: it now SAYS so.  "SET did nothing at all" was the second half of the same complaint. */
++    if (ui_value_count(r) < 2) { nav_toast_show("Read-only row"); return; }
++    nav_edit_row = r;
++    nav_edit_orig = ui_value_get(r);
++    nav_wrap_hinted = 0;
+     nav_mode = MODE_EDIT;
++    ui_edit_begin(r);
++    /* navv8 H3: the line navv4..navv6 did not have.  Without it SET is invisible, and the operator's
++     * second press becomes a CONFIRM they did not intend. */
++    if (st.composed) nav_redraw_mode(r, 0);
+ }
+ 
+ /* v2: write the four settings back to a:\NOVAUI.CFG before the hold ends.  One call, no retry:
+@@ -767,25 +900,36 @@
+ static void nav_confirm_edit(void)
+ {
+     /* navv3 A: only page 0's four rows are the persistent settings (nav_store owns LANG_IDX /
+-     * MENU_STYLE / S9_GUIDE / ACCENT).  Pages 1..5 are content rows; writing row 2 of Image Quality
+-     * into S9_GUIDE would silently corrupt a setting, so a confirm there is memory-only.
++     * MENU_STYLE / S9_GUIDE / ACCENT).  Pages 1..8 are content rows; writing row 2 of Image Quality
++     * into S9_GUIDE would silently corrupt a setting, so a confirm there is memory-only.  THAT
++     * `ui_page_index() == 0` is the whole definition of "preview page" the UI now reports through
++     * nav_page_row_preview(); if a camera-state writer is ever wired, this is the one place to
++     * change and every " *" on screen follows.
+      * navv4 defect B: nav_store_commit() also arms the one forced save on a file-less card, so
+      * confirming the row the operator is looking at writes exactly what the page shows. */
+-    if (ui_page_index() == 0 && nav_edit_row >= 0 && (u32)nav_edit_row < NAV_STORE_N)
+-        nav_store_commit((unsigned)nav_edit_row, (unsigned)ui_value_get(nav_edit_row));
++    int r;
++    if (nav_mode != MODE_EDIT) return;
++    r = nav_edit_row;
++    if (ui_page_index() == 0 && r >= 0 && (u32)r < NAV_STORE_N)
++        nav_store_commit((unsigned)r, (unsigned)ui_value_get(r));
+     nav_mode = MODE_NAV;
+     nav_edit_row = -1;
++    ui_edit_end();
++    if (r >= 0 && st.composed) nav_redraw_mode(r, 0);   /* navv8 H3: leaving EDIT is visible too */
+ }
+ 
+ static void nav_cancel_edit(void)
+ {
+-    int r = nav_edit_row;
++    int r = nav_edit_row, changed;
+     if (nav_mode != MODE_EDIT) return;
+     nav_mode = MODE_NAV;
+     nav_edit_row = -1;
+-    if (r < 0 || ui_value_get(r) == nav_edit_orig) return;   /* nothing to put back */
+-    ui_value_set(r, nav_edit_orig);
+-    if (st.composed) nav_redraw_edit(r);       /* the card must show the value we went back to */
++    ui_edit_end();
++    changed = (r >= 0) && (ui_value_get(r) != nav_edit_orig);
++    if (changed) ui_value_set(r, nav_edit_orig);
++    /* navv8: the mode always changes here, so the repaint is unconditional; `changed` only decides
++     * whether the preview card must follow (it shows the value we may have just put back). */
++    if (r >= 0 && st.composed) nav_redraw_mode(r, changed);
+ }
+ 
+ /* one direction step: the mode decides what the same physical key does */
+@@ -974,6 +1118,10 @@
+             }
+         }
+     }
++
++    /* navv8 L1: the hint-row toast is a few frames long, ticked here because this is the only place
++     * that runs once per suppressed exchange.  Expiring it repaints the hint row (nothing else). */
++    if (nav_toast_left) nav_toast_tick();
+ 
+     /* is the frozen frame still ours? (8 cache-line drops + 64 reads, every 8th exchange) */
+     if (cfg.intact && st.composed && (st.frames & 7u) == 0u) {
+@@ -1337,6 +1485,13 @@
+     sb_s(&s, " val="); sb_d(&s, (u32)ui_value_get(ui_selected_row()));
+     sb_s(&s, " edits="); sb_d(&s, (u32)nav_edits);
+     sb_s(&s, " editbands="); sb_d(&s, (u32)nav_editbands);
++    /* navv8: the EDIT mode is visible now, so its repaints are their own path with their own number.
++     * modebands= = entering/leaving EDIT (the locked row's frame + the hint row's word set);
++     * hintbands= = a hint-row repaint for a toast (on or off); toasts= = messages shown.  A reader
++     * can now tell "the value changed" from "the mode changed" from "a key did nothing and said so". */
++    sb_s(&s, " modebands="); sb_d(&s, st.modebands);
++    sb_s(&s, " hintbands="); sb_d(&s, st.hintbands);
++    sb_s(&s, " toasts="); sb_d(&s, st.toasts);
+     sb_s(&s, " m_up=0x"); sb_x8(&s, cfg.key_up);
+     sb_s(&s, " m_down=0x"); sb_x8(&s, cfg.key_down);
+     sb_s(&s, " m_set=0x"); sb_x8(&s, cfg.key_set);

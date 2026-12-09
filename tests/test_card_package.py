@@ -51,8 +51,16 @@ def ck(ok, what, detail=""):
         FAILED.append(what)
 
 
+def locate(dirname: str) -> Path:
+    """卡包在桌面根或 GX9卡-归档 下都算（老卡被有意归档，回归仍要能跑）。"""
+    for cand in (DESKTOP / dirname, DESKTOP / "GX9卡-归档" / dirname):
+        if cand.is_dir():
+            return cand
+    return DESKTOP / dirname
+
+
 def one(dirname: str, expect_bin: str, fields) -> None:
-    d = DESKTOP / dirname
+    d = locate(dirname)
     print(f"\n=== {dirname}")
     if not d.is_dir():
         ck(False, "卡包目录存在", str(d))

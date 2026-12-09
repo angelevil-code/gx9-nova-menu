@@ -1,0 +1,52 @@
+# navv8 extra English catalogue -- strings navv8's menu draws that are NOT in
+# port/gx9/cjk/lang/en.txt (the NOVA upstream catalogue copied from repo/developer/lang/en.txt).
+#
+# Why this file exists (unchanged reason from navv6): mklang.py drops a translation whose English
+# key is not in its catalogue ("stale" entries are skipped), and en.txt is a read-only input shared
+# by every payload build -- adding a line there would change navv4's/navv5's NOVALANG.BIN and break
+# their pinned sha256.  So navv8 passes this file to its own mklang wrapper (mklang_v8.py), which
+# appends it to the catalogue for THIS build only.  Nothing in repo/ or port/gx9/cjk/ is touched.
+#
+# navv8 groups:
+#   1. the preview mark's help text (nav_pages_v8.c HELP_PREVIEW) -- the H1 fix.  Every row of
+#      pages 1..8 carries it, and test_navv8_ux.py asserts the phrase "Preview only" for exactly
+#      those rows and for none of page 0's.
+#   2. the per-mode hint words (ui.c NAV_L / EDT_L) -- the H3/M2 fix.  navv6's legend said
+#      "Select / Change / Set / Back / Peek"; none of those five had a zh entry either.
+#      "Select", "Change" and "Cancel" already exist in en.txt; they are repeated nowhere here.
+#   3. the transient hint-row messages (navanav.c nav_toast_show) -- L1/L2/L3.  These are the
+#      visible answer to a key that used to leave the screen untouched.
+#
+# NOTE: every line above is an English SOURCE string, i.e. an FNV-1a lookup key.  Each one must also
+# have a translation in lang_zh_v8.txt; check_navv8.py verifies that pairing key by key, so a typo
+# here shows up as a build failure rather than as an English word in a Chinese menu.
+
+# ---- 0. navv6's six, carried forward ------------------------------------------------------------
+# Dropping these silently turns six translated rows back into English: mklang skips a translation
+# whose English key is not in the catalogue (it prints them as STALE).  They are upstream camera
+# labels (natmenu_table.inc:650,663,666,667) that NOVA's en.txt never needed, plus navv6's two
+# product strings for the read-only Language row.
+AF+MF
+Touch Scroll
+Video Button
+Menu Guide
+Chinese
+Read-only. This build's pack carries Chinese (Simplified) only; another language needs its own NOVALANG.BIN block
+
+# ---- 1. the preview mark ----
+Preview only: does not change the camera
+
+# ---- 2. the hint row, NAV mode ----
+Page
+Exit
+# ---- 2b. the hint row, EDIT mode ----
+Value
+Confirm
+
+# ---- 3. the hint-row toasts ----
+First row
+Last row
+First page
+Last page
+List wraps
+Read-only row

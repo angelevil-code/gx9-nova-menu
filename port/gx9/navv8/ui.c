@@ -370,16 +370,21 @@ static int wrap_c(const font *f, const char *s, int x, int y, int w, int lh, u32
 
 /* ui.c:180-185 ui_caption(): upper case, F_XS, letter spacing reduced until it fits.
  * navv8 H1: `mark` appends " *" when the row is display-only, so the caption under the preview card
- * says the same thing the row line does (the card is what a user reads when deciding). */
+ * says the same thing the row line does (the card is what a user reads when deciding).
+ *
+ * THE TRANSLATION HAPPENS FIRST, THEN THE MARK.  g_upper() translates what it is given, and the
+ * pack's key is the FNV of the ENGLISH LABEL -- "Aspect Ratio *" is not a key, so appending the mark
+ * before the lookup silently falls back to English and a Chinese menu shows "ASPECT RATIO *". */
 static void caption(int cx, int y, const char *s, int maxw, int mark)
 {
     char b[64], u[64]; int n = 0, i;
-    for (i = 0; s[i] && i < 60; i++) b[n++] = s[i];
+    const char *t = tr(s);
+    for (i = 0; t[i] && i < 60; i++) b[n++] = t[i];
     if (mark && n < 62) { b[n++] = ' '; b[n++] = '*'; }
     b[n] = 0;
-    g_upper(u, b, sizeof u);
-    int tr = 48; while (tr > 0 && g_textb_w(&F_XS, u, tr) > maxw) tr -= 8;
-    g_textb_cfit(&F_XS, cx, y, u, U_DIM, tr, maxw);
+    g_upper(u, b, sizeof u);          /* tr() on an already-translated string is a no-op */
+    int tr2 = 48; while (tr2 > 0 && g_textb_w(&F_XS, u, tr2) > maxw) tr2 -= 8;
+    g_textb_cfit(&F_XS, cx, y, u, U_DIM, tr2, maxw);
 }
 
 /* ui.c:62-81 + ui.c:273-305 top bar, reduced to what this page shows (no pill, no battery, no

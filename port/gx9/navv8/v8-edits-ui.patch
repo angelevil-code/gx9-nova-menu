@@ -121,7 +121,7 @@
  
  /* ===========================================================================
   * the page model: nav_pages.c -> the `item` array the renderer already understands
-@@ -296,24 +368,35 @@
+@@ -296,24 +368,40 @@
      return lines;
  }
  
@@ -133,16 +133,21 @@
 -    g_textb_cfit(&F_XS, cx, y, b, U_DIM, tr, maxw);
 +/* ui.c:180-185 ui_caption(): upper case, F_XS, letter spacing reduced until it fits.
 + * navv8 H1: `mark` appends " *" when the row is display-only, so the caption under the preview card
-+ * says the same thing the row line does (the card is what a user reads when deciding). */
++ * says the same thing the row line does (the card is what a user reads when deciding).
++ *
++ * THE TRANSLATION HAPPENS FIRST, THEN THE MARK.  g_upper() translates what it is given, and the
++ * pack's key is the FNV of the ENGLISH LABEL -- "Aspect Ratio *" is not a key, so appending the mark
++ * before the lookup silently falls back to English and a Chinese menu shows "ASPECT RATIO *". */
 +static void caption(int cx, int y, const char *s, int maxw, int mark)
 +{
 +    char b[64], u[64]; int n = 0, i;
-+    for (i = 0; s[i] && i < 60; i++) b[n++] = s[i];
++    const char *t = tr(s);
++    for (i = 0; t[i] && i < 60; i++) b[n++] = t[i];
 +    if (mark && n < 62) { b[n++] = ' '; b[n++] = '*'; }
 +    b[n] = 0;
-+    g_upper(u, b, sizeof u);
-+    int tr = 48; while (tr > 0 && g_textb_w(&F_XS, u, tr) > maxw) tr -= 8;
-+    g_textb_cfit(&F_XS, cx, y, u, U_DIM, tr, maxw);
++    g_upper(u, b, sizeof u);          /* tr() on an already-translated string is a no-op */
++    int tr2 = 48; while (tr2 > 0 && g_textb_w(&F_XS, u, tr2) > maxw) tr2 -= 8;
++    g_textb_cfit(&F_XS, cx, y, u, U_DIM, tr2, maxw);
  }
  
  /* ui.c:62-81 + ui.c:273-305 top bar, reduced to what this page shows (no pill, no battery, no
@@ -165,7 +170,7 @@
  }
  
  /* the value text of one item, exactly menu.c:901 value_text() for the types used here */
-@@ -329,12 +412,23 @@
+@@ -329,12 +417,23 @@
  /* menu.c:895-920 prow(): label F_ROW at baseline cy+8, value F_MDB right aligned + chevron.
   * navv3: `i` is the ROW of the page, `slot` its position in the visible window (menu.c's
   * row_y(i) - scroll, menu.c:145-150).  With page 0's four rows on screen slot == i, so the pixels
@@ -190,7 +195,7 @@
      u32 acc = accent();
      g_fill(LIST_X, y, LIST_W, ROW_H, U_BG);  /* a row is also drawn on its own (see ui_draw_row) */
      if (slot) g_fill(LIST_X + 20, y, LIST_W - 40, 1, U_LINE);
-@@ -342,7 +436,17 @@
+@@ -342,7 +441,17 @@
          g_rrect(LIST_X, y + 2, LIST_W, ROW_H - 4, 12, U_ROW_SEL);       /* ui.c:118 */
          g_rrect(LIST_X, y + 12, 3, ROW_H - 24, 1, acc);                 /* navv3 B: the rail */
      }
@@ -209,7 +214,7 @@
      g_textb_r(&F_MDB, LIST_X + LIST_W - 34, base, value_of(it),
                (i == SEL) ? acc : U_DIM, 0);                             /* menu.c:912 */
      chev(LIST_X + LIST_W - 20, cy, (i == SEL) ? acc : U_DIM);
-@@ -373,7 +477,7 @@
+@@ -373,7 +482,7 @@
      }
      int lines = (PV_Y + PV_H - 34 - hy) / 22; if (lines > 6) lines = 6;  /* menu.c:945 */
      if (lines > 0 && it->help) wrap_c(&F_SM, it->help, PV_X + 14, hy + 6, PV_W - 28, 22, U_DIM, lines);
@@ -218,7 +223,7 @@
  }
  
  /* ui.c:83-97 keycap width, ui.c:99-110 hint row. */
-@@ -384,23 +488,79 @@
+@@ -384,23 +493,79 @@
      return g_textb_w(&F_XS, k, 16) + 14;
  }
  
@@ -313,7 +318,7 @@
      }
  }
  
-@@ -412,6 +572,19 @@
+@@ -412,6 +577,19 @@
      for (int i = ui_first; i < PG.n && i < ui_first + VIS_ROWS; i++) row(i);
      preview();
      hints();
@@ -333,7 +338,7 @@
  }
  
  /* Every string of the page, once, for the width oracle (gfx.c g_text_w: glyph advances + kerning).
-@@ -424,10 +597,11 @@
+@@ -424,10 +602,11 @@
   * rather than a call into the model it is checking.  Pages 1..8 have no such history, so their sum
   * is computed from the model itself. */
  typedef struct { const font *f; const char *s; } twitem;
@@ -347,7 +352,7 @@
      { &F_ROW, "Language" },
      { &F_ROW, "Menu style" },
      { &F_ROW, "S9 menu guide line" },
-@@ -440,32 +614,31 @@
+@@ -440,32 +619,31 @@
      { &F_SM,  "Chinese" },
      { &F_SM,  "Read-only. This build's pack carries Chinese (Simplified) only; another language needs its own NOVALANG.BIN block" },
      { &F_XS,  "LANGUAGE" },
@@ -394,7 +399,7 @@
          n += (unsigned)g_text_w(&F_MDB, value_of(it));
          if (it->help) n += (unsigned)g_text_w(&F_SM, it->help);
          if (it->type == IT_CHOICE && it->val && it->choices) {
-@@ -478,10 +651,6 @@
+@@ -478,10 +656,6 @@
                  n += (unsigned)g_text_w(&F_SM, it->choices[first + k]);
          }
      }
@@ -405,7 +410,7 @@
      return n;
  }
  
-@@ -491,6 +660,7 @@
+@@ -491,6 +665,7 @@
      ensure();
      if (ui_page != 0) return page_width_sum();
      for (int i = 0; i < NTW; i++) n += (unsigned)g_text_w(TW[i].f, TW[i].s);

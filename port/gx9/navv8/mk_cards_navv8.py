@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""mk_cards_navv6.py -- build the two navv6 desktop cards from out/.
+"""mk_cards_navv8.py -- build the two navv6 desktop cards from out/.
 
 The card contract (novahold's, unchanged): a:\\GX9LDR.BIN + a:\\NOVAHOLD.CFG + a:\\NOVALANG.BIN
-(+ 怎么用.txt for the operator).  navv6 ships a SEALED GX9LDR.BIN (raw + 40 B GX9S trailer); the
-camera's stub ignores the trailer and navv6's entry() verifies it before doing anything.
+(+ 怎么用.txt for the operator).  navv8 ships a SEALED GX9LDR.BIN (raw + 40 B GX9S trailer); the
+camera's stub ignores the trailer and navv8's entry() verifies it before doing anything.
 
   GX9卡-navv8-9页全开    OSDOFF=1  (the camera OSD plane off -- the grid should disappear)
   GX9卡-navv8-9页只静音  OSDOFF=0  (OSD plane kept -- isolates what MUTEKEY alone does)
@@ -12,7 +12,7 @@ Every card is validated with port/gx9/check_card_cfg.py (PASS required), and the
 kit/payload_seal.py verify (PASS required).  Cards are created fresh; an existing different card is
 left alone unless --force.
 
-usage: python port/gx9/navv8/mk_cards_navv6.py [--desktop DIR] [--force]
+usage: python port/gx9/navv8/mk_cards_navv8.py [--desktop DIR] [--force]
 exit 0 = both cards written and validated.
 """
 from __future__ import annotations
@@ -33,12 +33,12 @@ ROOT = HERE.parents[2]
 OUT = ROOT / "out"
 BIN = OUT / "GX9LDR_NAVV8.BIN"
 PACK = OUT / "NOVALANG_NAVV8.BIN"
-PACK_LEN = 68168
-PACK_SHA = "07651e3a6990128d7a52e67d1ffeb0e1551a9be62a22ec01282dfc834f07e32c"
+PACK_LEN = 75008
+PACK_SHA = "7a5365ddbfe3e0af16aaef0f54019302056936efe5754f8178d4f1df9c51fc1f"
 TRAILER = 40
-RAW_LEN = 210968
+RAW_LEN = 211912
 
-CFG = """# navv6 {which}：9 pages / 47 rows / 147 values + {osd} + key mute + sealed payload
+CFG = """# navv8 {which}：9 pages / 47 rows / 147 values + {osd} + key mute + sealed payload
 HOOK=1
 DRAW=1
 PROBE=0
@@ -64,28 +64,43 @@ KEY_NEXT=0x20
 
 READ_ME = """════════ ⚠️ 这一版菜单里，哪些是真的 ════════
 
-【真的生效】
-  · 强调色（Accent）：改了以后画面高亮颜色真的变
+【真的会改变东西】
+  · 强调色（第 1 页第 4 行）：改完**画面立刻变颜色**（行左竖条、值文字、卡片图标、卡片选中项）
+  · 语言 / 菜单样式 / S9 辅助线（第 1 页前三行）：SET 确认后会**往卡上的 NOVAUI.CFG 写一个数字**
+    （只记录，不改相机；语言那一行还是**只读**，按 SET 只会在底部回一句「只读行」）
   · 翻页 / 选行 / 退出：真的动
-  · SET 确认后的值：退出时会写进卡上的 NOVAUI.CFG
+  · SET 确认后的值：**退出时才**写进卡上的 NOVAUI.CFG（见下面「按键的真实语义」）
 
-【只是显示，不改相机】
-  · 页 2–9 里大多数行（画质、曝光、对焦、视频、叠层、Looks、Operation、Audio）：**只改屏幕上的字，不动相机设置**
-  · 而且那些行显示的"当前值"是**占位值**，不代表相机真实设置
-  · 语言行（第 1 页第 1 行）：本版改成**只读**，SET 不会有任何反应；只记录，**不会切换界面语言**（卡上语言包只有中文）
+【只是显示，不改相机 —— 现在屏幕上会明说】
+  · 第 2–9 页（画质、曝光、对焦、视频、叠层、Looks、Operation、Audio）**每一行**都是预览：
+    行标题后面带一个 **「*」**，预览卡片底部的小标题也带「*」，
+    卡片里的帮助文字写着 **「仅预览 不改相机」**（英文界面 Preview only: does not change the camera）
+  · 这些行显示的「当前值」**仍然是占位值**（列表第一项），不代表相机的真实设置；
+    改它只改屏幕上的字，**不动相机，也不写卡**
+  · 第 1 页的四行**没有**「*」——因为它们确实会做点什么（写数字 / 立刻变色）
 
-【按键的真实语义】
-  · 改值态按 Fn2 = **撤销这次修改**（不是退出），画面看起来没变化是正常的
-  · SET 确认只写内存；**退出（Fn2 或超时）才写卡**
+【按键的真实语义 —— 改成了**看得见**的】
+  · 按 SET 进入改值态：**该行会出现黄色边框、左侧竖条变粗、并出现「>」光标**，
+    底部提示条同时换成「改值 / 确认 / 取消」——不再是一个像素都不变
+  · 底部提示条按模式换词：
+       正常：^v 选择 · <> 翻页 · SET 修改 · Fn2 退出
+       改值：^v 改值 · SET 确认 · Fn2 取消
+  · 改值态按 Fn2 = **撤销这次修改**（回到菜单，不是退出）；再按一次才退出
   · 改值态按 ←/→ 会被忽略（不会翻页）
+  · SET 确认只写内存；**退出（Fn2 / AF-AE LOCK / 超时）才写卡**
+  · 底部那个「DISP Peek」**已经删掉**了——DISP 键在载荷里根本没有接，留着就是骗人
+  · 顶栏右上角现在是 **页码（例如 3/9）**，不再是永远 21:07 的假时钟
+  · 走到头 / 绕回去时，底部提示条会**闪一句**（约 1 秒）：
+       已是第一行 / 已是最后一行 / 已是第一页 / 已是最后一页 / 列表首尾相接 / 只读行
 
-NOVA navv6 —— 9 页 / 47 行 / 147 值 · {osd_line} + MUTEKEY=1（按键对相机静音）· 载荷已封尾自校验
+NOVA navv8 —— 9 页 / 47 行 / 147 值 · {osd_line} + MUTEKEY=1（按键停帧抑制）· 载荷已封尾自校验
 
-【这一版多了什么】
-  · 菜单从 6 页扩到 9 页：第 7 页 Looks、第 8 页 Operation、第 9 页 Audio（三页都是新的；
-    其中 Operation / Audio 是相机里两个真实的子选项卡，Looks 是 NOVA 自己的 Looks 标签页）
-  · Image Quality / Exposure / Focus 各多了一行（共 4 行新行）
-  · 第 1 页的「语言」行改为只读（只显示语言包真正带的那一种，SET 无反应）
+【这一版和 navv6 的差别（全是"不再骗人 + 按了有反应"）】
+  · 43 行加了「*」预览标记 + 「仅预览 不改相机」帮助（原来这些行的「当前值」看起来像真的）
+  · 进/出改值态**看得见**了（边框 + 光标 + 提示条换词）；原来一个像素都不变
+  · 删掉假键「DISP Peek」；删掉假时钟 21:07；顶栏改显页码
+  · 到底/绕回有提示；中文界面的「开/关」不再中英混排；强调色第三个（Teal）补了中文
+  · 九页、47 行、147 值、OSDOFF、MUTEKEY、自校验、钩子 P0 修复 —— 全部保留
 
 【放卡】卡根四个：
   GX9LDR.BIN     {bin_len:,} B（封尾版 = 裸包 {raw_len:,} B + {trailer} B 自校验尾；文件名必须是 GX9LDR.BIN）
@@ -95,29 +110,36 @@ NOVA navv6 —— 9 页 / 47 行 / 147 值 · {osd_line} + MUTEKEY=1（按键对
        相机开机 → 插卡 → 等 5~8 秒出菜单（9 页，光标停在「强调色」）
 
 【4 步，每步间隔 2 秒】
-  1  SET   进入改值
-  2  ↓     颜色 黄 → 红
-  3  SET   确认
-  4  Fn2   退出 → 等屏幕变回相机取景 → 关机
+  1  SET   进入改值 → **应该立刻看到黄色边框 + 「>」光标，底部换成 改值/确认/取消**
+  2  ↓     颜色 黄 → 红（画面同时变色）
+  3  SET   确认 → **黄色边框消失，底部换回 选择/翻页/修改/退出**
+  4  Fn2   退出 → 等屏幕变回相机取景 → 再等 1~2 秒 → 关机
 
 【想翻到新页】在菜单里按 ← / →：第 7/8/9 页是 Looks / Operation / Audio
-  （若 ←/→ 无反应，说明这台机器的左右键掩码与卡上的 KEY_PREV/KEY_NEXT 不同，本卡只测第 1–6 页即可；
-    上/下只移动选中行，不翻页）
+  （若 ←/→ 无反应，说明这台机器的左右键掩码与卡上的 KEY_PREV/KEY_NEXT 不同；
+    上/下只移动选中行，不翻页。翻到第 9 页再按 → 会绕回第 1 页，底部会闪「已是第一页」）
 
-【重点观察三件事】
-  ① 按方向键时：相机的对焦点网格 / 四箭头 还在不在？{grid_line}
-  ② 按键反应：是不是比以前快？（以前约 0.2-0.6 秒延迟）
-  ③ 翻页：按 ← / → 能不能到第 7/8/9 页 Looks / Operation / Audio
+【重点观察四件事】
+  ① 按 SET：**有没有**黄色边框和「>」光标？（这是这一版最重要的修复）
+  ② 底部提示条：正常态和改值态的词是不是**不一样**？
+  ③ 按方向键时：相机的对焦点网格 / 四箭头 还在不在？{grid_line}
+  ④ 翻页：顶栏右上角的页码变不变？能不能到第 7/8/9 页？
 
-【没有时间限制】HOLD=0；不按 Fn2 就一直停在菜单上
+【没有时间限制？】HOLD=0 表示"不按 Fn2 就不计时退出"，但 **FRAMES=6000 仍是硬上限**：
+  按 24 fps 算约 **4 分钟**不动会自动退出，那时如果还在改值态，**改的值不写卡**。
+  要保住就 **SET → Fn2**。
 【想强停】关机（只写 RAM，断电即恢复）
 【卡住时】等 Fn2 无效的话，直接关机；本版静音会在退出/超时时自动恢复
 
 【判据】
-  1) 卡上出现 NOVAUI.CFG（44 B，ACCENT=1）= 保存闭环
+  1) 卡上出现 NOVAUI.CFG，且里面有 **ACCENT=1** 这一行 = 保存闭环
+     （别按字节数认：卡上还有别的键/注释时文件会更长，44 B 只是"空卡只改强调色"那一种情况）
   2) 卡上 NOVAHOLD.LOG 里能看到：
        seal=0            载荷自校验通过（GX9S 尾的 CRC / ABI / 固件版本都对）
        pages=9           九页模型
+       mode=EDIT / NAV   最后的模式（EDITS 改完记得是 NAV）
+       edits= / modebands= / hintbands= / toasts=
+                         改值态和底部提示各画了多少次（0 = 这条路径没走过）
        rel=0             退出时 swap 站点原字节已恢复并回读
        sitew=0xB5704A40  swap 站点安装时读到的原 4 字节
        {osd_site_line}
@@ -217,7 +239,7 @@ def main() -> int:
     if bad:
         print(f"FAIL -- {bad} problem(s)")
         return 1
-    print("PASS -- two navv6 cards written; CFG checker PASS; sealed BIN verified")
+    print("PASS -- two navv8 cards written; CFG checker PASS; sealed BIN verified")
     return 0
 
 

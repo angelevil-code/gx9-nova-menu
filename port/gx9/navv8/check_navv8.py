@@ -939,7 +939,7 @@ def main() -> int:
     for f in ("nav_pages_v8.c", "nav_pages_v8.h", "i18n_pack_v8.c", "mklang_v8.py",
               "lang_extra_v8.txt", "lang_zh_v8.txt", "check_navv8.py", "build_navv8.sh",
               "v8-edits.patch", "v8-edits-ui.patch", "test_navv8_ux.py", "test_navv8_guard.py",
-              "v8_harness.py", "mk_cards_navv8.py", "README.md"):
+              "v8_harness.py", "mk_cards_navv8.py", "mk_v8_patch.py", "README.md"):
         ck((HERE / f).exists(), f"{f} is present (new or renamed in navv8)")
     # the model's SHAPE is navv6's: only the helps, the preview flag and Off->OFF changed, so a
     # row-by-row comparison of labels and value lists must still match navv6 exactly.

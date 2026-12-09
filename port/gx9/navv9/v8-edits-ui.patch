@@ -1,0 +1,463 @@
+--- port/gx9/navv6/ui.c
++++ port/gx9/navv8/ui.c
+@@ -1,15 +1,34 @@
+-/* ui.c -- the NOVA menu page, driven by the navv4 page model (6 pages), with a live accent colour.
++/* ui.c -- the NOVA menu page, driven by the navv8 page model (9 pages), with a live accent colour.
++ *
++ * NAVV8 = NAVV6 + WHAT THE SCREEN SAYS ABOUT ITSELF.
++ *   navv6's page was accurate in what it DREW and silent about what it MEANT: a row that cannot
++ *   change the camera looked exactly like one that can, and the SET key produced no visible event at
++ *   all.  reports/ux-review-2026-12-09.md called the first defect H1 (24 of 28 rows) and the second
++ *   H3 (the one users had already hit).  This file now draws three new things, all driven by state
++ *   that already existed:
++ *
++ *   H1  a display-only row shows " *" after its label and its card caption; the row's help says
++ *       "Preview only: does not change the camera".  Which rows those are is the MODEL's answer
++ *       (nav_pages_v8.c nav_page_row_preview: nav_confirm_edit() commits only page 0), never a
++ *       second list here.
++ *   H3  the locked EDIT row gets a 2 px accent frame, a 3 -> 5 px rail and a ">" cursor, and the
++ *       hint row switches from the NAV words to the EDIT words.
++ *   M1/M2/M3/L1
++ *       the hint row lost the fake "DISP Peek" keycap, "<> Select" (LEFT/RIGHT page, they never
++ *       selected) became "<> Page", and the top-right slot stopped printing the literal "21:07" --
++ *       the camera's clock was never read -- and prints the page position instead.  A key that hits
++ *       a boundary, or a page that wraps, now says so in the hint row for a moment (nav_toast).
+  *
+  * WHAT THIS IS (and what it is not)
+  *   navv2's "one page" closure (menu.h's real `page`/`item` structures drawn by a ~230-line
+  *   transcription of menu.c's draw_page()/prow()/preview_item() against the unchanged gfx.c API),
+  *   plus two changes, both driven by data:
+  *
+- *   1. THE PAGE MODEL IS navv4/nav_pages_v4.c (navlib/nav_pages.c + pages 4 Video and 5 Overlays).
+- *      Page 0 is the Interface page that already runs on the GX9; pages 1..3 are Image Quality
+- *      (5 rows) / Exposure (4) / Focus (4); navv4 adds Video (8 rows) and Overlays (3).  Every
+- *      label, value list, value and help text is fetched through nav_page_*() at page-build time, so
+- *      nav_pages_v4.c is the single source of the menu's content -- ui.c keeps no copy of it.
++ *   1. THE PAGE MODEL IS nav_pages_v8.c (navlib/nav_pages.c + pages 4 Video and 5 Overlays +
++ *      navv6's three pages + navv8's marks).  Page 0 is the Interface page that already runs on the
++ *      GX9; every label, value list, value, help text and preview flag is fetched through
++ *      nav_page_*() at page-build time, so the model is the single source of the menu's content --
++ *      ui.c keeps no copy of it.
+  *      Page 0's icons are the one field the data model does not carry: pages.c:227-233 defines them,
+  *      so they are the four constants below, indexed by row.
+  *
+@@ -44,7 +63,7 @@
+  */
+ #include "menu.h"
+ #include "i18n.h"           /* tr(): upstream ui_wrap() translates before wrapping (ui.c:165) */
+-#include "nav_pages_v6.h"   /* navv6: the page model (9 pages / 47 rows / 147 values)            */
++#include "nav_pages_v8.h"   /* navv6: the page model (9 pages / 47 rows / 147 values)            */
+ #include "ui.h"             /* navv3: this file's own contract, so the compiler checks it       */
+ 
+ /* ---- theme: menu.c:17-18, field by field ---- */
+@@ -81,8 +100,13 @@
+ #define PV_W     216
+ #define PV_H     352                    /* list_bot() 438 - LIST_Y */
+ #define HINTS_BASE 467                  /* ui.c:34 HINTS_Y 444 + ui.c:101 +23 */
+-
+-#define PAGE_CLOCK "21:07"              /* ui.c:69 would read p_state_text(5); not ported */
++/* navv8: the hint row's own rectangle.  ui.c:34 HINTS_Y was 444; the keycap frame starts at
++ * HINTS_BASE-15 = 452 and the tallest glyph baseline is HINTS_BASE-1 = 466, so 444..480 covers the
++ * whole strip with room for descenders.  It sits inside band 9 (432..480) and nothing else does,
++ * which is what makes "repaint the hint row" a one-band, one-rectangle operation. */
++#define HINTS_Y0   444
++#define HINTS_H    (SCR_H - HINTS_Y0)    /* 36 */
++
+ 
+ /* novanav: SEL is runtime state now (novahold froze the screenshot at 0).  Upstream keeps the same
+  * field per page (menu.c:72 `frame.sel`) and its pages read it live; this is that field. */
+@@ -115,6 +139,54 @@
+ /* page 0's row icons: pages.c:227-233.  nav_pages.c is data only, so the one page whose icons
+  * upstream defines keeps them here; the camera pages (1..3) have no upstream icon and draw none. */
+ static const i16 IFACE_ICON[4] = { IC_APPS, IC_APPS, IC_INFO, IC_PALETTE };
++
++/* ---- navv8 M3: the fake clock is gone ---------------------------------------------------------
++ * Upstream ui.c:315 draws `p_state_text(5)` -- the camera's clock -- into the top-right slot.  The
++ * port never read that, so navv4/5/6 hard-coded the literal "21:07" there instead (ui.c:85/313),
++ * a string that is always wrong in exactly the place a photographer looks for the time.
++ * reports/ux-review-2026-12-09.md M3: "do not let fake data occupy real data's slot".
++ *
++ * The payload does own one real, always-correct number: which page of how many this is.  It goes in
++ * that slot ("3/9"), which also answers the review's L3 -- the page count existed in the model but
++ * nowhere on screen, so a wrap from page 9 back to page 1 read as "it reset itself". */
++static void ui_put_u(char *b, int v, int *n)   /* 0..99, no leading zero */
++{
++    if (v >= 10) b[(*n)++] = (char)('0' + (v / 10) % 10);  /* /10 by a constant: clang's magic
++                                                            * multiply, so no __aeabi_idiv in the
++                                                            * image (PAYLOAD-RULES: no undefined
++                                                            * helpers) */
++    b[(*n)++] = (char)('0' + v % 10);
++}
++
++static void page_index_text(char *b)           /* b must hold 8 bytes; "3/9" */
++{
++    int n = 0;
++    ui_put_u(b, ui_page + 1, &n);
++    b[n++] = '/';
++    ui_put_u(b, nav_page_count(), &n);
++    b[n] = 0;
++}
++
++/* ---- navv8 H1/H3: the two pieces of state this file now draws differently ---------------------
++ * ui_edit_row  the row SET locked, -1 in NAV.  navanav.c owns the key state (nav_mode); this mirror
++ *              exists because the ROW must change appearance the moment the mode does, and because
++ *              a row drawn alone must stay byte-identical to that row inside ui_draw_page() -- both
++ *              read the same field.
++ * ui_toast_s   a transient message for the hint row ("First page", "Last row", ...).  navanav.c owns
++ *              the countdown; ui.c owns the words.  NULL = draw the normal key legend. */
++static int ui_edit_row = -1;
++static const char *ui_toast_s;
++
++void ui_edit_begin(int row)  { ui_edit_row = row; }
++void ui_edit_end(void)       { ui_edit_row = -1; }
++int  ui_edit_row_get(void)   { return ui_edit_row; }
++void ui_toast(const char *s) { ui_toast_s = s; }
++void ui_toast_end(void)      { ui_toast_s = 0; }
++const char *ui_toast_get(void) { return ui_toast_s; }
++
++/* navv8 H1: is this row display-only?  The model decides (nav_pages_v8.c `preview`), this file only
++ * draws the answer. */
++static int row_preview(int i) { return nav_page_row_preview(ui_page, i); }
+ 
+ /* ===========================================================================
+  * the page model: nav_pages.c -> the `item` array the renderer already understands
+@@ -296,24 +368,40 @@
+     return lines;
+ }
+ 
+-/* ui.c:180-185 ui_caption(): upper case, F_XS, letter spacing reduced until it fits. */
+-static void caption(int cx, int y, const char *s, int maxw)
+-{
+-    char b[64]; g_upper(b, s, sizeof b);
+-    int tr = 48; while (tr > 0 && g_textb_w(&F_XS, b, tr) > maxw) tr -= 8;
+-    g_textb_cfit(&F_XS, cx, y, b, U_DIM, tr, maxw);
++/* ui.c:180-185 ui_caption(): upper case, F_XS, letter spacing reduced until it fits.
++ * navv8 H1: `mark` appends " *" when the row is display-only, so the caption under the preview card
++ * says the same thing the row line does (the card is what a user reads when deciding).
++ *
++ * THE TRANSLATION HAPPENS FIRST, THEN THE MARK.  g_upper() translates what it is given, and the
++ * pack's key is the FNV of the ENGLISH LABEL -- "Aspect Ratio *" is not a key, so appending the mark
++ * before the lookup silently falls back to English and a Chinese menu shows "ASPECT RATIO *". */
++static void caption(int cx, int y, const char *s, int maxw, int mark)
++{
++    char b[64], u[64]; int n = 0, i;
++    const char *t = tr(s);
++    for (i = 0; t[i] && i < 60; i++) b[n++] = t[i];
++    if (mark && n < 62) { b[n++] = ' '; b[n++] = '*'; }
++    b[n] = 0;
++    g_upper(u, b, sizeof u);          /* tr() on an already-translated string is a no-op */
++    int tr2 = 48; while (tr2 > 0 && g_textb_w(&F_XS, u, tr2) > maxw) tr2 -= 8;
++    g_textb_cfit(&F_XS, cx, y, u, U_DIM, tr2, maxw);
+ }
+ 
+ /* ui.c:62-81 + ui.c:273-305 top bar, reduced to what this page shows (no pill, no battery, no
+- * close button, no touch targets).  ui_wordmark() is skipped: it uses g_line8/g_convex. */
++ * close button, no touch targets).  ui_wordmark() is skipped: it uses g_line8/g_convex.
++ *
++ * navv8 M3: the right-hand slot used to print the literal "21:07" (navv4/5/6 ui.c:313).  It now
++ * prints the page position, the only number at the top of this page that is guaranteed true. */
+ static void top_bar(void)
+ {
++    char idx[8];
+     int x = 24;
+     int w = g_textb(&F_XS, x, 30, "NOVA", U_DIM, 40);
+     int x2 = x + w + 12;
+     g_fill(x2, 20, 1, 16, U_LINE);
+     g_textb_fit(&F_LG, x2 + 25, 42, PG.title, U_TEXT, 0, 424 - (x2 + 25));
+-    g_textb_r(&F_MDB, 696, 25, PAGE_CLOCK, U_TEXT, 0);
++    page_index_text(idx);
++    g_textb_r(&F_MDB, 696, 25, idx, U_TEXT, 0);
+ }
+ 
+ /* the value text of one item, exactly menu.c:901 value_text() for the types used here */
+@@ -329,12 +417,23 @@
+ /* menu.c:895-920 prow(): label F_ROW at baseline cy+8, value F_MDB right aligned + chevron.
+  * navv3: `i` is the ROW of the page, `slot` its position in the visible window (menu.c's
+  * row_y(i) - scroll, menu.c:145-150).  With page 0's four rows on screen slot == i, so the pixels
+- * are the navv1 screenshot's. */
++ * are the navv1 screenshot's.
++ *
++ * navv8 adds two marks to this function and nothing else:
++ *   H1  a display-only row gets " *" after its label (the model says which rows; see row_preview()).
++ *       The asterisk is a separate g_textb() at the label's own advance + 6 px, NOT part of the
++ *       label string -- the pack keys translations by the FNV of the English label, so a label that
++ *       grew a "*" would silently stop being translated.
++ *   H3  the locked EDIT row gets a 2 px accent frame, its rail thickens 3 -> 5 px and a chevron
++ *       cursor appears at its left.  That is what makes "SET" a visible event: navv4/5/6 painted
++ *       NOTHING on entering the mode (their test asserted the zero), which is the "I pressed it and
++ *       nothing happened" complaint. */
+ static void row(int i)
+ {
+     const item *it = &PG.items[i];
+     int slot = i - ui_first;
+     int y = LIST_Y + slot * ROW_H, cy = y + ROW_H / 2, base = cy + 8;
++    int edit = (i == ui_edit_row);
+     u32 acc = accent();
+     g_fill(LIST_X, y, LIST_W, ROW_H, U_BG);  /* a row is also drawn on its own (see ui_draw_row) */
+     if (slot) g_fill(LIST_X + 20, y, LIST_W - 40, 1, U_LINE);
+@@ -342,7 +441,17 @@
+         g_rrect(LIST_X, y + 2, LIST_W, ROW_H - 4, 12, U_ROW_SEL);       /* ui.c:118 */
+         g_rrect(LIST_X, y + 12, 3, ROW_H - 24, 1, acc);                 /* navv3 B: the rail */
+     }
+-    g_textb(&F_ROW, LIST_X + 20, base, it->label, (i == SEL) ? U_TEXT : U_DIM, 0);
++    if (edit) {
++        g_rframe(LIST_X, y + 2, LIST_W, ROW_H - 4, 12, 2, acc);         /* navv8 H3: the state frame  */
++        g_rrect(LIST_X, y + 10, 5, ROW_H - 20, 2, acc);                 /* ... the rail, 3 -> 5 px    */
++        chev(LIST_X + 8, cy, acc);                                      /* ... and the ">" cursor     */
++    }
++    {
++        int w = g_textb(&F_ROW, LIST_X + 20, base, it->label, (i == SEL) ? U_TEXT : U_DIM, 0);
++        if (row_preview(i))                                             /* navv8 H1: the " *" mark     */
++            g_textb(&F_ROW, LIST_X + 20 + w + 6, base, "*",
++                    (i == SEL) ? U_TEXT : U_DIM, 0);
++    }
+     g_textb_r(&F_MDB, LIST_X + LIST_W - 34, base, value_of(it),
+               (i == SEL) ? acc : U_DIM, 0);                             /* menu.c:912 */
+     chev(LIST_X + LIST_W - 20, cy, (i == SEL) ? acc : U_DIM);
+@@ -373,7 +482,7 @@
+     }
+     int lines = (PV_Y + PV_H - 34 - hy) / 22; if (lines > 6) lines = 6;  /* menu.c:945 */
+     if (lines > 0 && it->help) wrap_c(&F_SM, it->help, PV_X + 14, hy + 6, PV_W - 28, 22, U_DIM, lines);
+-    caption(cx, PV_Y + PV_H - 14, it->label, PV_W - 16);                 /* menu.c:947 */
++    caption(cx, PV_Y + PV_H - 14, it->label, PV_W - 16, row_preview(SEL));  /* menu.c:947 */
+ }
+ 
+ /* ui.c:83-97 keycap width, ui.c:99-110 hint row. */
+@@ -384,23 +493,79 @@
+     return g_textb_w(&F_XS, k, 16) + 14;
+ }
+ 
++/* ---- navv8 M1/M2: the hint row now says what the keys DO, and only the keys that do it ----------
++ * WHAT WAS WRONG (reports/ux-review-2026-12-09.md M1, M2).  The row was one fixed legend, identical
++ * in NAV and in EDIT:
++ *
++ *     <> Select   ^v Change   SET Set   Fn2 Back   DISP Peek
++ *
++ *   * "<> Select" was wrong: LEFT/RIGHT page the list, in NAV, and are ignored in EDIT.  The word
++ *     "Select" belonged to UP/DOWN.
++ *   * "^v Change" was only true in EDIT.  In NAV the same keys move the selection.
++ *   * "DISP Peek" was a FAKE KEY: DISP is decoded nowhere (nav_key() has no branch for it) and no
++ *     card sets KEY_DISP.  A keycap for a key that cannot work is the purest form of the defect this
++ *     release removes, so it is deleted rather than implemented (the review's other option).
++ *   * One legend for two modes is why "which mode am I in?" had no on-screen answer at all.
++ *
++ * NAV / EDIT now carry their own words.  Both sets are English source strings (the pack's FNV
++ * keys) so navv8's zh pack translates them: 选择 / 翻页 / 修改 / 退出, 改值 / 确认 / 取消. */
++static const char *const NAV_K[4] = { "^v", "<>", "SET", "Fn2" };
++static const char *const NAV_L[4] = { "Select", "Page", "Change", "Exit" };
++static const char *const EDT_K[3] = { "^v", "SET", "Fn2" };
++static const char *const EDT_L[3] = { "Value", "Confirm", "Cancel" };
++
++static int hint_n(void)            { return (ui_edit_row >= 0) ? 3 : 4; }
++static const char *hint_k(int i)   { return (ui_edit_row >= 0) ? EDT_K[i] : NAV_K[i]; }
++static const char *hint_l(int i)   { return (ui_edit_row >= 0) ? EDT_L[i] : NAV_L[i]; }
++
++static unsigned hint_width_sum(void)
++{
++    unsigned n = 0;
++    int i, m = hint_n();
++    for (i = 0; i < m; i++) {
++        n += (unsigned)g_textb_w(&F_XS, hint_k(i), 16);
++        n += (unsigned)g_textb_w(&F_SM, hint_l(i), 0);
++    }
++    return n;
++}
++
++/* navv8 L1: a toast replaces the legend for the few frames it lives.  It is the visible answer to a
++ * key that otherwise does nothing at all -- "at the first row" used to be a silent `return`, and a
++ * page that wraps from 9 to 1 looked like the menu had reset itself. */
+ static void hints(void)
+ {
+-    static const char *const K[5] = { "<>", "^v", "SET", "Fn2", "DISP" };
+-    static const char *const L[5] = { "Select", "Change", "Set", "Back", "Peek" };   /* menu.c:983 */
+-    int need = 0;
+-    for (int i = 0; i < 5; i++) need += keycap_w(K[i]) + 8 + g_textb_w(&F_SM, L[i], 0);
+-    int gap = 22, room = SCR_W - 48 - need;
+-    if (room < gap * 4) gap = room / 4;
+-    if (gap < 8) gap = 8;
+-    int x = 24;
+-    for (int i = 0; i < 5; i++) {
+-        int w = keycap_w(K[i]);
+-        g_rframe(x, HINTS_BASE - 15, w, 20, 6, 1, U_LINE);                /* ui.c:87 */
+-        g_textb(&F_XS, x + 7, HINTS_BASE - 1, K[i], U_DIM, 16);          /* ui.c:95 */
+-        x += w + 8;
+-        x += g_textb(&F_SM, x, HINTS_BASE - 1, L[i], U_DIM, 0);          /* ui.c:107 */
+-        x += gap;
++    /* navv8: fill the strip first.  row() and preview() do the same for their own rectangles, and
++     * it is what makes "draw the hint row alone" equal "draw the whole page": without it a toast
++     * would be painted OVER the legend instead of replacing it, and a full-page draw would leave a
++     * toast's glyphs under the legend.  (gfx's primitives CLAMP a rectangle to the band instead of
++     * rejecting it, so leaving the fill out is not a no-op -- it is stale text.) */
++    g_fill(0, HINTS_Y0, SCR_W, HINTS_H, U_BG);
++    if (ui_toast_s) {
++        g_textb_cfit(&F_SM, SCR_W / 2, HINTS_BASE - 1, ui_toast_s, accent(), 0, SCR_W - 96);
++        return;
++    }
++    {
++        int need = 0, m = hint_n(), i;
++        int gap, x = 24;
++        for (i = 0; i < m; i++) need += keycap_w(hint_k(i)) + 8 + g_textb_w(&F_SM, hint_l(i), 0);
++        gap = 22;
++        {   int room = SCR_W - 48 - need;
++            /* No runtime divisor here.  `gap = room / (m - 1)` would pull __aeabi_idiv into the
++             * image (PAYLOAD-RULES: no undefined helpers) -- and so would the "obvious" fix of a
++             * ternary between two constant divisions, which clang merges into ONE variable-divisor
++             * division (measured: it still emitted __aeabi_idiv).  m is 3 or 4, so: a shift for the
++             * halving and a constant divisor for the third. */
++            if (room < gap * (m - 1)) gap = (m == 3) ? (room >> 1) : (room / 3);
++        }
++        if (gap < 8) gap = 8;
++        for (i = 0; i < m; i++) {
++            int w = keycap_w(hint_k(i));
++            g_rframe(x, HINTS_BASE - 15, w, 20, 6, 1, U_LINE);            /* ui.c:87 */
++            g_textb(&F_XS, x + 7, HINTS_BASE - 1, hint_k(i), U_DIM, 16);  /* ui.c:95 */
++            x += w + 8;
++            x += g_textb(&F_SM, x, HINTS_BASE - 1, hint_l(i), U_DIM, 0);  /* ui.c:107 */
++            x += gap;
++        }
+     }
+ }
+ 
+@@ -412,6 +577,19 @@
+     for (int i = ui_first; i < PG.n && i < ui_first + VIS_ROWS; i++) row(i);
+     preview();
+     hints();
++}
++
++/* navv8 H3/L1: the hint row on its own.  A mode change and a toast change nothing else on the page,
++ * so navanav.c repaints exactly this rectangle (ui_hints_box) out of one composed band.  Same
++ * contract as ui_draw_row()/ui_draw_preview(): the standalone draw is what the full page draws. */
++void ui_draw_hints(void) { ensure(); hints(); }
++
++void ui_hints_box(int *x, int *y, int *w, int *h)
++{
++    if (x) *x = 0;
++    if (y) *y = HINTS_Y0;
++    if (w) *w = SCR_W;
++    if (h) *h = HINTS_H;
+ }
+ 
+ /* Every string of the page, once, for the width oracle (gfx.c g_text_w: glyph advances + kerning).
+@@ -424,10 +602,11 @@
+  * rather than a call into the model it is checking.  Pages 1..8 have no such history, so their sum
+  * is computed from the model itself. */
+ typedef struct { const font *f; const char *s; } twitem;
++/* page 0 only.  navv8 removed the fake clock ("21:07") and the five-word legend from this table:
++ * the page position is computed at draw time and the legend depends on the MODE, so both are summed
++ * live (chrome_width_sum / hint_width_sum) instead of being frozen as page-0 literals. */
+ static const twitem TW[] = {
+     { &F_LG,  "Interface" },
+-    { &F_XS,  "NOVA" },
+-    { &F_MDB, PAGE_CLOCK },
+     { &F_ROW, "Language" },
+     { &F_ROW, "Menu style" },
+     { &F_ROW, "S9 menu guide line" },
+@@ -440,32 +619,31 @@
+     { &F_SM,  "Chinese" },
+     { &F_SM,  "Read-only. This build's pack carries Chinese (Simplified) only; another language needs its own NOVALANG.BIN block" },
+     { &F_XS,  "LANGUAGE" },
+-    { &F_XS,  "<>" },
+-    { &F_XS,  "^v" },
+-    { &F_XS,  "SET" },
+-    { &F_XS,  "Fn2" },
+-    { &F_XS,  "DISP" },
+-    { &F_SM,  "Select" },
+-    { &F_SM,  "Change" },
+-    { &F_SM,  "Set" },
+-    { &F_SM,  "Back" },
+-    { &F_SM,  "Peek" },
+ };
+ #define NTW ((int)(sizeof TW / sizeof TW[0]))
+ 
+-/* pages 1..5: title + every row's label/value/help + the card's list window + the hint row */
++/* the chrome EVERY page draws: the NOVA wordmark, the page position, and the hint row in force.
++ * (The page TITLE is not chrome -- page 0 keeps it in TW[], pages 1..8 add it in page_width_sum.) */
++static unsigned chrome_width_sum(void)
++{
++    char idx[8];
++    page_index_text(idx);
++    return (unsigned)g_text_w(&F_XS, "NOVA")
++         + (unsigned)g_text_w(&F_MDB, idx)
++         + (ui_toast_s ? (unsigned)g_text_w(&F_SM, ui_toast_s) : hint_width_sum());
++}
++
++/* pages 1..8: every row's label (+ its " *" mark), value, help and the card's list window */
+ static unsigned page_width_sum(void)
+ {
+-    static const char *const K[5] = { "<>", "^v", "SET", "Fn2", "DISP" };
+-    static const char *const L[5] = { "Select", "Change", "Set", "Back", "Peek" };
+     unsigned n = 0;
+     int i, k;
+     n += (unsigned)g_text_w(&F_LG, PG.title);
+-    n += (unsigned)g_text_w(&F_XS, "NOVA");
+-    n += (unsigned)g_text_w(&F_MDB, PAGE_CLOCK);
++    n += chrome_width_sum();
+     for (i = 0; i < PG.n; i++) {
+         const item *it = &PG.items[i];
+         n += (unsigned)g_text_w(&F_ROW, it->label);
++        if (row_preview(i)) n += (unsigned)g_text_w(&F_ROW, "*");   /* navv8 H1 mark */
+         n += (unsigned)g_text_w(&F_MDB, value_of(it));
+         if (it->help) n += (unsigned)g_text_w(&F_SM, it->help);
+         if (it->type == IT_CHOICE && it->val && it->choices) {
+@@ -478,10 +656,6 @@
+                 n += (unsigned)g_text_w(&F_SM, it->choices[first + k]);
+         }
+     }
+-    for (i = 0; i < 5; i++) {
+-        n += (unsigned)g_textb_w(&F_XS, K[i], 16);
+-        n += (unsigned)g_textb_w(&F_SM, L[i], 0);
+-    }
+     return n;
+ }
+ 
+@@ -491,6 +665,7 @@
+     ensure();
+     if (ui_page != 0) return page_width_sum();
+     for (int i = 0; i < NTW; i++) n += (unsigned)g_text_w(TW[i].f, TW[i].s);
++    n += chrome_width_sum();     /* navv8: page position + the mode's hint row (both were literals) */
+     return n;
+ }
+ 
+--- port/gx9/navv6/ui.h
++++ port/gx9/navv8/ui.h
+@@ -38,14 +38,14 @@
+ int ui_row_count(void);
+ const char *ui_title(void);
+ 
+-/* ---- navv3 A / navv4 / navv6: the page model (navv6/nav_pages_v6.c) ---------------------------
++/* ---- navv3 A / navv4 / navv6: the page model (navv6/nav_pages_v8.c) ---------------------------
+  * Nine pages, 47 rows, 147 values (navv5's six plus Looks, Operation, Audio and four rows on the
+  * existing pages).  ui_init() builds page 0 once (entry calls it before anything reads a value);
+  * ui_set_page()/ui_page_next()/ui_page_prev() REPLACE title, rows and card at once, so the caller
+  * must recompose the page (a page flip is not a row repaint).  The selection is kept per page.
+  * ui_page_index() returns the LIVE page (0..8). */
+ void ui_init(void);
+-int ui_page_count(void);                    /* 9: nav_pages_v6.c (Interface, ..., Looks, Operation, Audio) */
++int ui_page_count(void);                    /* 9: nav_pages_v8.c (Interface, ..., Looks, Operation, Audio) */
+ int ui_page_index(void);                    /* current page, 0..ui_page_count()-1 */
+ int ui_set_page(int p);                     /* 1 = the page changed (caller recomposes) */
+ int ui_page_next(void);                     /* wraps: the last page's next is page 0 */
+@@ -77,3 +77,23 @@
+ int ui_value_set(int i, int v);             /* store a valid index; -1 = refused (not clamped) */
+ void ui_draw_preview(void);
+ void ui_preview_box(int *x, int *y, int *w, int *h);
++
++/* ---- navv8 H3: the EDIT state is now VISIBLE, and the hint row is repaintable on its own --------
++ * navv4..navv6 asserted that entering EDIT "wrote not one framebuffer byte".  That was the measured
++ * cause of the field report ("I pressed SET and nothing happened"), and reports/ux-review-2026-12-09.md
++ * H3 ranks it the defect users already hit.  navv8 reverses it: the locked row is drawn with a 2 px
++ * accent frame, a 3 -> 5 px rail and a ">" cursor, and the hint row swaps its word set
++ * (NAV: +/- Select / <> Page / SET Change / Fn2 Exit, EDIT: +/- Value / SET Confirm / Fn2 Cancel).
++ *
++ * ui_edit_begin(row)/ui_edit_end() are the mode mirror: navanav.c owns the key state (nav_mode) and
++ * calls these so that row() -- which is also what a single-row repaint calls -- knows the mode.
++ * ui_draw_hints()/ui_hints_box() are the third standalone draw, next to ui_draw_row/ui_draw_preview:
++ * the box is the exact rectangle a hint repaint writes (y 444..480, inside band 9 only). */
++void ui_edit_begin(int row);
++void ui_edit_end(void);
++int  ui_edit_row_get(void);                /* the locked row, -1 in NAV */
++void ui_toast(const char *s);              /* navv8 L1: a transient message instead of the legend */
++void ui_toast_end(void);
++const char *ui_toast_get(void);            /* 0 = draw the normal legend */
++void ui_draw_hints(void);
++void ui_hints_box(int *x, int *y, int *w, int *h);
