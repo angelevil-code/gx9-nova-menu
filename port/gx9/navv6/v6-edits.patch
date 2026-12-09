@@ -1,0 +1,60 @@
+--- port/gx9/navv5/navanav.c
++++ port/gx9/navv6/navanav.c
+@@ -26,7 +26,7 @@
+  *      KEY_PREV/KEY_NEXT in EDIT change nothing and are counted in pageblocked=.  Leaving the page
+  *      in EDIT would hide the locked row, and on this body the same direction keys do both jobs.
+  *   D. FIRST-LOAD STORE SEMANTICS.  On a card without a:\NOVAUI.CFG the page shows ui.c's defaults
+- *      (Language=1) while the store's defaults are 0.  v3 wrote LANG_IDX=0 on the first save even
++ *      (Language=0 since navv6) while the store's defaults are 0.  v3 wrote LANG_IDX=0 on the first save even
+  *      though the operator saw 1.  navv4 adopts the page's values as the store baseline at load
+  *      (no dirty bit) and a SET confirm commits them; an untouched card still writes no file, a
+  *      SET->SET confirm writes the four values the page shows.  See nav_store_v4.h.
+@@ -49,6 +49,19 @@
+  *      -- writes exactly those 4 bytes, and every way out of the hold puts them back first.  With
+  *      MUTEKEY=0 the site is never even read: navv4, bit for bit.
+  *      Evidence: reports/swallow-study-2026-12-09.md, navv5/mute_key.h, test_navv5_mutekey.py.
++ *
++ * navv6 (this directory) = navv5 + the two product changes of nav_pages_v6.c, recorded in
++ * v6-edits.patch and verified by check_navv6.py (navv5/navanav.c + patch == this file, byte for byte):
++ *   H. MORE MENU PAGES.  The model grew from 6 pages / 28 rows to 9 pages / 47 rows (Looks,
++ *      Operation, Audio + one row each on Image Quality, Exposure and Focus).  The interaction layer
++ *      is unchanged: MAX_PAGE follows the model (0..8), the page list and the CFG PAGE= knob are the
++ *      same code paths navv4/navv5 use.  No new key, no new CFG key, no new firmware access.
++ *   I. LANGUAGE ROW IS READ-ONLY.  Row 0 of page 0 has ONE value now (the language the card's pack
++ *      carries), and SET on it does NOT enter EDIT: nav_enter_edit() refuses a row with fewer than
++ *      two values.  navv5's 20-name list let the operator pick a language that the pack could not
++ *      draw and the in-page switch never reloaded the block, so the screen did not change.  The
++ *      value/help in nav_pages_v6.c say what the pack really contains.  Everything else on page 0
++ *      (Menu style, S9 guide, Accent) is unchanged and still persists through nav_store.
+  *
+  * WHY TWO MODES (and not upstream's left/right change):
+  *   menu.c:569 changes an item with LEFT/RIGHT while UP/DOWN move the list, i.e. upstream needs two
+@@ -215,7 +228,7 @@
+ int nav_fullval;                             /* value index of the last FULL page composition      */
+ static int nav_edit_orig;                    /* the value at SET, restored by BACK (cancel)          */
+ static int nav_editbands;                    /* bands those value repaints recomposed (log)          */
+-#define MAX_PAGE      5u                     /* navv4: nav_page_count() is 6, i.e. 0..5             */
++#define MAX_PAGE      8u                     /* navv6: nav_page_count() is 9, i.e. 0..8             */
+ 
+ /* ---- the measured key word (2026-12-07, eight hardware dumps) ----
+  * 0x062191A8 is the first word of the firmware's key-scan structure.  It read 0 in five idle dumps;
+@@ -717,6 +730,10 @@
+ static void nav_enter_edit(void)
+ {
+     if (nav_mode == MODE_EDIT) return;
++    /* navv6 I: a row with fewer than two values has nothing to cycle (the Language row is the one
++     * such row: the pack carries one language).  SET then does nothing at all -- no EDIT band, no
++     * confirm, no store write -- so the row really is a read-only display, not a one-item editor. */
++    if (ui_value_count(ui_selected_row()) < 2) return;
+     nav_edit_row = ui_selected_row();
+     nav_edit_orig = ui_value_get(nav_edit_row);
+     nav_mode = MODE_EDIT;
+@@ -1475,7 +1492,7 @@
+     if (cfg.val3 < (u32)ui_value_count(3)) ui_value_set(3, (int)cfg.val3);
+     /* v2: the four PERSISTENT settings.  nav_store_load_v4() never fails; nav_store_stats[1] counts the
+      * loads that got nothing usable, so "the card carried a file" is stats[1]==0.  When the card has no
+-     * a:\NOVAUI.CFG (or it is damaged) the page keeps ITS OWN defaults (Language=1, guide=1) instead of
++     * a:\NOVAUI.CFG (or it is damaged) the page keeps ITS OWN defaults (Language=0, guide=1) instead of
+      * the store's (0,0,1,0) -- otherwise the very first open would silently switch the language row.
+      * navv4 defect B: the page's values are then ADOPTED into the store as its baseline (not dirty),
+      * so a later confirm writes what the page shows, while exiting without a confirm writes nothing. */

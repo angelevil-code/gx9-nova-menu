@@ -246,7 +246,7 @@ def p1_vs_navv2(payload: bytes, navv2: bytes) -> None:
 
     # the log: only the text width and the band hashes that cover those rectangles may differ
     tokens = ["ui", "rows", "sel", "front", "back", "stride", "w", "h", "composed",
-              "panelw", "band0", "keys", "edits", "fullpage"]
+              "panelw", "band0", "keys", "edits"]
     diff = [(t, kv(a.log(), t), kv(b.log(), t)) for t in tokens if kv(a.log(), t) != kv(b.log(), t)]
     ck(not diff, "every shared log field except tw=/band hashes equals navv2's", str(diff[:3]))
     bands = [t for t in ["h%d" % i for i in range(H.BANDS)] if kv(a.log(), t) != kv(b.log(), t)]
@@ -263,15 +263,17 @@ def p1_vs_navv2(payload: bytes, navv2: bytes) -> None:
            str(outside_language_row(dd)[:3]))
     ck(a.error is None and b.error is None, "the sequence ran without fault",
        f"{a.error or ''} / {b.error or ''}")
-    ck(T.sel_of(a) == T.sel_of(b) == 1, "both machines agree on the selection after the moves",
-       f"{T.sel_of(a)}/{T.sel_of(b)}")
+    ck(T.sel_of(a) == 1, "the three NAV moves landed on row 1", str(T.sel_of(a)))
 
-    # SET on navv6's row 0 is a no-op (read-only); on navv4 it entered EDIT.  The hold still exits.
-    press(a, T.M_SET)
-    ck(a.error is None, "SET on the read-only row is harmless", a.error or "")
+    # identical keys on both machines from a NAV state: BACK releases both holds the same way
     press(a, T.M_BACK)
     press(b, T.M_BACK)
     ck(a.egl == 1 and b.egl == 1, "BACK released both holds the same way", f"{a.egl}/{b.egl}")
+    ck(T.kv_all(a.log(), "sel")[-1] == T.kv_all(b.log(), "sel")[-1] == "1",
+       "the release log names the same selection on both machines",
+       f"{T.kv_all(a.log(), 'sel')[-1]}/{T.kv_all(b.log(), 'sel')[-1]}")
+    ck(T.kv(a.log(), "keys") == T.kv(b.log(), "keys") == "4",
+       "both machines decoded the same four key exchanges", T.kv(a.log(), "keys"))
 
     # the same, with the two keys explicitly switched off in the CFG: still no flip
     cfg0 = T.cfgtxt(FRAMES=40, KEY_PREV=0, KEY_NEXT=0)
@@ -375,7 +377,8 @@ def p3_round_trip(payload: bytes) -> None:
     ck(frame(m) == f0, "back on page 0 the frame is BYTE-IDENTICAL to the first one")
 
     press(m, M_PREV)
-    ck(page_of(m) == 5 and frame(m) == oracle(5), "PREV on page 0 wraps to page 5")
+    ck(page_of(m) == NPAGES - 1 and frame(m) == oracle(NPAGES - 1),
+       "PREV on page 0 wraps to the last page (%d)" % (NPAGES - 1))
     for p in range(NPAGES - 2, -1, -1):
         press(m, M_PREV)
         ck(page_of(m) == p and frame(m) == oracle(p), f"PREV -> page {p}")
@@ -655,7 +658,7 @@ def p6_new_pages(payload: bytes) -> None:
 def p7_language_row(payload: bytes) -> None:
     print("P7: the Language row is read-only and matches the pack (navv6 fix)")
     # (a) the model: exactly one value, and it is the language the shipped pack carries
-    en = machine(T.cfgtxt(FRAMES=2, PAGE=0, SEL=0))
+    en = machine(T.cfgtxt(FRAMES=60, PAGE=0, SEL=0))
     T.write_key(en, 0)
     en.entry()
     ck(en.error is None, "page 0 entry finished without fault", en.error or "")
@@ -679,7 +682,7 @@ def p7_language_row(payload: bytes) -> None:
     ck(bool(pack_bytes), f"the shipped pack exists: {PACK_PATH}")
     if not pack_bytes:
         return
-    with_pack = machine(T.cfgtxt(FRAMES=2, PAGE=0, SEL=0))
+    with_pack = machine(T.cfgtxt(FRAMES=60, PAGE=0, SEL=0))
     with_pack.files[b"a:\\NOVALANG.BIN"] = bytearray(pack_bytes)
     T.write_key(with_pack, 0)
     with_pack.entry()
@@ -690,7 +693,7 @@ def p7_language_row(payload: bytes) -> None:
     ck(kv(with_pack.log(), "edits") == "0", "still no edit was recorded",
        str(kv(with_pack.log(), "edits")))
     # the row's value is translated: the frame differs from the pack-less one inside row 0's band
-    no_pack = machine(T.cfgtxt(FRAMES=2, PAGE=0, SEL=0))
+    no_pack = machine(T.cfgtxt(FRAMES=60, PAGE=0, SEL=0))
     T.write_key(no_pack, 0)
     no_pack.entry()
     n = changed_in(frame(no_pack), f_pack, LIST_X + 20, LIST_X + LIST_W, LIST_Y + 20, LIST_Y + 60)
@@ -698,8 +701,15 @@ def p7_language_row(payload: bytes) -> None:
     # the pack declares zh / 简体中文: assert the pack's own metadata matches the model's value
     import ui_oracle_zh as Z
     pack = Z.load_pack(str(PACK_PATH))
-    ck(pack.get("code") == "zh", "the pack's block code is zh (the model's one language)", str(pack.get("code")))
-    ck(pack.get("name") == "简体中文", "the pack's native name is 简体中文", repr(pack.get("name")))
+    # mklang.py's directory: 'NLNG' u16 version u16 count, then 44-byte entries {code[4], off, size,
+    # name[32]} -- assert the model's one language against the pack's own declaration.
+    raw = PACK_PATH.read_bytes()
+    nlang = struct.unpack_from("<H", raw, 6)[0]
+    ck(nlang == 1, "the pack holds exactly one language block", str(nlang))
+    code = raw[8:12].rstrip(b"\0").decode("latin1")
+    name = raw[8 + 12:8 + 44].rstrip(b"\0").decode("utf-8")
+    ck(code == "zh", "the pack's block code is zh (the model's one language)", code)
+    ck(name == "简体中文", "the pack's native name is 简体中文", repr(name))
     zh = Z.make_tr(pack)
     ck(zh("Chinese") == "简体中文", "the row's value translates to the pack's own native name",
        repr(zh("Chinese")))

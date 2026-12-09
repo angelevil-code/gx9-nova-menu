@@ -26,7 +26,7 @@
  *      KEY_PREV/KEY_NEXT in EDIT change nothing and are counted in pageblocked=.  Leaving the page
  *      in EDIT would hide the locked row, and on this body the same direction keys do both jobs.
  *   D. FIRST-LOAD STORE SEMANTICS.  On a card without a:\NOVAUI.CFG the page shows ui.c's defaults
- *      (Language=1) while the store's defaults are 0.  v3 wrote LANG_IDX=0 on the first save even
+ *      (Language=0 since navv6) while the store's defaults are 0.  v3 wrote LANG_IDX=0 on the first save even
  *      though the operator saw 1.  navv4 adopts the page's values as the store baseline at load
  *      (no dirty bit) and a SET confirm commits them; an untouched card still writes no file, a
  *      SET->SET confirm writes the four values the page shows.  See nav_store_v4.h.
@@ -1492,7 +1492,7 @@ int entry(u32 status)
     if (cfg.val3 < (u32)ui_value_count(3)) ui_value_set(3, (int)cfg.val3);
     /* v2: the four PERSISTENT settings.  nav_store_load_v4() never fails; nav_store_stats[1] counts the
      * loads that got nothing usable, so "the card carried a file" is stats[1]==0.  When the card has no
-     * a:\NOVAUI.CFG (or it is damaged) the page keeps ITS OWN defaults (Language=1, guide=1) instead of
+     * a:\NOVAUI.CFG (or it is damaged) the page keeps ITS OWN defaults (Language=0, guide=1) instead of
      * the store's (0,0,1,0) -- otherwise the very first open would silently switch the language row.
      * navv4 defect B: the page's values are then ADOPTED into the store as its baseline (not dirty),
      * so a later confirm writes what the page shows, while exiting without a confirm writes nothing. */

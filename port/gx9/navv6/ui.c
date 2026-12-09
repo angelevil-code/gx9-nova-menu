@@ -103,7 +103,10 @@ static int ui_sel_mem[NAV_MAX_PAGES];    /* .bss: each page remembers where the 
 static int ui_val_other[NAV_MAX_PAGES][UI_MAX_ROWS];
 static int ui_ready;                     /* .bss: page_build() has run for ui_page          */
 
-int v_lang = 1, v_style = 0, v_guide = 1, v_accent = 0;   /* page 0, pages.c:227-233 defaults */
+/* navv6: v_lang starts at 0, the model's current value for the read-only Language row (navv5 had 1,
+ * the old 20-value list's "English").  The initializer must agree with nav_page_row_current(0, 0):
+ * a value index outside the row's list would make the preview card's selected entry unreachable. */
+int v_lang = 0, v_style = 0, v_guide = 1, v_accent = 0;   /* page 0, pages.c:227-233 defaults */
 
 static item ui_items[UI_MAX_ROWS];                       /* .bss: the current page, built      */
 static const char *ui_choices[UI_MAX_ROWS][UI_MAX_CHOICES];

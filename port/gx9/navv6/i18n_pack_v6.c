@@ -8,9 +8,9 @@
  * fail-closed rules -- is the shared file byte for byte; build_navv6.sh prints the shared sha256 and
  * check_navv6.py asserts the two files differ in exactly that one line.
  *
- * Original header follows.
- *
- * i18n_pack.c -- the REAL i18n behind gfx.c, for the GX9 payload build.
+ * Original header follows -- byte for byte, from its opening comment on.
+ */
+/* i18n_pack.c -- the REAL i18n behind gfx.c, for the GX9 payload build.
  *
  * ui_i18n.c is the English-only stub (tr() identity, i18n_glyph() -> 0).  That is correct while no
  * language file is on the card, and it stays the default build.  This file is the other half: it reads
