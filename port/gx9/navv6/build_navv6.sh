@@ -17,6 +17,19 @@
 #      SET on it enters nothing (navanav.c refuses a row with fewer than two values).  The pack's
 #      zh block is 68,116 B, over the shared loader's 64 KiB buffer, so navv6 owns a copy of
 #      i18n_pack.c with a 128 KiB ceiling (i18n_pack_v6.c); the shared file is untouched.
+#   3. PAYLOAD SELF-CHECK (new in navv6).  entry() verifies the GX9S trailer kit/payload_seal.py
+#      appends (fmt / abi / fw_ver / payload_len / crc32 / flags) BEFORE it touches one byte of RAM.
+#      The released artefact out/GX9LDR_NAVV6.BIN is the SEALED file (raw + 40 B); the GXLD head is
+#      unchanged, so entry is still 0x00A13009.  POLICY: rc 0 (sealed, intact) -> run; rc 1 with
+#      bytes_read == the GXLD size word (a genuine pre-trailer image) -> run as old format; anything
+#      else -> return 0, which is the stub's .Ldone: stock firmware path, no card write, no RAM
+#      patch.  The build seals twice and requires the two files to be byte-identical.
+#
+# BASELINE: navv6 = the P0-FIXED navv5 of 2026-12-09 (never-wipe trampoline, hook_swap's done gate,
+# three-state install with adoption, read-back restore, rel=/sitew=/osdsite=/osdrel=) + the two
+# product changes above.  `navv5/navanav.c + v6-edits.patch == navv6/navanav.c` is checked by
+# check_navv6.py group 15, and test_navv4_hooksafe.py H1-H7 (navv4's P0 suite, read-only) runs
+# against THIS binary so the rebase is behavioural, not textual.
 #
 # Artefact: out/GX9LDR_NAVV6.BIN.
 #
@@ -44,7 +57,7 @@ PARENT_BIN="$NOVA/out/GX9LDR_NAVV5.BIN"
 GUARD_BINS="$NOVA/out/GX9LDR_NOVAHOLD.BIN $NOVA/out/GX9LDR_NOVAHOLD_ZH.BIN $NOVA/out/GX9LDR_NOVAHOLD_PIN_ZH.BIN $NOVA/out/GX9LDR_NOVANAV.BIN $NOVA/out/GX9LDR_NOVANAV_EDIT.BIN $NOVA/out/GX9LDR_NAVV2.BIN $NOVA/out/GX9LDR_NAVV3.BIN $NOVA/out/GX9LDR_NAVV4.BIN $NOVA/out/GX9LDR_NAVV5.BIN"
 # navv6 derives from navv5: its sources are an INPUT, and its BIN must be the one this build's
 # provenance was verified against (a rebuilt-and-changed navv5 would invalidate "navv6 = navv5 + ...")
-PARENT_BIN_SHA=5c6cc1881c1cd151fce1a929bb4254b4bfa68f34b50c01a8dfaf1ad01747c26c
+PARENT_BIN_SHA=aeba46c0fbb8e2a135dd0dffda7f0ac627cd87f84a9e15585cb40bb282b6459f
 # navv6's language pack: 68,168 B, one zh block of 68,116 B (over the shared loader's 64 KiB
 # ceiling, which is why i18n_pack_v6.c exists).  Pinned so a translation change is visible here.
 NOVALANG_SHA=07651e3a6990128d7a52e67d1ffeb0e1551a9be62a22ec01282dfc834f07e32c
@@ -104,7 +117,7 @@ if [ "$PARENT_SHA_NOW" != "$PARENT_BIN_SHA" ]; then
 fi
 echo "build_navv6.sh: parent navv5 BIN sha256 = $PARENT_SHA_NOW (the derivation is still exact)"
 
-CF="--target=armv7a-none-eabi -march=armv7a -mthumb -O1 -ffreestanding -nostdlib -fPIC -fno-builtin -fno-inline -mfloat-abi=soft -mno-unaligned-access -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -I../sdk -I. -I../../../repo/developer/src -Wall -Wextra -Wno-unused-parameter -Wno-unused-const-variable -Wno-unused-variable -Wno-missing-field-initializers"
+CF="--target=armv7a-none-eabi -march=armv7a -mthumb -O1 -ffreestanding -nostdlib -fPIC -fno-builtin -fno-inline -mfloat-abi=soft -mno-unaligned-access -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -I../sdk -I../common -I. -I../../../repo/developer/src -Wall -Wextra -Wno-unused-parameter -Wno-unused-const-variable -Wno-unused-variable -Wno-missing-field-initializers"
 
 echo "build_navv6.sh: gfx.c    (upstream renderer, unchanged) sha256=$(sha256sum "$SRC/gfx.c" | cut -d' ' -f1)"
 echo "build_navv6.sh: assets.c (upstream fonts,    unchanged) sha256=$(sha256sum "$SRC/assets.c" | cut -d' ' -f1)"
@@ -130,11 +143,13 @@ clang $CF -fstack-usage -c nav_pages_v6.c -o "$OUT/nav_pages_v6.o"
 clang $CF -fstack-usage -c nav_store_v4.c -o "$OUT/nav_store_v4.o"
 clang $CF -fstack-usage -c osd_off.c -o "$OUT/osd_off.o"
 clang $CF -fstack-usage -c mute_key.c -o "$OUT/mute_key.o"
+echo "build_navv6.sh: compiling the payload self-check (selftest dropped: -DPAYLOAD_VERIFY_NO_SELFTEST)"
+clang $CF -DPAYLOAD_VERIFY_NO_SELFTEST -c ../common/payload_verify.c -o "$OUT/payload_verify.o"
 clang --target=armv7a-none-eabi -march=armv7a -mthumb -c blob.S -o "$OUT/blob.o"
 clang --target=armv7a-none-eabi -march=armv7a -mthumb -c blobv.S -o "$OUT/blobv.o"
 
 echo "build_navv6.sh: linking at 0x00A13000 (INCLUDE ../nova_payload_gx9.ld)"
-ld.lld -T navanav.ld --entry=entry --no-undefined --gc-sections "$OUT/navanav.o" "$OUT/nav_pages_v6.o" "$OUT/nav_store_v4.o" "$OUT/osd_off.o" "$OUT/mute_key.o" "$OUT/ui.o" "$OUT/i18n_pack_v6.o" "$OUT/plat_gx9.o" "$OUT/gfx.o" "$OUT/assets.o" "$OUT/blob.o" "$OUT/blobv.o" -o "$OUT/navv6.elf"
+ld.lld -T navanav.ld --entry=entry --no-undefined --gc-sections "$OUT/navanav.o" "$OUT/nav_pages_v6.o" "$OUT/nav_store_v4.o" "$OUT/osd_off.o" "$OUT/mute_key.o" "$OUT/ui.o" "$OUT/i18n_pack_v6.o" "$OUT/plat_gx9.o" "$OUT/gfx.o" "$OUT/assets.o" "$OUT/blob.o" "$OUT/blobv.o" "$OUT/payload_verify.o" -o "$OUT/navv6.elf"
 llvm-objcopy -O binary "$OUT/navv6.elf" "$OUT/navv6.raw.bin"
 "$PY" -B - "$OUT/navv6.raw.bin" "$OUT/navv6.bin" <<'EOF'
 import struct, sys
@@ -150,7 +165,7 @@ print("  image %d B + %d pad = %d B (GXLD size word)" % (len(raw), gap, want))
 EOF
 echo "build_navv6.sh: image $(wc -c < "$OUT/navv6.bin" | tr -d ' ') B"
 echo "build_navv6.sh: determinism -- a SECOND independent link of the same objects"
-ld.lld -T navanav.ld --entry=entry --no-undefined --gc-sections "$OUT/navanav.o" "$OUT/nav_pages_v6.o" "$OUT/nav_store_v4.o" "$OUT/osd_off.o" "$OUT/mute_key.o" "$OUT/ui.o" "$OUT/i18n_pack_v6.o" "$OUT/plat_gx9.o" "$OUT/gfx.o" "$OUT/assets.o" "$OUT/blob.o" "$OUT/blobv.o" -o "$OUT/navv6-b.elf"
+ld.lld -T navanav.ld --entry=entry --no-undefined --gc-sections "$OUT/navanav.o" "$OUT/nav_pages_v6.o" "$OUT/nav_store_v4.o" "$OUT/osd_off.o" "$OUT/mute_key.o" "$OUT/ui.o" "$OUT/i18n_pack_v6.o" "$OUT/plat_gx9.o" "$OUT/gfx.o" "$OUT/assets.o" "$OUT/blob.o" "$OUT/blobv.o" "$OUT/payload_verify.o" -o "$OUT/navv6-b.elf"
 llvm-objcopy -O binary "$OUT/navv6-b.elf" "$OUT/navv6-b.raw.bin"
 "$PY" -B - "$OUT/navv6-b.raw.bin" "$OUT/navv6-b.bin" <<'EOF'
 import struct, sys
@@ -166,10 +181,42 @@ EOF
 cmp "$OUT/navv6.bin" "$OUT/navv6-b.bin"
 echo "build_navv6.sh: the two links are byte-identical ($(sha256sum "$OUT/navv6.bin" | cut -d' ' -f1))"
 
+
 llvm-objdump -d --triple=thumbv7a-none-eabi "$OUT/navv6.elf" > "$OUT/navanav.disasm.txt"
 llvm-readelf -s -S -l "$OUT/navv6.elf" > "$OUT/navanav.readelf.txt"
 llvm-nm "$OUT/navv6.elf" | sort > "$OUT/navanav.nm.txt"
 llvm-size "$OUT/navv6.elf" > "$OUT/navanav.size.txt"
+
+ENTRY_SYM=$(grep -E ' [Tt] entry$' "$OUT/navanav.nm.txt" | cut -d' ' -f1)
+if [ "$ENTRY_SYM" != "00a13008" ]; then
+  echo "build_navv6.sh: entry symbol is 0x$ENTRY_SYM, want 0x00a13008 (GXLD + 8; the stub sets the Thumb bit)" >&2
+  exit 1
+fi
+echo "build_navv6.sh: entry symbol = 0x$ENTRY_SYM (the GXLD header is 8 B, so the stub blx's base+9)"
+echo "build_navv6.sh: sealing the payload -- GX9S trailer: fmt 1 / abi 1 / fw 0x0151 / flags 1 (fw-exact)"
+"$PY" -B "$NOVA/kit/payload_seal.py" seal "$OUT/navv6.bin" "$OUT/navv6.sealed.bin" --fw-ver 0x0151 --abi 1 --flags 1
+"$PY" -B "$NOVA/kit/payload_seal.py" verify "$OUT/navv6.sealed.bin" --expect-fw 0x0151 --expect-abi 1
+echo "build_navv6.sh: sealing again -- the trailer carries no clock and no randomness, so it must be identical"
+"$PY" -B "$NOVA/kit/payload_seal.py" seal "$OUT/navv6.bin" "$OUT/navv6.sealed-b.bin" --fw-ver 0x0151 --abi 1 --flags 1
+cmp "$OUT/navv6.sealed.bin" "$OUT/navv6.sealed-b.bin"
+"$PY" -B - "$OUT/navv6.bin" "$OUT/navv6.sealed.bin" <<'PYEOF'
+import struct, sys
+raw = open(sys.argv[1], "rb").read()
+sealed = open(sys.argv[2], "rb").read()
+if sealed[:len(raw)] != raw:
+    sys.exit("sealed file does not start with the raw image")
+if len(sealed) != len(raw) + 40:
+    sys.exit("sealed file is %d B, want raw %d + 40" % (len(sealed), len(raw)))
+if sealed[:8] != raw[:8]:
+    sys.exit("the 8-byte GXLD head changed (it must not: the trailer is appended after the image)")
+if sealed[8:12] != raw[8:12]:
+    sys.exit("the first entry instruction changed")
+if sealed[len(raw):len(raw) + 4] != b"GX9S":
+    sys.exit("no GX9S trailer at the size word")
+print("  sealed %d B (raw %d + 40), GXLD head and entry 0x00A13009 unchanged" % (len(sealed), len(raw)))
+PYEOF
+SEALED_SHA=$(sha256sum "$OUT/navv6.sealed.bin" | cut -d' ' -f1)
+echo "build_navv6.sh: sealed sha256=$SEALED_SHA"
 
 echo "build_navv6.sh: language pack (navv6's catalogue, 128 KiB loader ceiling)"
 "$PY" -B mklang_v6.py "$OUT/NOVALANG.BIN"
@@ -182,8 +229,8 @@ if [ "$LANG_SHA" != "$NOVALANG_SHA" ] || [ "$LANG_LEN" != "$NOVALANG_LEN" ]; the
 fi
 echo "build_navv6.sh: pack $LANG_LEN B sha256=$LANG_SHA"
 
-echo "build_navv6.sh: static checks (navv5's 18 groups + the read-only Language row group)"
-"$PY" -B check_navv6.py --elf "$OUT/navv6.elf" --bin "$OUT/navv6.bin" --disasm "$OUT/navanav.disasm.txt" --su "$OUT/navanav.su" --su-pages "$OUT/nav_pages_v6.su" --su-gfx "$OUT/gfx.su" --su-ui "$OUT/ui.su" --su-plat "$OUT/plat_gx9.su" --su-osd "$OUT/osd_off.su" --su-mute "$OUT/mute_key.su" --pack "$OUT/NOVALANG.BIN"
+echo "build_navv6.sh: static checks (navv5's 18 groups + the model, the P0 rebase, the self-check)"
+"$PY" -B check_navv6.py --elf "$OUT/navv6.elf" --bin "$OUT/navv6.bin" --sealed "$OUT/navv6.sealed.bin" --disasm "$OUT/navanav.disasm.txt" --su "$OUT/navanav.su" --su-pages "$OUT/nav_pages_v6.su" --su-gfx "$OUT/gfx.su" --su-ui "$OUT/ui.su" --su-plat "$OUT/plat_gx9.su" --su-osd "$OUT/osd_off.su" --su-mute "$OUT/mute_key.su" --pack "$OUT/NOVALANG.BIN"
 
 echo "build_navv6.sh: the site evidence, re-derived from the image this build used (S1-S9)"
 "$PY" -B verify_mutekey_site.py --img "$NOVA/out/gx9_dec/03_program.bin" --bin "$OUT/navv6.bin"
@@ -200,28 +247,44 @@ echo "build_navv6.sh: pages + accent + nine-page + new-page + language contract 
 echo "build_navv6.sh: EDIT contract + the read-only row (K1-K4, E0-E8)"
 "$PY" -B test_navv6_edit.py --bin "$OUT/navv6.bin" --readelf "$OUT/navanav.readelf.txt"
 
+echo "build_navv6.sh: the payload self-check (S0-S9 PC + R1-R8 runtime): sealed runs, one flipped byte does not"
+"$PY" -B test_navv6_seal.py --raw "$OUT/navv6.bin" --sealed "$OUT/navv6.sealed.bin" --readelf "$OUT/navanav.readelf.txt"
+
 echo "build_navv6.sh: navv4's OSDOFF contract against the real builder/applier (O0-O4)"
-"$PY" -B ../navv4/test_navv4_osdoff.py --bin "$OUT/navv6.bin" --readelf "$OUT/navanav.readelf.txt"
+"$PY" -B run_protected_test.py ../navv4/test_navv4_osdoff.py --bin "$OUT/navv6.bin" --readelf "$OUT/navanav.readelf.txt"
+
+echo "build_navv6.sh: navv4's P0 hook-recovery contract (H1-H7) against THIS binary"
+"$PY" -B run_protected_test.py ../navv4/test_navv4_hooksafe.py --bin "$OUT/navv6.bin" --readelf "$OUT/navanav.readelf.txt"
 
 echo "build_navv6.sh: release guard (7 released BINs + navv4/navv5, shared language catalogues, protected tree)"
 "$PY" -B test_navv6_guard.py
 
-cp "$OUT/navv6.bin" "$FINAL"
+cp "$OUT/navv6.sealed.bin" "$FINAL"
+RAW_LEN=$(wc -c < "$OUT/navv6.bin" | tr -d ' ')
+RAW_SHA=$(sha256sum "$OUT/navv6.bin" | cut -d' ' -f1)
 cp "$OUT/NOVALANG.BIN" "$NOVA/out/NOVALANG_NAVV6.BIN"
 END=$(grep -E ' [TtBbDd] _end$' "$OUT/navanav.nm.txt" | cut -d' ' -f1)
 SHA=$("$PY" -B -c "import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" "$FINAL")
 {
-  echo "payload=NOVA-GX9 NAVV6 -- navv5 + three new menu pages + the read-only Language row"
-  echo "provenance=port/gx9/navv6/navanav.c = port/gx9/navv5/navanav.c + v6-edits.patch (5 hunks); the other interaction sources are byte-identical to navv5's; the page model is nav_pages_v6.c/h (9 pages / 47 rows / 147 values); i18n_pack_v6.c is the shared loader with a 128 KiB ceiling"
+  echo "payload=NOVA-GX9 NAVV6 -- the P0-fixed navv5 + three new menu pages + the read-only Language row + a sealed self-check"
+  echo "provenance=port/gx9/navv6/navanav.c = port/gx9/navv5/navanav.c (the P0-fixed navv5 of 2026-12-09) + v6-edits.patch (8 hunks: the page count, the read-only-row guard, the payload self-check; every other change is prose)"
+  echo "p0_rebase=navsafe 2026-12-09: the trampoline is never wiped, hook_swap() has the st.done gate, install() is three-state (ORIG/OUR_PATCH/OTHER, OUR_PATCH adopted), restore_site() reads back, and the log carries rel=/sitew=/osdsite=/osdrel=; osd_off.c/h are navv5's byte for byte; ../navv4/test_navv4_hooksafe.py H1-H7 run against THIS binary"
+  echo "other_sources=ui_i18n.c nav_store_v4.c/h osd_off.c/h plat_gx9.c/h sites.h stub.S stubv.S blob.S blobv.S navanav.ld osd_stub.ld mute_key.c/h are byte-identical to navv5's; nav_pages_v6.c/h replace nav_pages_v4.c/h; ui.c carries the page-0 changes; i18n_pack_v6.c is the shared loader with a 128 KiB ceiling"
   echo "parent=out/GX9LDR_NAVV5.BIN sha256=$PARENT_SHA_NOW"
   echo "file=$FINAL"
+  echo "raw_file=$OUT/navv6.bin raw_size=$RAW_LEN raw_sha256=$RAW_SHA"
   echo "size=$(wc -c < "$FINAL" | tr -d ' ')"
   echo "sha256=$SHA"
   echo "gfx_c_sha256=$(sha256sum "$SRC/gfx.c" | cut -d' ' -f1)"
   echo "assets_c_sha256=$(sha256sum "$SRC/assets.c" | cut -d' ' -f1)"
   echo "nav_store_c_sha256=$(sha256sum ../navlib/nav_store.c | cut -d' ' -f1)"
   echo "i18n_pack_c_sha256=$(sha256sum ../nova_ui/i18n_pack.c | cut -d' ' -f1)"
-  echo "entry=0x00A13009 (GXLD +8, Thumb)"
+  echo "entry=0x00A13008 (GXLD + 8; the flashed stub calls base+9, i.e. the Thumb bit)"
+  echo "seal=kit/payload_seal.py seal --fw-ver 0x0151 --abi 1 --flags 1; trailer=40 B after the GXLD image, the 8-byte head is untouched"
+  echo "seal_verify=python kit/payload_seal.py verify -> PASS rc=0 (the build runs it, and test_navv6_seal.py S1-S9 re-derives it)"
+  echo "seal_policy=entry(): payload_verify(gx, gx[1], loader_status.bytes_read); rc==0 runs; rc==1 runs only when bytes_read==the GXLD size word (exact old format); anything else returns 0 = the stub's .Ldone = stock firmware, no card write, no RAM patch"
+  echo "seal_magic=GX9S; trailer fields: fmt=1 abi=1 fw_ver=0x0151 payload_len=$RAW_LEN crc32=the CRC over the raw image; reserved/pad zero"
+  echo "log_seal=the first log line carries seal=0 (sealed, trailer verified) or seal=1 (exact old-format image)"
   echo "hook_site=0x0480A442 (swap funnel; 40 4a 70 b5 unique in postboot1)"
   echo "stub_bytes=$(wc -c < "$OUT/stubh.bin" | tr -d ' ') at 0x03E9F098 (104 B padding of the loader slot)"
   echo "_end=0x$END"
@@ -249,7 +312,7 @@ SHA=$("$PY" -B -c "import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],'rb'
   echo "keys=KEYADDR=0x062191A8 KEY_UP=8 KEY_DOWN=10 KEY_SET=1000 KEY_BACK=80 KEY_AFAE=400 (measured 2026-12-07) KEY_PREV=0 KEY_NEXT=0"
   echo "mode=NAV default; SET enters EDIT on a row with 2+ values (row locked, UP/DOWN cycle); SET confirms; BACK cancels; BACK in NAV exits; page keys are ignored in EDIT"
   echo "render=page flip = recompose; list-window scroll = recompose; selection move = two rows; value step = row + card"
-  echo "tests=check_navv6.py (455) + verify_mutekey_site.py (19) + test_navv6_mutekey.py (138) + test_navv6_store.py (41) + test_navv6_pages.py (423) + test_navv6_edit.py (227) + ../navv4/test_navv4_osdoff.py (38) + test_navv6_guard.py (23) = 1364 assertions"
+  echo "tests=check_navv6.py (499) + verify_mutekey_site.py (19) + test_navv6_mutekey.py (138) + test_navv6_store.py (41) + test_navv6_pages.py (423) + test_navv6_edit.py (227) + test_navv6_seal.py (85) + ../navv4/test_navv4_osdoff.py (43) + ../navv4/test_navv4_hooksafe.py (57) + test_navv6_guard.py (23) = 1555 assertions"
   echo "novahold_regression=not run on navv6: novahold's pixel oracle models the OLD page 0 (the 20-language row); test_navv6_edit.py K4 asserts navv6 equals novahold everywhere EXCEPT that row and the card"
   echo "built=$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 } > "$OUT/build-info.txt"

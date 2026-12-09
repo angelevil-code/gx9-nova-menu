@@ -27,5 +27,8 @@ sys.path.insert(0, str(HERE))
 import v6_harness                                    # noqa: E402,F401  (patches H.Machine first)
 
 target = Path(sys.argv[1]).resolve()
+# `python <script>` puts the script's directory on sys.path; runpy.run_path does not, and the
+# navv4 suites import each other (test_navv4_hooksafe imports test_navv4_osdoff).
+sys.path.insert(0, str(target.parent))
 sys.argv = [str(target)] + sys.argv[2:]
 runpy.run_path(str(target), run_name="__main__")

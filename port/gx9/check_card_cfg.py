@@ -29,14 +29,17 @@ RANGES = {
     "DUMPMENU": (0, 1), "INJECT": (0, 1), "REVERT": (0, 1),
     "SAMPLE_MS": (100, 60000), "SAMPLES": (1, 16),
     "SCANLO": (0x04000000, 0x0FFFFFFF), "SCANHI": (0x04000000, 0x0FFFFFFF), "PANELW": (0, 2048), "PATTERN": (0, 1), "INV": (0, 1),
+    # nandbak 新增（port/gx9/nandbak/nandbak.c 的 cfg_num() 一一对应）
+    "NANDBAK": (0, 1), "FULL": (0, 1),
+    "OFFSET": (0x40000000, 0x470BFFFF), "LEN": (1, 0x01000000),
 }
 DEFAULTS = {"FRAMES": 300, "HOLD": 15000, "OSDOFF": 0, "SETTLE": 3000, "PROBE": 1, "DRAW": 1, "INTACT": 1}
 MAX_SIZE = 512
 
 
 def is_probe_mode(seen):
-    """探测型载荷不交互，键位映射可选（navprobe 用 PROBE/DUMPMENU 标识）。"""
-    return "PROBE" in seen or "DUMPMENU" in seen
+    """探测型载荷不交互，键位映射可选（navprobe 用 PROBE/DUMPMENU 标识，nandbak 用 NANDBAK）。"""
+    return "PROBE" in seen or "DUMPMENU" in seen or "NANDBAK" in seen
 
 
 def main() -> int:

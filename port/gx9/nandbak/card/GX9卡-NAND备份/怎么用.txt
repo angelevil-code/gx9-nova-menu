@@ -1,0 +1,52 @@
+════════ GX9 出厂分区备份卡（只读，不改任何东西）════════
+
+【这一版只干一件事】
+  把相机里 10 个"这台机器独有"的分区（校准 / 身份 / 网络 / NFC / 认证库）
+  读出来，算 CRC32，并把原始内容写到卡上。
+  全程**只读**：不写 NAND、不写 EEPROM、不改相机任何设置、不接管屏幕。
+
+【卡根放三个文件】
+  GX9LDR.BIN     （载荷本体）
+  NOVAHOLD.CFG   （NANDBAK=1，已配好，不要改）
+  怎么用.txt     （本文件，可以不放）
+
+【步骤】
+  1. 关机，插卡
+  2. 开机
+  3. **等 60 秒**（屏幕上什么都不用动，正常取景就行；不要按键、不要关机）
+  4. 关机
+  5. 拔卡，插电脑
+
+【卡上会出现】
+  NOVAHOLD.LOG          日志（几 KB，**这个发我**）
+  NBPOST3.BIN           128 KiB  postboot3
+  NBEEPOA.BIN           128 KiB  eep_ow_a
+  NBEEPOB.BIN           128 KiB  eep_ow_b
+  NBEEPADJ.BIN          128 KiB  eep_adj
+  NBEEPFIX.BIN          128 KiB  eep_fix
+  NBNINSHO.BIN          640 KiB  ninsho_db
+  NBNETA.BIN            128 KiB  eep_net_a
+  NBNETB.BIN            128 KiB  eep_net_b
+  NBWIFI.BIN            128 KiB  wifi_info
+  NBNFC.BIN             128 KiB  nfc_info
+  合计约 1.75 MB。
+
+【最重要的一句】
+  跑完把 NOVAHOLD.LOG 发我。里面每块都有一行
+      [nand] read N name=... crc32=XXXXXXXX ...
+  和第一块的判据
+      [nand] gate name=postboot3 want=989B8927 got=XXXXXXXX match=1
+  match=1 说明读出来的内容和官方 v1.5 的该分区**逐字节一致**——这才算这次飞行有效。
+  match=0 也要发我，说明这台机器的该分区和官方镜像不同（不是坏事，是信息）。
+
+【万一】
+  · 卡住了 / 一直不停：直接关机。本载荷不写相机任何东西，断电不会有任何残留。
+  · 卡上没出 NOVAHOLD.LOG：CFG 没被读到，或卡不是 FAT。把卡重新格式化再试。
+  · 只出了 LOG 没出 BIN：卡满或写保护了；LOG 里会有 fwrite=degraded，把 LOG 发我即可。
+  · 只想读一块：把 CFG 里 #OFFSET / #LEN 两行的 # 去掉（默认是 postboot3 那 128 KiB），
+    会写成一个 NBSINGLE.BIN。
+
+【为什么说它是只读的】
+  载荷里唯一的固件 NAND 入口是厂商自己的"逻辑读"函数（0x041FFECE）。
+  镜像里没有 NAND 写入口、没有擦除入口、没有任何"往相机内存写"的函数——
+  构建时的静态扫描逐条断言了这一点（见 port/gx9/nandbak/check_nandbak.py）。

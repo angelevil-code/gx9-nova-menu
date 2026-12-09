@@ -1,25 +1,40 @@
-# navv6 — NOVA-GX9 载荷（navv5 + 3 个新菜单页 + 只读的「语言」行）
+# navv6 — NOVA-GX9 载荷（P0 修复后的 navv5 + 3 个新菜单页 + 只读的「语言」行 + 载荷自校验）
 
-本目录是**纯新增**产物：`port/gx9/navv5/` 的完整副本作为起点，只改本目录内的文件（外加把 navv6 自己的
+本目录是**纯新增**产物：**P0 修复后的** `port/gx9/navv5/`（2026-12-09 navsafe）的完整副本作为起点，只改本目录内的文件（外加把 navv6 自己的
 中文词条放进本目录的 `lang_zh_v6.txt`，见 §3.3）。`navv2/`、`navv3/`、`navv4/`、`navv5/`、`novahold/`、
 `novanav/`、`hookdraw/`、`repo/` 全部是只读输入；`build_navv6.sh` 在构建前后各校验一次受保护目录清单
-（`out/protected-before.txt`，503 个 navv2/navv3/navv4/novahold/novanav/hookdraw/repo 文件 + navv5 的
+（`out/protected-before.txt`，533 个 navv2/navv3/navv4/novahold/novanav/hookdraw/repo 文件 + navv5 的
 全部源码，路径/大小/mtime）、**9 个 BIN 的 sha256**（7 个已发布 + navv4 + navv5），任一变化即拒绝出包。
 清单**剪掉任何 `out*` 目录与 `__pycache__`**（navv4 踩过的坑：`out/` 与 `out_zh/` 会让构建在整套
 `verify_all.sh` 里产生顺序依赖）。
 
-- 产物：`out/GX9LDR_NAVV6.BIN`（GXLD，209,944 B，入口 `0x00A13009`，Thumb）
+- 产物：`out/GX9LDR_NAVV6.BIN`（GXLD + **40 B GX9S 自校验尾**，211,008 B；裸包 210,968 B；入口符号
+  `0x00A13008`，刷入的 stub 调 `base+9` 即 Thumb）
 - 语言包：`out/NOVALANG_NAVV6.BIN`（68,168 B，navv6 的 zh 块 68,116 B）
 - 构建：`sh port/gx9/navv6/build_navv6.sh`（约 5 分钟，全部离线）
 - 证据：`port/gx9/navv6/out/build-info.txt`、`navanav.disasm.txt`、`navanav.readelf.txt`、
   `out/mutekey/verify_site.{json,out}`
 
-## 1. 与 navv5 的差异（只有两条）
+## 1. 与 navv5 的差异（三条：页面、语言行、载荷自校验）
 
 | # | 差异 | 代码 | 测试 |
 |---|---|---|---|
 | H | 菜单从 **6 页 / 28 行 / 121 值** 扩到 **9 页 / 47 行 / 147 值**：新增 Looks、Operation、Audio 三页，并在 Image Quality / Exposure / Focus 各加行 | `nav_pages_v6.c/.h`（从 navv5 的 `nav_pages_v4.c/.h` 改名并扩写；每个新行都有 `文件:行号`） | `test_navv6_pages.py` P2/P3/P6（新页可达、行号不越界、值列表长度）+ `check_navv6.py` group 6/19（模型 9/47/147 由源码重算） |
 | I | 第 1 页第 1 行「语言」改为**只读展示**：值列表只剩语言包真正带的那一项（中文），SET 不再进入 EDIT，帮助文本写明"只带简体中文，其他语言需另配 NOVALANG.BIN" | `nav_pages_v6.c`、`ui.c`、`navanav.c`（`nav_enter_edit()` 对 <2 值的行直接返回） | `test_navv6_pages.py` P7（语言行新语义）+ `test_navv6_edit.py` E1/E5（SET 无效）+ `test_navv6_store.py` S7（不写盘）+ `check_navv6.py` group 19 |
+| J | **载荷自校验（navv6 新增）**：`entry()` 做的第一件事，是校验 `kit/payload_seal.py` 追加的 40 B GX9S 尾（fmt / abi / fw_ver / payload_len / crc32 / flags），失败直接回原厂路径。发布产物 `out/GX9LDR_NAVV6.BIN` 是**封尾版**（裸包 210,968 B + 40 B = 211,008 B），GXLD 头不动 | `navanav.c`（entry 开头）、`build_navv6.sh`（编译 `../common/payload_verify.c` + 链接 + seal/verify） | `test_navv6_seal.py` S0–S9 / R1–R8 + `check_navv6.py` group 21 |
+
+### 1.1 自校验策略（写死，不让读者猜）
+
+| `payload_verify()` 返回值 | 含义 | 行为 |
+|---|---|---|
+| `0` | 封尾完好：CRC / ABI / 固件版本 / 长度 / flags 全对 | 正常运行；日志 `seal=0` |
+| `1`（无尾）**且** `bytes_read == GXLD size word` | 真正的老格式：文件正好在 size 字处结束 | 正常运行（老格式兼容）；日志 `seal=1` |
+| 其他（`-1..-10`，或 `1` 但还有多余字节） | CRC / 截断 / magic / fmt / ABI / 固件 / flags 不符，或尾被打坏后留下垃圾 | `return 0` → stub `.Ldone` → 原厂 `0x0407C8EE`；不写卡、不写日志、不改一个字节 RAM |
+
+无签名：尾 magic 被打坏时无法与"老格式"区分（无签名方案的诚实边界，
+`reports/payload-integrity-2026-12-09.md` §9），所以"老格式"只接受**正好在 size 字结束**的文件；
+带 40 B 垃圾的封尾文件一律拒绝。
+
 
 其余一切（OSDOFF、MUTEKEY、键位、hook、卡片契约、日志文件名、存储语义、帧缓冲策略）与 navv5
 **逐字节相同**：`check_navv6.py` 第 15 组逐个文件比对 navv6 与 navv5 的 sha256，并把
@@ -174,11 +189,11 @@ RAM 上：`.bss` 只多 64 KiB，构建报告 `_end=0x00A8A5DC`，离 memplan sl
 
 ## 6. 构建链与自洽性
 
-`v6-edits.patch`（**5 个 hunk / 1 个文件**）是 navanav.c 的唯一"差异来源"，
+`v6-edits.patch`（**8 个 hunk / 1 个文件**）是 navanav.c 的唯一"差异来源"，
 `check_navv6.py` 用严格上下文（无 fuzz）把它应用到 `navv5/navanav.c` 后与 `navv6/navanav.c` 逐字节比较：
 
 ```
-navv5/navanav.c --v6-edits.patch(5)--> navv6/navanav.c
+navv5/navanav.c --v6-edits.patch(8)--> navv6/navanav.c
 其余 16 个交互层源文件               == navv5 的同名文件（sha256 逐个比对）
 nav_pages_v6.c/h                     替换 navv5 的 nav_pages_v4.c/h（模型本身是交付物）
 ui.c / ui.h                          页面 0 的值/上限/TW 列表/注释
@@ -194,28 +209,41 @@ mklang_v6.py / lang_extra.txt / lang_zh_v6.txt   语言包构建
 1. 9 个受保护 BIN 的 sha256 + 受保护源码清单（前后各一次）+ 父产物 `GX9LDR_NAVV5.BIN` sha256 校验
 2. 汇编 swap stub（48 B）和 visibility trampoline（28 B，链接在 `0x03E9F0C8`）
 3. 编译上游 `gfx.c/assets.c`（哈希不变）、平台层、`i18n_pack_v6.c`、`ui.c`、`navanav.c`、
-   `nav_pages_v6.c`、`nav_store_v4.c`、`osd_off.c`、`mute_key.c`、两个 blob
-4. 链接 `0x00A13000`，GXLD 尺寸校验，第二次独立链接要求逐字节相同
+   `nav_pages_v6.c`、`nav_store_v4.c`、`osd_off.c`、`mute_key.c`、两个 blob，以及
+   `../common/payload_verify.c`（`-DPAYLOAD_VERIFY_NO_SELFTEST`，+670 B 左右）
+4. 链接 `0x00A13000`，GXLD 尺寸校验，第二次独立链接要求逐字节相同；
+   `kit/payload_seal.py seal … --fw-ver 0x0151 --abi 1 --flags 1` 封尾，`verify` 必须 PASS，
+   再封一次要求逐字节相同（trailer 无时钟、无随机）
 5. `mklang_v6.py` 生成 `NOVALANG.BIN`，sha256/长度与脚本里的钉值一致
 6. `check_navv6.py`（19 组）+ `verify_mutekey_site.py`（19 条，站点证据从本次镜像重推）
-7. `test_navv6_mutekey.py` / `test_navv6_store.py` / `test_navv6_pages.py` / `test_navv6_edit.py`
-   + navv4 的 OSDOFF 套件（全部跑在**本 BIN** 上）
+7. `test_navv6_mutekey.py` / `test_navv6_store.py` / `test_navv6_pages.py` / `test_navv6_edit.py` /
+   `test_navv6_seal.py` + navv4 的 OSDOFF **和 P0 hooksafe** 套件（全部跑在**本 BIN** 上；
+   navv4 的两个套件经 `run_protected_test.py` 运行，不改它们一个字节）
 8. 复制到 `out/GX9LDR_NAVV6.BIN` 与 `out/NOVALANG_NAVV6.BIN`，写 `out/build-info.txt`，再校验一次
    受保护清单与 9 个 BIN
 
-## 7. 测试（全部离线：unicorn + 静态）— 合计 1364 条断言
+## 7. 测试（全部离线：unicorn + 静态）— 合计 1555 条断言
 
 | 套件 | 条数 | 内容 |
 |---|---|---|
-| `check_navv6.py` | **455** | navv5 的 18 组静态红线（ABI / 可加载性 / 渲染器 / 字体 / hook / stub / B.W / 地址政策 / Thumb / 红线 / 栈预算 / 卡片契约 / 键接口 / OSDOFF / MUTEKEY…）+ 第 6 组的新页串与"20 个死语言名必须消失" + 第 19 组的模型 9/47/147、只读行、包上限 |
+| `check_navv6.py` | **499** | navv5 的 18 组静态红线（ABI / 可加载性 / 渲染器 / 字体 / hook / stub / B.W / 地址政策 / Thumb / 红线 / 栈预算 / 卡片契约 / 键接口 / OSDOFF / MUTEKEY…）+ 第 6 组的新页串与"20 个死语言名必须消失" + 第 19 组的模型 9/47/147、只读行、包上限 |
 | `verify_mutekey_site.py` | 19 | 从本次构建用的镜像重新推导站点每一字节（S1–S9） |
 | `test_navv6_mutekey.py` | 138 | T1–T6：MUTEKEY=0/1、安装闸门、4 条退出路径、拒绝场景、KEYADDR、释放 |
 | `test_navv6_store.py` | 41 | S1–S8（含只读行的 S7：SET→SET 不写盘） |
 | `test_navv6_pages.py` | 423 | P1–P7：页模型、9 页、强调色、中文包、新页边界、只读语言行 |
 | `test_navv6_edit.py` | 227 | K1–K4 + E0–E8：EDIT 语义、取消、页面键模式门、只读行、内容页只改内存 |
-| `../navv4/test_navv4_osdoff.py` | 38 | OSDOFF O0–O4（真 builder/applier） |
+| `test_navv6_seal.py` | 85 | S0–S9（封尾/校验/翻字节/截断/去尾）+ R1–R8（封尾跑、翻字节拒、老格式跑、垃圾尾拒、ABI/固件/短读拒） |
+| `../navv4/test_navv4_osdoff.py` | 43 | OSDOFF O0–O4（真 builder/applier） |
+| `../navv4/test_navv4_hooksafe.py` | 57 | P0 H1–H7：不擦 trampoline、陈旧 B.W 放行、收养 OUR_PATCH、外来站点拒绝、回读失败上报、两轮回收、OSDOFF 收养 |
 | `test_navv6_guard.py` | 23 | 7 个已发布 BIN + navv4/navv5 的 sha256；共享 zh.txt/en.txt；受保护源码清单（out* 已剪） |
-| **合计** | **1364** | 0 failed |
+| **合计** | **1555** | 0 failed |
+
+**跑在 unicorn 上的套件为什么先 `import v6_harness`**：共享的 `port/gx9/novahold/test_novahold_unicorn.py`
+造 `Machine` 时给 `entry()` 的 `r0=loader_status` 是**全 0**（那时还没有封尾），而 navv6 的入口要读
+`bytes_read`。`v6_harness.py` 在每次 `entry()` 前把 `{open_rc, bytes_read, ret, tries}` 写成真正映射进去的
+镜像长度——这正是刷进闪存的 stub 会写的内容（`loader_gx9.S:118`），所以测试验的就是相机上的那条路。
+navv4 的两个只读套件由 `run_protected_test.py` 先导入它再 `runpy` 执行，navv4 目录一个字节都不动。
+**新加套件跑 navv6 时也要先 `import v6_harness`**，否则 `bytes_read=0` 会被入口按 `PV_ERR_ARG` 正确拒绝。
 
 **T1 的改动要说明**：navv5 的 T1 断言"MUTEKEY=0 与 navv4 逐字节相同"。navv6 有意改了第 1 页第 1 行，
 所以逐字节相同已不可能。navv6 的 T1 保留全部可测部分：帧差异**只**允许落在 Language 行带与预览卡内；

@@ -13,7 +13,7 @@ What is different, and why (navv6):
              the four rows added to pages 1..3) and the read-only Language row's own strings, and
              asserts the 20 dead upstream language names are GONE from the image.
   * group 15 the provenance is navv5 + v6-edits.patch:
-                navv5/navanav.c --v6-edits.patch(5)--> navv6/navanav.c
+                navv5/navanav.c --v6-edits.patch(8)--> navv6/navanav.c
              every OTHER source file of the interaction layer must still be BYTE-IDENTICAL to
              navv5's; the changed/new files are listed explicitly (nav_pages_v6.c/h replace
              navv5's nav_pages_v4.c/h, ui.c carries the page-0 changes, i18n_pack_v6.c is the
@@ -31,6 +31,7 @@ import hashlib
 import re
 import struct
 import sys
+import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -425,6 +426,8 @@ def main() -> int:
     ap.add_argument("--pack", default=str(HERE / "out" / PACK_NAME))
     ap.add_argument("--sdk", default=str(ROOT / "port" / "gx9" / "sdk" / "gx9.h"))
     ap.add_argument("--addrmap", default=str(ROOT / "out" / "gx9_port" / "gx9_addrmap_final.tsv"))
+    ap.add_argument("--sealed", default=str(HERE / "out" / "navv6.sealed.bin"),
+                    help="the SEALED artefact the build appends the GX9S trailer to")
     args = ap.parse_args()
 
     elf = check_min.Elf(Path(args.elf))
@@ -766,7 +769,13 @@ def main() -> int:
     in_code = [o for o in hits70 if check_ui.inside(franges, PAYLOAD_BASE + o)]
     ck(not in_code, "no 0x70 word lies inside executable code (font/string data may hold one)",
        f"{len(hits70)} data hits, {len(in_code)} in code")
-    ck(not any(FLASH_LO <= w < FLASH_HI for w in consts), "no materialised flash-window constant")
+    # 0x444C5847 is the ASCII bytes "GXLD" (the header magic payload_verify.c compares against),
+    # not a flash address; every OTHER word in the window would be one.
+    GXLD_MAGIC_W = 0x444C5847
+    flashish = [w for w in consts if FLASH_LO <= w < FLASH_HI and w != GXLD_MAGIC_W]
+    ck(not flashish, "no materialised flash-window constant (the GXLD magic excluded)",
+       ", ".join("0x%08X" % w for w in flashish[:4]))
+    ck(GXLD_MAGIC_W in consts, "the GXLD magic is the one exception and it IS materialised")
     # navv3 B: pages.c:254-255's four accents, as the 0xAARRGGBB words the renderer blends with.
     # They live in ui.c's ACC_RGB[] .data table, so the word set -- not the constant scanner -- is
     # where they show up.
@@ -864,7 +873,7 @@ def main() -> int:
         ck(got == mine, f"{rel(mine_path)} == {rel(base_path)} + {patch_path.name}, byte for byte",
            first_line_diff(got, mine))
 
-    provenance("navanav.c", V5DIR / "navanav.c", V6P, 5, HERE / "navanav.c",
+    provenance("navanav.c", V5DIR / "navanav.c", V6P, 8, HERE / "navanav.c",
                target="port/gx9/navv6/navanav.c")
 
     IDENTICAL_TO_V5 = ["ui_i18n.c", "nav_store_v4.c", "nav_store_v4.h", "osd_off.c", "osd_off.h",
@@ -1134,6 +1143,118 @@ def main() -> int:
         ck("简体中文".encode("utf-8") in pk,
            "the pack carries 简体中文 (the row's translated value / @name)")
         ck(len(pk) <= 256 * 1024, "the pack file itself is small enough for the card reader", f"{len(pk)} B")
+
+
+    # ---- 20. the P0 hook-recovery rebase ----------------------------------
+    group("20. P0 hook-recovery: navv6 carries navsafe's 2026-12-09 fix for navv4/navv5")
+    v5nav = (V5DIR / "navanav.c").read_text(encoding="utf-8")
+    # the five P0 behaviours, by their source spelling.  The behavioural proof is H1-H7 of
+    # ../navv4/test_navv4_hooksafe.py, which build_navv6.sh runs against THIS binary.
+    ck("if (st.done) return 0u;" in nav,
+       "hook_swap() passes through once the hold is released (the st.done gate)")
+    ck("wipe_stub" not in nav, "navv6 never wipes the trampoline (P0-1/P0-3)",
+       str(nav.count("wipe_stub")))
+    ck("static u32 restore_site(u32 patched)" in nav and "REL_NOTOURS" in nav,
+       "the release restores only when the site holds OUR patch word (P0-3)")
+    ck(nav.count("p_peek32(FUNNEL) == FUNNEL_ORIG") >= 2,
+       "the restore writes the original bytes back and READS them back",
+       str(nav.count("p_peek32(FUNNEL) == FUNNEL_ORIG")))
+    ck("else if (site == patch)" in nav and "st.patched = patch;" in nav,
+       "install() is three-state (ORIG / OUR_PATCH / OTHER) and adopts a leftover patch (P0-2)")
+    ck("return WHY_BLOB;" in nav and "if (st.patched) st.rel = restore_site(st.patched);" in nav,
+       "a refused install gives an adopted site back instead of stranding it")
+    ck('sb_s(&s, " rel=")' in nav and "sb_rel(" in nav,
+       "the release verdict is logged (rel= 0 / 0x41 / 0x42 / 0x43)")
+    ck('sb_s(&s, " sitew=0x")' in nav, "the word install() read is logged (sitew=)")
+    ck("osd_off_site_word()" in nav and "osd_off_rel()" in nav,
+       "the OSD plane logs its own install word and restore verdict (osdsite=/osdrel=)")
+    for marker in ("if (st.done) return 0u;", "else if (site == patch)", "REL_NOTOURS"):
+        ck(marker in v5nav, "the same P0 marker is in navv5/navanav.c: " + marker[:34])
+    ck((HERE / "osd_off.c").read_bytes() == (V5DIR / "osd_off.c").read_bytes()
+       and (HERE / "osd_off.h").read_bytes() == (V5DIR / "osd_off.h").read_bytes(),
+       "osd_off.c/h are navv5's P0-fixed files, not the pre-fix copies")
+    for f in ("navanav.c", "osd_off.c"):
+        src = (HERE / f).read_text(encoding="utf-8")
+        ck("wipe_stubv" not in src and "wipe_stub" not in src, f"{f}: the wipe helpers are gone")
+    for s in ("rel=", "sitew=0x", "osdsite=0x", "osdrel="):
+        ck(s.encode() in raw, f"log token present: {s}")
+    # and the rebase claim is exact: navv5 + v6-edits.patch == navv6 is group 15; here the P0 code
+    # itself must be the SAME TEXT, not merely "somewhere in the file".  Each region below is a
+    # block navsafe rewrote; navv6 must carry it verbatim.
+    def region(src, a, b, what):
+        try:
+            i = src.index(a)
+            j = src.index(b, i)
+        except ValueError:
+            ck(False, f"navanav.c has the {what} region ({a.strip()!r})")
+            return None
+        return src[i:j]
+
+    for a, b, what in (
+            ("static int slot_is_our_stub(void)", "/* returns 1 = suppress the exchange",
+             "slot_is_our_stub + restore_site + unhook"),
+            ("    site = p_peek32(FUNNEL);", "    /* (e) the 104 B of padding",
+             "install()'s three-state site check"),
+            ("    iw = install();", "    st.rr = cfg.rerender;",
+             "entry()'s install-refusal path")):
+        r5 = region(v5nav, a, b, what)
+        r6 = region(nav, a, b, what)
+        ck(r5 is not None and r6 is not None and r5 == r6,
+           f"{what} is byte-identical to the P0-fixed navv5's", first_line_diff(r5 or "", r6 or ""))
+    # the two release sites that used to wipe the trampoline: same text in navv5 and navv6, and the
+    # wipe call is gone from both (H1/H2/H5 prove the behaviour under unicorn).
+    for line in ("            unhook();        /* fail closed: give the site back; the trampoline STAYS (P0-1) */",
+                 "                unhook();             /* fail closed; the trampoline STAYS (P0-1) */"):
+        ck(nav.count(line) == 1 and v5nav.count(line) == 1,
+           "the P0 release site is the fixed navv5's: " + line.split("/*")[1].strip()[:28])
+
+
+    # ---- 21. the payload self-check --------------------------------------
+    group("21. payload self-check: GX9S trailer verified before the first RAM write")
+    ck('#include "../common/payload_verify.h"' in nav,
+       "navanav.c includes ../common/payload_verify.h")
+    i_entry = nav.index("int entry(u32 status)")
+    i_verify = nav.index("payload_verify(gx, gx[1], ls->bytes_read)")
+    i_init = nav.index("init_mem();", i_entry)
+    ck(i_entry < i_verify < i_init,
+       "payload_verify() is the first thing entry() does (before init_mem())",
+       f"entry<{i_verify - i_entry}<init")
+    ck("if (vrc != PV_OK && !(vrc == PV_NO_TRAILER && ls->bytes_read == gx[1])) return 0;" in nav,
+       "the documented policy is the code: sealed or exact old format runs, everything else returns")
+    ck("const unsigned *gx = (const unsigned *)0x00A13000u;" in nav,
+       "the GXLD head is read from 0x00A13000")
+    ck("payload_verify" in syms, "payload_verify is a linked symbol")
+    ck("payload_verify_selftest" not in syms,
+       "the selftest is compiled out (-DPAYLOAD_VERIFY_NO_SELFTEST)")
+    ck("payload_verify.o" in (HERE / "build_navv6.sh").read_text(encoding="utf-8"),
+       "build_navv6.sh links payload_verify.o")
+    bsrc = (HERE / "build_navv6.sh").read_text(encoding="utf-8")
+    ck("-DPAYLOAD_VERIFY_NO_SELFTEST" in bsrc and "../common/payload_verify.c" in bsrc,
+       "build_navv6.sh compiles ../common/payload_verify.c with the selftest off")
+    ck("payload_seal.py" in bsrc and ' --fw-ver 0x0151 --abi 1 --flags 1' in bsrc,
+       "build_navv6.sh seals with --fw-ver 0x0151 --abi 1 --flags 1")
+    ck('verify "$OUT/navv6.sealed.bin"' in bsrc, "build_navv6.sh verifies the sealed artefact")
+    ck("-DPAYLOAD_FW_EXPECTED" not in bsrc,
+       "the build does not override the firmware word (the header's 0x0151 applies)")
+    pvh = (HERE.parent / "common" / "payload_verify.h").read_text(encoding="utf-8")
+    ck("#define PAYLOAD_FW_EXPECTED  0x0151u" in pvh, "payload_verify.h expects fw 0x0151")
+    ck("#define PAYLOAD_ABI_EXPECTED 1u" in pvh, "payload_verify.h expects ABI 1")
+    ck("#define PV_TRAILER_SIZE    40u" in pvh, "the trailer is 40 B")
+    sealed_path = Path(args.sealed)
+    if sealed_path.exists():
+        sealed = sealed_path.read_bytes()
+        ck(len(sealed) == len(raw) + 40, "the sealed artefact is raw + 40 B",
+           f"{len(sealed)} = {len(raw)} + 40")
+        ck(sealed[:len(raw)] == raw, "its first size-word bytes are the raw image, byte for byte")
+        ck(sealed[len(raw):len(raw) + 4] == b"GX9S", "the trailer magic is GX9S",
+           repr(sealed[len(raw):len(raw) + 4]))
+        fw, plen = struct.unpack_from("<II", sealed, len(raw) + 0x08)
+        ck(fw == 0x0151 and plen == len(raw),
+           "the trailer names fw 0x0151 and this image's length", f"0x{fw:04X}/{plen}")
+        ck(struct.unpack_from("<I", sealed, len(raw) + 0x10)[0]
+           == zlib.crc32(raw) & 0xFFFFFFFF, "the trailer CRC equals zlib.crc32(image)")
+    else:
+        ck(False, f"the sealed artefact exists: {sealed_path}")
 
     print()
     print(f"{CHECKS} checks, {FAILS} failed")

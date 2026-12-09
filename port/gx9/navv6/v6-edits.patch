@@ -32,16 +32,25 @@
   *
   * WHY TWO MODES (and not upstream's left/right change):
   *   menu.c:569 changes an item with LEFT/RIGHT while UP/DOWN move the list, i.e. upstream needs two
-@@ -215,7 +231,7 @@
+@@ -144,6 +160,7 @@
+ #include "nav_store_v4.h"       /* navv4: navlib/nav_store.c + adopt/commit (a:\NOVAUI.CFG)          */
+ #include "osd_off.h"            /* navv4: camera OSD plane switch (CFG OSDOFF=0/1)                    */
+ #include "mute_key.h"           /* navv5: key-publisher mute (CFG MUTEKEY=0/1)                        */
++#include "../common/payload_verify.h"  /* navv6: the GX9S trailer self-check (kit/payload_seal.py)      */
+ 
+ /* clean+invalidate, ARM mode (even address): only to drop stale cache lines before READING a
+  * buffer the GPU may have rewritten (the INTACT probe). Never in the paint path. */
+@@ -215,7 +232,8 @@
  int nav_fullval;                             /* value index of the last FULL page composition      */
  static int nav_edit_orig;                    /* the value at SET, restored by BACK (cancel)          */
  static int nav_editbands;                    /* bands those value repaints recomposed (log)          */
 -#define MAX_PAGE      5u                     /* navv4: nav_page_count() is 6, i.e. 0..5             */
++static u32 nav_seal_rc;                      /* navv6: payload_verify() verdict (0 = sealed, 1 = old format) */
 +#define MAX_PAGE      8u                     /* navv6: nav_page_count() is 9, i.e. 0..8             */
  
  /* ---- the measured key word (2026-12-07, eight hardware dumps) ----
   * 0x062191A8 is the first word of the firmware's key-scan structure.  It read 0 in five idle dumps;
-@@ -727,6 +743,10 @@
+@@ -727,6 +745,10 @@
  static void nav_enter_edit(void)
  {
      if (nav_mode == MODE_EDIT) return;
@@ -52,7 +61,59 @@
      nav_edit_row = ui_selected_row();
      nav_edit_orig = ui_value_get(nav_edit_row);
      nav_mode = MODE_EDIT;
-@@ -1556,7 +1576,7 @@
+@@ -1204,6 +1226,11 @@
+ 
+     s.p = log; s.n = (u32)sizeof log - 1u;
+     sb_s(&s, "NOVA-GX9 NOVANAV-EDIT v1 gxld=0x"); sb_x8(&s, p_peek32(0x00A13000u + 4u));
++    /* navv6 payload self-check: seal= 0 = the GX9S trailer verified (CRC/ABI/fw/flags all matched),
++     * 1 = an exact-length pre-trailer image ran under the documented legacy policy.  A payload that
++     * failed the check never reaches this line (it returned before init_mem()), so a log that
++     * exists at all is evidence the image passed. */
++    sb_s(&s, " seal="); sb_d(&s, nav_seal_rc);
+     sb_s(&s, " when="); sb_s(&s, final ? "final" : "install");
+     sb_s(&s, " verdict=");
+     if (st.verdict == V_HOOKED) { sb_s(&s, st.done ? "HOOKED-THEN-RELEASED" : "HOOKED"); }
+@@ -1540,8 +1567,37 @@
+ {
+     u32 why, iw, pix;
+     rec_t r;
+-    (void)status;
+-    init_mem();
++    /* navv6 PAYLOAD SELF-CHECK -- the first thing this payload does, before init_mem() touches one
++     * byte of our .data/.bss and long before any card / RAM / firmware write.
++     *
++     * kit/payload_seal.py appends a 40-byte GX9S trailer (fmt / abi / fw_ver / payload_len / crc32 /
++     * flags) AFTER the GXLD image.  The flashed stub knows nothing about it and runs any 12-byte
++     * GXLD file, so the payload has to judge itself.  `bytes_read` is how many bytes the loader
++     * really read off the card (loader_gx9.S writes it into loader_status before the blx); gx[1] is
++     * the GXLD size word, i.e. the offset the trailer must start at.
++     *
++     * POLICY (deliberate -- a reader must not have to guess it):
++     *   rc == 0                          sealed and intact                    -> RUN
++     *   rc == 1 and bytes_read == gx[1]  a genuine pre-trailer image: the file -> RUN (old format)
++     *                                    ends exactly at the size word
++     *   anything else                    CRC / length / magic / fmt / ABI / fw / flags / trailing
++     *                                    bytes that are not our trailer        -> RETURN 0
++     * A bare `return` lands on the stub's .Ldone: the caller's r0..r6/lr are restored and it tail-
++     * branches to the stock firmware callee 0x0407C8EE.  No log (the log is a card write), no RAM
++     * patch, no hook: the camera behaves exactly as if the card carried no payload at all.
++     *
++     * WHY "exact length" for the legacy case: without a signature a trailer whose magic was
++     * destroyed is indistinguishable from the old format (reports/payload-integrity-2026-12-09.md 9).
++     * Accepting only a file that really ENDS at the size word means a damaged trailer (40 junk bytes
++     * still on the card) is refused instead of silently downgrading the check. */
++    {
++        const unsigned *gx = (const unsigned *)0x00A13000u;   /* GXLD head: magic, size, entry */
++        const loader_status *ls = (const loader_status *)status;
++        int vrc = payload_verify(gx, gx[1], ls->bytes_read);
++        if (vrc != PV_OK && !(vrc == PV_NO_TRAILER && ls->bytes_read == gx[1])) return 0;
++        init_mem();                                           /* our .data/.bss, now safe to touch */
++        nav_seal_rc = (u32)vrc;                               /* log seal= (0 = sealed, 1 = old) */
++    }
+     ui_init();                                               /* navv3 A: build page 0 before any value */
+     nav_edit_row = -1;                                       /* -1 = no row locked (init_mem zeroes it) */
+     st.magic = 0x4E564E56u;                                  /* "NVNV" (novahold: "NVHD") */
+@@ -1556,7 +1612,7 @@
      if (cfg.val3 < (u32)ui_value_count(3)) ui_value_set(3, (int)cfg.val3);
      /* v2: the four PERSISTENT settings.  nav_store_load_v4() never fails; nav_store_stats[1] counts the
       * loads that got nothing usable, so "the card carried a file" is stats[1]==0.  When the card has no

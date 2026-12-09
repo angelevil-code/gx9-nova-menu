@@ -37,8 +37,8 @@ PINNED = {
     "GX9LDR_NOVANAV_EDIT.BIN": "104b0b9abb3c1194ade39f3c57a95d0dd641371ddb79e30cf0c733cbe859079e",
     "GX9LDR_NAVV2.BIN": "32310fd30971b9b364a3d9dfa9a24a27c35ec3c53cfaa3dba527eca1b6f5c083",
     "GX9LDR_NAVV3.BIN": "d8b45b77439355fcc8f71f92a618d0b4f929420b567aaa1ae661ce69a6ad6b36",
-    "GX9LDR_NAVV4.BIN": "ee57f17699da8ace0ea0ad2b8422343cdc27050844b7af1e99165055547801d0",
-    "GX9LDR_NAVV5.BIN": "5c6cc1881c1cd151fce1a929bb4254b4bfa68f34b50c01a8dfaf1ad01747c26c",
+    "GX9LDR_NAVV4.BIN": "c73e051cbeb4c0c1f11e566eb70c6d88beef4da939bcfb0edf41b632976ae3ab",
+    "GX9LDR_NAVV5.BIN": "aeba46c0fbb8e2a135dd0dffda7f0ac627cd87f84a9e15585cb40bb282b6459f",
 }
 # the shared language catalogues are inputs of the protected navv5 build
 SHARED = {
