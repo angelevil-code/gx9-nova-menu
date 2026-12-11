@@ -47,9 +47,9 @@ void lut3d_unpack(u8 *lut, const u16 *packed)
                         u8 *e;
                         if (m != want) continue;
                         e = lut + ((i * 9 + k) * 9 + j) * 3;
-                        e[0] = (u8)(packed[2 * n] & 63);                    /* a = Y        */
-                        e[1] = (u8)((packed[2 * n + 1] >> 6) & 63);         /* c = Cb       */
-                        e[2] = (u8)(packed[2 * n + 1] & 63);                /* b = Cr       */
+                        e[0] = (u8)(packed[2 * n] & 63);                    /* a = Y  */
+                        e[1] = (u8)((packed[2 * n + 1] >> 6) & 63);         /* c = Cb */
+                        e[2] = (u8)(packed[2 * n + 1] & 63);                /* b = Cr */
                         n++;
                     }
         }

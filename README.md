@@ -1,5 +1,11 @@
 # gx9-nova-menu
 
+
+> **第三方项目免责**：本项目与 `FuchaZ/gx9-firmware-lab`、`Muyky/gx9-film-test`、`hoangphi01/novax9`、
+> `Mujito123/NAJMAH-GX9` 等**没有任何合作或背书关系**。特别是 `Mujito123/NAJMAH-GX9` 使用了本项目的
+> loader base 与头文件，但**作者自述从未上机**，且其 CC0 声明与 NOVA 的 MIT + Commons Clause 不兼容。
+> 详见 [`docs/THIRD-PARTY.md`](docs/THIRD-PARTY.md)。**只从本仓库 releases 下载载荷。**
+
 > **[中文](#中文) · [English](#english)**
 
 **在 Panasonic Lumix DC-GX9 上跑 NOVA 菜单 —— 卡上载荷、只碰 RAM、不写 flash。**

@@ -338,8 +338,10 @@ def main():
     ck(unpack(id_packed) == id_ref, "unpack(identity pack) == the identity table")
 
     # lut3d_unpack agrees with per-node lut3d_unpack_node for all 729 nodes
+    t.ta(PK, card_packed)                     # unpack()/pack() helpers reuse PK: restore the card
     t.ta(TB2, unpack(card_packed))
     table = t.rb(TB2, 2187)
+    t.ta(PK, card_packed)
     ok = True
     node_ok = True
     for n in range(729):

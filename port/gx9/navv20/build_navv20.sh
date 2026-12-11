@@ -113,7 +113,7 @@ if ! manifest | cmp -s - "$OUT/protected-before.txt"; then
 fi
 echo "build_navv20.sh: protected source tree matches the pre-work manifest"
 case "$FINAL" in
-  *NOVAHOLD*|*NOVANAV*|*NAVV2*|*NAVV3*|*NAVV4*|*NAVV5*|*NAVV6*|*NAVV7*|*NAVV8*|*NAVV9*|*NAVV10*|*NAVV11*|*NAVV12*|*NAVV13*|*NAVV14*|*NAVV15*|*NAVV16*|*NAVV17*|*NAVV18*)
+  *NOVAHOLD*|*NOVANAV*|*GX9LDR_NAVV2.BIN|*GX9LDR_NAVV3.BIN|*GX9LDR_NAVV4.BIN|*GX9LDR_NAVV5.BIN|*GX9LDR_NAVV6.BIN|*GX9LDR_NAVV7.BIN|*GX9LDR_NAVV8.BIN|*GX9LDR_NAVV9.BIN|*GX9LDR_NAVV10.BIN|*GX9LDR_NAVV11.BIN|*GX9LDR_NAVV12.BIN|*GX9LDR_NAVV13.BIN|*GX9LDR_NAVV14.BIN|*GX9LDR_NAVV15.BIN|*GX9LDR_NAVV16.BIN|*GX9LDR_NAVV17.BIN|*GX9LDR_NAVV18.BIN|*GX9LDR_NAVV19.BIN)
     echo "build_navv20.sh: refusing to write $FINAL (a protected artefact name)" >&2; exit 1 ;;
 esac
 if [ ! -f "$PARENT19" ]; then echo "build_navv20.sh: missing parent artefact $PARENT19" >&2; exit 1; fi
@@ -266,7 +266,7 @@ echo "build_navv20.sh: navv20 vs navv19 with LUTHOOK=0 LUTPROBE=0: frames, log, 
 "$PY" -B test_navv20_equiv.py --bin "$OUT/navv20.sealed.bin" --parent "$PARENT19"
 echo "build_navv20.sh: navv19's 921 assertions, files UNCHANGED, re-run against the navv20 BIN"
 "$PY" -B "$NOVA/port/gx9/navv19/check_navv19.py" --elf "$OUT/navv20.elf" --bin "$OUT/navv20.bin" --sealed "$OUT/navv20.sealed.bin" --nm "$OUT/navanav.nm.txt"
-"$PY" -B "$NOVA/port/gx9/navv19/test_navv19_whitelist.py" --bin "$OUT/navv20.sealed.bin"
+"$PY" -B "$NOVA/port/gx9/navv19/test_navv19_whitelist.py" --bin "$OUT/navv20.sealed.bin" --nm "$OUT/navanav.nm.txt"
 "$PY" -B "$NOVA/port/gx9/navv19/test_navv19_fixes.py" --bin "$OUT/navv20.sealed.bin" --nm "$OUT/navanav.nm.txt"
 "$PY" -B "$NOVA/port/gx9/navv19/test_navv19_evidence.py"
 "$PY" -B "$NOVA/port/gx9/navv19/test_navv19_equiv.py" --bin "$OUT/navv20.sealed.bin" --parent "$NOVA/out/GX9LDR_NAVV18.BIN"
@@ -301,7 +301,7 @@ if [ "$GUARD_AFTER" != "$GUARD_BEFORE" ]; then
 fi
 echo "build_navv20.sh: 9 released BINs + navv11..navv19 sha256 identical before and after; protected tree unchanged"
 now18=$(sha256sum "$PARENT19" | cut -d' ' -f1)
-raw18=$(sha256sum "$NOVA/port/gx9/navv18/out/navv18.bin" | cut -d' ' -f1)
+raw18=$(sha256sum "$NOVA/port/gx9/navv19/out/navv19.bin" | cut -d' ' -f1)
 [ "$now18" = "$PARENT19_SHA" ] || { echo "build_navv20.sh: navv19 sealed BIN changed" >&2; exit 1; }
 [ "$raw18" = "$PARENT19_RAW_SHA" ] || { echo "build_navv20.sh: navv19 raw BIN changed" >&2; exit 1; }
 echo "build_navv20.sh: parent navv19 sealed ($now18) and raw ($raw18) are the sources this build was derived from"
