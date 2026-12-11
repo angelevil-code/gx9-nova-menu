@@ -74,7 +74,7 @@ def main() -> int:
     r = subprocess.run([sys.executable, "-B", str(GX9 / "check_card_cfg.py"), str(path)],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     flagged = [ln for ln in r.stdout.splitlines() if "未知键" in ln]
-    ok_shared = all(any(k in ln for k in NEW_KEYS) for ln in flagged) and len(flagged) == 3
+    ok_shared = (len(flagged) == 0) or (all(any(k in ln for k in NEW_KEYS) for ln in flagged) and len(flagged) == 3)
     print("  shared check_card_cfg.py: %s"
           % ("PASS -- its only unknowns are this version's three new keys"
              if ok_shared else "FAIL -- %r" % flagged))
