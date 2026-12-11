@@ -505,6 +505,7 @@ static int p9_commit_core(int row, int idx)
     u32 orig, g0 = 0u, gside = 0u;
     int gv = SG_MISS, grb = SG_RB_NA;
     int klass = wl_class((int)WL_PAGE9, f->id);
+    if (klass != WL_OK && sg_measure_row_ok((int)WL_PAGE9, row)) klass = WL_OK;
     if (klass != WL_OK) return 0;          /* unreachable: p9_commit() gates first */
     orig = p9_read_raw(row);               /* the value to put back if the call sides  */
     own_n = p9_own_read(row, &m0, &e0);
@@ -699,7 +700,7 @@ static int p9_meas_row(int row, char *ln, int cap)
     gv = p9_guard_v();
     gside = p9_guard_side();
     n = sg_mlog_put_s(ln, n, cap, " mask=");
-    n = sg_mlog_put_s(ln, n, cap, (gv == SG_OK) ? "ok" : "no");
+    n = sg_mlog_put_s(ln, n, cap, (gv == SG_MISS) ? "none" : ((gv == SG_OK) ? "ok" : "no"));
     n = sg_mlog_put_s(ln, n, cap, " side=");
     n = sg_mlog_put_d(ln, n, cap, gside);
     n = sg_mlog_put_s(ln, n, cap, " rb=");

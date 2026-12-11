@@ -30,6 +30,7 @@ ROOT = HERE.parents[2]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "novanav"))
+sys.path.insert(0, str(HERE.parent / "navv19"))     # the REAL navv19 harness, not a copy
 
 import navv22_harness as N            # noqa: E402
 import navv19_harness as NV           # noqa: E402

@@ -440,6 +440,9 @@ static void top_bar(void)
  * the raw code is still logged by page0_live.c, and 0x08 is NOT added to the row's choices. */
 static const char *value_of(int row, const item *it)
 {
+    /* navv22: the "Exit NOVA" action row has no value list; draw the key that acts on it instead
+     * of the "?" a value-less row would otherwise show.  Only the last page's last row matches. */
+    if (v11_page_is_exit_row(ui_page, row)) return "SET";
     if (v11_page_is_camera(ui_page) && p0_index(row) == P0_IDX_AUTO) return "AUTO";
     if (it->type == IT_CHOICE && it->val && it->choices) {
         int v = *it->val;

@@ -1,0 +1,109 @@
+# navv19 中文补充条目（navv18..navv22 新增界面文案）-- 由 mklang_navy.py 在打包时并入 zh 条目。
+#
+# 键是英文原文（FNV-1a 查表键），必须与 navv19 C 源里的字符串字面量逐字节一致；译文按渲染器
+# 实际使用的字号分组（@font）。分组依据（port/gx9/navv19/ui.c 的绘制点）：
+#   页标题             F_LG    ui.c top_bar() g_textb_fit(&F_LG, ..., PG.title)
+#   行标签             F_ROW   ui.c row()        g_textb(&F_ROW, ..., it->label)
+#                      F_XS    ui.c caption()   同一个 label 串，预览卡底部小标题
+#   值                 F_MD    ui.c row() 用 F_MDB，i18n_pack_v8.c 让 F_MDB 借 F_MD 包
+#                      F_LG    预览卡大值   F_SM  预览卡 5 项列表
+#   帮助 / 提示 toast   F_SM    ui.c preview() wrap_c / hints() g_textb_cfit
+#
+# 宽度约束（verify_navy.py 逐条断言）：
+#   toast 单行，cfit 上限 SCR_W-96 = 624 px（F_SM 16 px/汉字，约 39 字）
+#   帮助在预览卡内折行，PV_W-28 = 188 px/行；相机行有值列表时只有 2 行可用，
+#   因此每一段（空格分隔）≤ 11 个汉字（176 px），全串 ≤ 2 行。
+#   行标签 F_ROW 24 px；值 F_LG 27 px；标题 F_LG 顶部可用约 313 px。
+#
+# 日志纪律：wl_class_name() 的 blacklist/waitbench/unproven/strict/preview 只进 NAVW10/NAVW11.LOG，
+# 本文件不翻译它们；界面上的中文是 wl_help()/wl_toast() 的整句（下面已给）。
+
+# ---- 相机页标题（navv10/navv11）：F_LG ---------------------------------------------------------
+@font F_LG
+Camera
+= 相机
+Camera9
+= 相机9
+Camera2
+= 相机2
+Camera3
+= 相机3
+
+# ---- LUT 页三行（navv13）：F_ROW 列表 + F_XS 小标题 --------------------------------------------
+@font F_ROW F_XS
+LUT On/Off
+= LUT 开关
+LUT select
+= LUT 选择
+LUT strength
+= LUT 强度
+
+# ---- 值：列表 F_MDB(借 F_MD) / 预览大值 F_LG / 卡片列表 F_SM ------------------------------------
+@font F_MD F_LG F_SM
+Identity
+= 内置
+Card file
+= 卡上文件
+AUTO
+= 自动
+
+# ---- 页 0 / 页 9 相机行帮助：F_SM（每段 ≤ 11 汉字，最多 2 行）----------------------------------
+@font F_SM
+Live camera value. SET writes it and reads back
+= 相机实时值 SET 写入并回读
+Not in this row's list: read-only
+= 不在本行列表 只读
+No list here: SET opens the camera's menu
+= 本行无列表 SET 打开相机菜单
+No value here: SET opens the camera's menu
+= 本行无值 SET 打开相机菜单
+AUTO (not set). SET picks a limit
+= 自动（未设定） SET 选择上限
+P9REAL=0: page 9 is read-only
+= P9REAL=0 第9页只读
+
+# ---- 相机页 2/3 的预览帮助：F_SM ---------------------------------------------------------------
+SET opens the camera's own menu
+= SET 打开相机自身菜单
+
+# ---- 白名单五类拒绝原因的界面说明：F_SM（日志 token 仍是英文，见文件头）------------------------
+Not opened: this write changes other settings
+= 未开放 此写入会改其他设置
+Waitbench: write not proven yet, not opened
+= 写入未实测证实 未开放
+Value encoding unproven: not opened
+= 取值编码未证实 未开放
+Strict mode: write-back is not byte-identical
+= 严格模式 回写非逐字节一致
+Preview only: this build opens no write here
+= 仅预览 本版不开放写入
+
+# ---- 提示行 toast：F_SM（单行，cfit 上限 624 px）-----------------------------------------------
+Preview only
+= 仅预览
+No card LUT
+= 卡上无 LUT
+LUT not applied
+= LUT 未生效
+Other rows changed: reboot
+= 其他行已改动 请重启
+Wrote OK
+= 写入成功
+Not applied
+= 未生效
+Side write: rolled back
+= 侧写已回滚
+Clear ISO limit first
+= 请先解除 ISO 上限
+Use the camera's own menu
+= 请用相机自身菜单
+Camera menu opened
+= 已打开相机菜单
+Changes other settings: not opened
+= 会改其他设置 未开放
+Not bench-proven yet: not opened
+= 尚未实测证实 未开放
+Strict mode: not opened
+= 严格模式 未开放
+Not opened in this build
+= 本版未开放

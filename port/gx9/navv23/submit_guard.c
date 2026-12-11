@@ -438,7 +438,7 @@ void sg_meas_note(int skip, int verdict, int rest_ok, u32 side)
 int sg_measure_round(void)
 {
     char ln[200];
-    int k, n = 0, rows = 0;
+    int k, n = 0;
     u32 residual;
 
     if (!sg_on_v || !sg_meas_v || sg_meas_ran) return 0;
@@ -456,9 +456,7 @@ int sg_measure_round(void)
     sg_mlog_flush();
 
     for (k = 0; p0_meas_emit(k); k++) { sg_mlog_flush(); n++; }
-    rows += k;
     for (k = 0; p9_meas_emit(k); k++) { sg_mlog_flush(); n++; }
-    rows += k;
 
     residual = sg_measure_residual();
     k = sg_mlog_put_s(ln, 0, (int)sizeof ln, "round=");
@@ -468,7 +466,7 @@ int sg_measure_round(void)
     k = sg_mlog_put_s(ln, k, (int)sizeof ln, " rows=");
     k = sg_mlog_put_d(ln, k, (int)sizeof ln, sg_m_rows);
     k = sg_mlog_put_s(ln, k, (int)sizeof ln, " measured=");
-    k = sg_mlog_put_d(ln, k, (int)sizeof ln, (u32)n);
+    k = sg_mlog_put_d(ln, k, (int)sizeof ln, sg_m_rows - sg_m_skip);
     k = sg_mlog_put_s(ln, k, (int)sizeof ln, " skipped=");
     k = sg_mlog_put_d(ln, k, (int)sizeof ln, sg_m_skip);
     k = sg_mlog_put_s(ln, k, (int)sizeof ln, " guard_ok=");
@@ -483,6 +481,6 @@ int sg_measure_round(void)
     (void)sg_mlog_put_d(ln, k, (int)sizeof ln, sg_m_side);
     sg_mlog_add(ln);
     sg_mlog_flush();
-    (void)rows;
+    (void)n;
     return 1;
 }

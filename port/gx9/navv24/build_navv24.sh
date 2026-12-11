@@ -95,9 +95,11 @@ if ! manifest | cmp -s - "$OUT/protected-before.txt"; then
   exit 1
 fi
 echo "build_navv24.sh: protected source tree matches the pre-work manifest"
+# Only the two navv24 artefact names may be written.  (Do NOT pattern-match *NAVV2* here: it would
+# also match NAVV24 and the guard would refuse its own output.)
 case "$FINAL" in
-  *NOVAHOLD*|*NOVANAV*|*NAVV2*|*NAVV3*|*NAVV4*|*NAVV5*|*NAVV6*|*NAVV7*|*NAVV8*|*NAVV9*|*NAVV10*|*NAVV11*|*NAVV12*|*NAVV13*|*NAVV14*|*NAVV15*|*NAVV16*|*NAVV17*|*NAVV18*|*NAVV19*|*NAVV20*|*NAVV21*|*NAVV22*|*NAVV23*)
-    echo "build_navv24.sh: refusing to write $FINAL (a protected artefact name)" >&2; exit 1 ;;
+  "$NOVA/out/GX9LDR_NAVV24.BIN") : ;;
+  *) echo "build_navv24.sh: refusing to write $FINAL (not the navv24 artefact name)" >&2; exit 1 ;;
 esac
 if [ ! -f "$PARENT19" ]; then echo "build_navv24.sh: missing parent artefact $PARENT19" >&2; exit 1; fi
 now=$(sha256sum "$PARENT19" | cut -d' ' -f1)

@@ -36,7 +36,7 @@ sys.path.insert(0, str(HERE.parent / "navv19"))
 import navv19_harness as N                       # noqa: E402
 import navv12_harness as P                       # noqa: E402
 import test_novanav_keys as T                    # noqa: E402
-from unicorn import UC_HOOK_MEM_WRITE            # noqa: E402
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE  # noqa: E402
 
 H = T.H
 
@@ -81,19 +81,39 @@ class GuardMachine(N.GateMachine):
         self.ctr_write = ctr_write
         self.sabotage = dict(sabotage or {})
         self.sabotage_hits = []
+        self._pending = None
         super().__init__(payload, cfg, **kw)
         uc = self.uc
-        if plant_guard_ram:
+        if plant_guard_ram or self.real_dispatch:
+            # The payload machine maps the pieces the PAYLOAD reads (FW_MAP 0x03E00000+0x2000000,
+            # the mirror window, the frame buffers).  The REAL firmware dispatcher also reads RAM
+            # this harness never needed: fwemu.py maps 0x03E00000..0x06E00000, so fill the two
+            # uncovered stretches with zeros and plant EVERY GXRM block -- the same state
+            # out/sidebar-whitelist/build.py measured against.
+            for lo, hi in ((0x06000000, 0x06137000),
+                           (0x0613D000, T.KEYPAGE),                 # the key page is mapped already
+                           (T.KEYPAGE + 0x1000, 0x06E00000)):
+                try:
+                    uc.mem_map(lo, hi - lo)
+                    uc.mem_write(lo, bytes(hi - lo))
+                except Exception:                 # noqa: BLE001 -- already mapped is fine
+                    pass
             for addr, blob in gxrm_blocks():
-                for lo, ln in SG_REGIONS:
-                    if not intersects(addr, len(blob), lo, lo + ln):
-                        continue
-                    a = max(addr, lo)
-                    b = min(addr + len(blob), lo + ln)
-                    uc.mem_write(a, blob[a - addr:b - addr])
+                uc.mem_write(addr, blob)
+            # the display block page the case bodies read-modify-write (out/sidebar-whitelist/
+            # build.py maps the same page, zeroed: the measured CLEAN rows depend on it)
+            try:
+                uc.mem_map(0x7C015000, 0x1000)
+                uc.mem_write(0x7C015000, bytes(0x1000))
+            except Exception:                     # noqa: BLE001
+                pass
         if self.sabotage:
             for lo, ln in SG_REGIONS:
                 uc.hook_add(UC_HOOK_MEM_WRITE, self._on_sabotage, begin=lo, end=lo + ln - 1)
+            # A unicorn memory-write hook runs BEFORE the store lands, so a mem_write() from inside
+            # it would be overwritten by the store itself.  Record the address there and apply the
+            # sabotage at the next instruction boundary (still long before the guard's confirm read).
+            uc.hook_add(UC_HOOK_CODE, self._apply_sabotage)
 
     # ---- the mock / the real dispatcher ------------------------------------------------------
     def _mock_dispatch(self, uc, address, size, user):
@@ -112,12 +132,18 @@ class GuardMachine(N.GateMachine):
 
     # ---- the "write-back did not land" injector ----------------------------------------------
     def _on_sabotage(self, uc, access, address, size, value, user):
-        """a payload store to a sabotaged address is immediately undone (a card/RAM that refuses
-        the write-back).  mem_write() does not fire hooks, so this cannot recurse."""
+        """remember a payload store to a sabotaged address; _apply_sabotage() undoes it"""
         if address not in self.sabotage:
             return
         self.sabotage_hits.append(address)
-        uc.mem_write(address, bytes([self.sabotage[address] & 0xFF]))
+        self._pending = (address, self.sabotage[address] & 0xFF)
+
+    def _apply_sabotage(self, uc, address, size, user):
+        if self._pending is None:
+            return
+        a, v = self._pending
+        self._pending = None
+        uc.mem_write(a, bytes([v]))
 
     # ---- inspection -------------------------------------------------------------------------
     def snap(self):
@@ -160,6 +186,9 @@ def boot(payload, cfg, **kw) -> GuardMachine:
 
 # the card contract helper the navv19 suites use (T.keyed_cfg) is re-exported for the new suites
 keyed_cfg = T.keyed_cfg
+# navv19's log helpers, re-exported so a caller only imports this module
+log_fields = N.log_fields
+logtok = N.logtok
 
 # symbols the guard suites call
 GUARD_SYMS = (

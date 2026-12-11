@@ -1585,7 +1585,7 @@ static void nova_release_finish(void)
     st.exiting = 2u;
 }
 
-static void nova_release_run(u32 reason, u32 persist, u32 notice, u32 hold)
+static void nova_release_run(u32 reason, u32 notice, u32 hold)
 {
     if (st.released) return;
     if (!st.exiting) {
@@ -1617,7 +1617,6 @@ static void nova_release_run(u32 reason, u32 persist, u32 notice, u32 hold)
             rep_lut_want = lut3d_orig_mode(1u);               /* the mode captured at init */
             rep_lut_got = lut3d_section_mode(1u);
         }
-        if (persist) nav_persist();                           /* a:\\NOVAUI.CFG, not firmware */
         ui_release();
         if (st.uihook == 1u) rep_add(UI_RECV_SITE, UI_RECV_ORIG);
 
@@ -1639,7 +1638,7 @@ static u32 nova_exit_service(void)
     if (st.released) return 2u;
     if (st.exiting == 1u) {
         if ((int)(p_ticks() - st.exit_due) >= 0) {
-            nova_release_run(st.exit_reason, 1u, 1u, 0u);
+            nova_release_run(st.exit_reason, 1u, 0u);
             log_final();
             return 2u;
         }
@@ -1649,7 +1648,8 @@ static u32 nova_exit_service(void)
         u32 r = st.exit_req;
         st.exit_req = 0u;
         st.exit_req_t = 0u;
-        nova_release_run(r, 1u, (r == EXIT_FN2) ? 0u : 1u, (r == EXIT_FN2) ? 0u : EXIT_HOLD_MS);
+        nav_persist();                    /* the SET-EDIT settings: caller, not the release */
+        nova_release_run(r, (r == EXIT_FN2) ? 0u : 1u, (r == EXIT_FN2) ? 0u : EXIT_HOLD_MS);
         if (st.released) { log_final(); return 2u; }
         return 1u;
     }
@@ -1724,10 +1724,10 @@ __attribute__((noinline, used)) void nova_wd_tick(void)
         (int)(now - st.exit_req_t) >= (int)EXIT_WD_GRACE_MS) {
         u32 r = st.exit_req;
         st.exit_req = 0u;
-        nova_release_run(r, 1u, 0u, 0u);
+        nova_release_run(r, 0u, 0u);
         log_final();
     } else if (st.exiting == 1u && stalled && (int)(now - st.exit_due) >= 0) {
-        nova_release_run(st.exit_reason, 1u, 1u, 0u);
+        nova_release_run(st.exit_reason, 1u, 0u);
         log_final();
     }
 }
@@ -1788,7 +1788,7 @@ u32 hook_swap(u32 surface, u32 *idxp)
      * those); the manual card recovery is the documented first-line remedy for that case. */
     if (st.armed && st.frames == 0u && (p_ticks() - st.t0) >= FIRST_FRAME_DEADLINE_MS) {
         st.late = 1u;
-        nova_release_run(EXIT_NONE, 0u, 0u, 0u);   /* navv22: the one release path */
+        nova_release_run(EXIT_NONE, 0u, 0u);   /* navv22: the one release path */
         log_final();
         return 0u;
     }
@@ -1824,7 +1824,8 @@ u32 hook_swap(u32 surface, u32 *idxp)
      * navv5: the key-publisher patch goes back FIRST (it is firmware code we overwrote), then the
      * OSD plane, then the funnel. */
     if (st.frames > cfg.frames || (cfg.hold_ms && (p_ticks() - st.t0) >= cfg.hold_ms)) {
-        nova_release_run(EXIT_NONE, 1u, 0u, 0u);   /* navv22: budget = one release path */
+        nav_persist();                          /* caller-side card write (navv19 order) */
+        nova_release_run(EXIT_NONE, 0u, 0u);    /* navv22: budget = one release path */
         log_final();
         return 0u;
     }
@@ -2201,7 +2202,7 @@ static void log_emit(u32 mode)
         sb_s(&s, " osd="); sb_d(&s, rep_osd_got); sb_s(&s, "/"); sb_d(&s, rep_osd_want);
         sb_s(&s, " lutrb="); sb_d(&s, rep_lut_got); sb_s(&s, "/"); sb_d(&s, rep_lut_want);
         for (i = 0; i < st.rn && i < EXIT_REP_MAX; i++) {
-            sb_s(&s, "\nsite=0x"); sb_x8(&s, rep[i].addr);
+            sb_s(&s, "\nsite="); sb_x8(&s, rep[i].addr);
             sb_s(&s, ":"); sb_x8(&s, rep[i].want); sb_s(&s, "/"); sb_x8(&s, rep[i].got);
         }
     } else if (st.exit_reason == EXIT_FN2 && !st.rok) {
@@ -2587,7 +2588,7 @@ static void log_uninstall(void)
     sb_s(&s, " osd="); sb_d(&s, rep_osd_got); sb_s(&s, "/"); sb_d(&s, rep_osd_want);
     sb_s(&s, " lutrb="); sb_d(&s, rep_lut_got); sb_s(&s, "/"); sb_d(&s, rep_lut_want);
     for (i = 0; i < rep_n; i++) {
-        sb_s(&s, "\nsite=0x"); sb_x8(&s, rep[i].addr);
+        sb_s(&s, "\nsite="); sb_x8(&s, rep[i].addr);
         sb_s(&s, ":"); sb_x8(&s, rep[i].want); sb_s(&s, "/"); sb_x8(&s, rep[i].got);
     }
     sb_s(&s, "\n");
@@ -3150,7 +3151,7 @@ int entry(u32 status)
     if (!st.done) {
         why = rec_load(RO_SCR_LCD, &r);
         if (why) {
-            nova_release_run(EXIT_NONE, 0u, 0u, 0u);  /* navv22: the one release path */
+            nova_release_run(EXIT_NONE, 0u, 0u);  /* navv22: the one release path */
             st.why = why;
             st.verdict = V_REFUSE;
             log_entry();
@@ -3163,7 +3164,7 @@ int entry(u32 status)
         if (cfg.draw) {
             pix = pix_guard(r.front, r.stride);
             if (pix) {
-                nova_release_run(EXIT_NONE, 0u, 0u, 0u);  /* navv22: the one release path */
+                nova_release_run(EXIT_NONE, 0u, 0u);  /* navv22: the one release path */
                 st.why = pix;
                 st.verdict = V_REFUSE;
                 log_entry();

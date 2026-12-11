@@ -105,8 +105,9 @@ if ! manifest | cmp -s - "$OUT/protected-before.txt"; then
   exit 1
 fi
 echo "build_navv23.sh: protected source tree matches the pre-work manifest"
+# exact artefact names, not prefixes: *NAVV2* would also match NAVV23
 case "$FINAL" in
-  *NOVAHOLD*|*NOVANAV*|*NAVV2*|*NAVV3*|*NAVV4*|*NAVV5*|*NAVV6*|*NAVV7*|*NAVV8*|*NAVV9*|*NAVV10*|*NAVV11*|*NAVV12*|*NAVV13*|*NAVV14*|*NAVV15*|*NAVV16*|*NAVV17*|*NAVV18*|*NAVV19*)
+  *NOVAHOLD*|*NOVANAV*|*NAVV2.BIN|*NAVV3.BIN|*NAVV4.BIN|*NAVV5.BIN|*NAVV6.BIN|*NAVV7.BIN|*NAVV8.BIN|*NAVV9.BIN|*NAVV10.BIN|*NAVV11.BIN|*NAVV12.BIN|*NAVV13.BIN|*NAVV14.BIN|*NAVV15.BIN|*NAVV16.BIN|*NAVV17.BIN|*NAVV18.BIN|*NAVV19.BIN|*NAVV20.BIN|*NAVV21.BIN|*NAVV22.BIN)
     echo "build_navv23.sh: refusing to write $FINAL (a protected artefact name)" >&2; exit 1 ;;
 esac
 if [ ! -f "$PARENT19" ]; then echo "build_navv23.sh: missing parent artefact $PARENT19" >&2; exit 1; fi
@@ -174,8 +175,12 @@ clang --target=armv7a-none-eabi -march=armv7a -mthumb -c blobv.S -o "$OUT/blobv.
 
 OBJS="$OUT/navanav.o $OUT/nav_pages_v8.o $OUT/page0_live.o $OUT/page0_page.o $OUT/page9_live.o $OUT/pages_v11.o $OUT/p23_page.o $OUT/nav_store_v4.o $OUT/osd_off.o $OUT/mute_key.o $OUT/mute_key2.o $OUT/mute_key2_asm.o $OUT/smp_sync.o $OUT/smp_sync_asm.o $OUT/ui.o $OUT/ui_queue.o $OUT/eep_audit.o $OUT/submit_guard.o $OUT/whitelist.o $OUT/cardgate.o $OUT/idgate.o $OUT/lut3d_lite.o $OUT/lut_hook.o $OUT/i18n_pack_v8.o $OUT/plat_gx9.o $OUT/gfx.o $OUT/assets.o $OUT/blob.o $OUT/blobv.o $OUT/payload_verify.o"
 
+# The test-facing accessors: navv19 has the same need (ea_count is kept only because log_emit()
+# calls it).  These are exports the suites read; -u keeps their sections through --gc-sections.
+KEEPS="-u p0_guard -u p9_guard -u sg_measure -u sg_changed -u sg_ctr -u sg_side_named
+       -u sg_mask_of -u sg_exempt -u ui_toast_get"
 echo "build_navv23.sh: linking at 0x00A13000 (INCLUDE ../nova_payload_gx9.ld)"
-ld.lld -T navanav.ld --entry=entry --no-undefined --gc-sections $OBJS -o "$OUT/navv23.elf"
+ld.lld -T navanav.ld --entry=entry --no-undefined --gc-sections $KEEPS $OBJS -o "$OUT/navv23.elf"
 llvm-objcopy -O binary "$OUT/navv23.elf" "$OUT/navv23.raw.bin"
 "$PY" -B - "$OUT/navv23.raw.bin" "$OUT/navv23.bin" <<'EOF'
 import struct, sys
@@ -191,7 +196,7 @@ print("  image %d B + %d pad = %d B (GXLD size word)" % (len(raw), gap, want))
 EOF
 echo "build_navv23.sh: image $(wc -c < "$OUT/navv23.bin" | tr -d ' ') B"
 echo "build_navv23.sh: determinism -- a SECOND independent link of the same objects"
-ld.lld -T navanav.ld --entry=entry --no-undefined --gc-sections $OBJS -o "$OUT/navv23-b.elf"
+ld.lld -T navanav.ld --entry=entry --no-undefined --gc-sections $KEEPS $OBJS -o "$OUT/navv23-b.elf"
 llvm-objcopy -O binary "$OUT/navv23-b.elf" "$OUT/navv23-b.raw.bin"
 "$PY" -B - "$OUT/navv23-b.raw.bin" "$OUT/navv23-b.bin" <<'EOF'
 import struct, sys

@@ -1,55 +1,58 @@
 #!/bin/sh
-# build_navv22.sh -- one command for the GX9 navv22 payload:
+# build_navv22.sh -- one command for the navv22 payload: navv19 + the one-way EXIT.
 #
-#   navv22 = navv19 PLUS two fixes the real camera exposed (reports/navv22-2026-12-11.md):
+# THE PRODUCT REQUIREMENT (the user's words):
+#   "一旦我们不用 nova 的时候，我们得能回到相机的标准状态."
+# navv19 could only be left with Fn2.  navv22 makes leaving a first-class capability:
 #
-#   1  IDGATE ADOPTS OUR OWN HOOK WORD.
-#      The old gate accepted ONLY the funnel's stock word (0x0480A442 = 404a70b5).  After a flight
-#      that did not exit cleanly (power cut, battery pull) the site still holds OUR B.W, so the next
-#      insertion was refused with verdict=REFUSE refuse=idgate why=0x00000035 and the operator had
-#      to pull the battery.  navv22's check 4 accepts {IDG_SWAP_ORIG, this flight's patch word};
-#      install()'s three-state logic then ADOPTS the site (cleaned=1 when the stub is ours too) and
-#      release still restores the ORIGINAL word only if the site is ours.  Checks 5 (MUTE2) and 6
-#      (UIRECV) do the same with their own hook words.  A wild word is still REFUSED (fail-closed).
+#   1  EXIT NOVA -- the last row of the last page.  SET restores every site, the OSD plane and the
+#      LUT section, paints one 720x480 notice ("NOVA removed. Camera restored." / Restored: OK),
+#      holds it ~2 s and only then restores the funnel = hands the screen back.  One-way: no key
+#      afterwards can re-take the screen (st.done = pass-through for ever).
+#   2  CARD GONE -- a dedicated acre_tsk task (NOT the UI task and NOT the render callback) opens
+#      a:\\NOVAHOLD.CFG or a:\\GX9LDR.BIN every 2 s; two consecutive failures set cardgone=1 and
+#      the exchange service runs the same release.  A stalled hook hands the finish to the task.
+#   3  HARD EXIT -- KEY_BACK + KEY_AFAE held together for 2 s, independent of the menu; a single
+#      BACK stays Fn2, a single AFAE does nothing.
+#   4  UNINSTALL=1 -- a restore-only card: five known sites + the OSD plane + the LUT sections,
+#      no hook, no paint, one when=uninstall log line.
 #
-#   2  COMMITS AND THE SUMMARY REACH THE CARD WITHOUT Fn2.
-#      2a p0_commit()/p9_commit() call p0_evt_save()/p9_evt_save() on EVERY return (success and every
-#         failure path), not only on some.  A commit that reached the firmware now always has
-#         NAVW10/NAVW11 evidence, even if the camera is switched off one frame later.
-#      2b the success toast is "Wrote OK" (failure keeps "Not applied"/its class-specific wording),
-#         so the operator sees the result without looking at a log.
-#      2c every LOG_PERIOD_FRAMES=200 suppressed exchanges the payload rewrites NOVAHOLD.LOG's
-#         summary section with when=final.  This is a frame-count throttle in navanav.c, NOT the
-#         p0 ring, and it does not set logged_final: the real release still writes its own final
-#         section.  A user who never presses Fn2 therefore still gets a final report.
+# ONE RELEASE PATH.  navv19 had the same sequence copied into four places (first-frame deadline,
+# FRAMES budget, Fn2, two entry refusals); navv22 moves it into nova_release_run()/finish() and
+# every trigger above calls it.  The function writes no card byte (a static check proves it); the
+# log stays in the per-exchange loop / watchdog task.  It is idempotent and, once st.released is
+# set, no path writes a firmware byte.
 #
-# WHAT DID NOT CHANGE
-#   The navv19 write whitelist, the 13/12 row split, the own-byte audit/rollback, REAL=0, the log
-#   fields and the card contract are untouched.  A flight of <=200 frames with a clean site is
-#   byte-identical to navv19 (test_navv22_equiv.py), and every navv19 suite still passes against
-#   this BIN (the build runs them unchanged).
+# READ-BACK REPORT.  After the restore every tracked site is READ BACK (4 bytes), as are the OSD
+# plane bit and the LUT section mode.  The log says restore=ok/FAIL rbad=n site=<addr>:<want>/<got>
+# osd=<got>/<want> lutrb=<got>/<want>; the screen says Restored: OK / Restored: CHECK (n).
+#
+# EQUIVALENCE.  A flight that never uses a new trigger (no Exit row, no pull, no BACK+AFAE) is
+# navv19 byte for byte -- frame, NOVAHOLD.LOG, patch words, stores, card files (test_navv22_equiv).
+# Fn2 keeps navv19's exact final log; only a failed Fn2 read-back adds restore=FAIL.
 #
 # SOURCE MAP
-#   port/gx9/navv19/                    READ-ONLY INPUT: the parent's sources, BIN and pack
-#   everything except the files below   byte-identical copies from navv19
-#   idgate.c / idgate.h                 checks 4/5/6 accept the original OR this flight's hook word
-#   navanav.c                           gate_eval passes the hook words; log_emit(2)=periodic final
-#                                       section every 200 frames; "Wrote OK" on a verified commit
-#   page0_live.c, page9_live.c          p?_commit() persists the ring once on EVERY return; the
-#                                       UI-task job still does zero file I/O
-#   mute_key2.c/.h, ui_queue.c/.h       expose the hook word the gate must also accept
-#   check_navv22.py                     static checks: navv19's 84 + the navv22 properties
-#   navv22_harness.py                   the unicorn machine (navv19's: FS + IO counters)
-#   test_navv22_fixes.py                NEW: adoption/refusal, save-on-every-path, 600-frame summary,
-#                                       UI-task I/O isolation
-#   test_navv22_whitelist.py            the navv19 gate suite (unchanged behaviour, 392 assertions)
-#   test_navv22_equiv.py                navv22 vs navv19: identical flight up to the first change
-#   test_navv22_evidence.py             the 13 whitelist rows re-run through the REAL dispatcher
+#   port/gx9/navv19/                   READ-ONLY INPUT: the parent's sources, BIN and pack
+#   navanav.c                          one release path + service + report + watchdog task +
+#                                      uninstall + conditional log fields + exit-row SET decode
+#   pages_v11.c/.h                     the "Exit NOVA" wrapper (last row of the LAST page only)
+#   ui.c/.h                            ui_draw_exit_notice() (full-screen notice, band by band)
+#   osd_off.c/.h                       leftover restore + plane rebuild + applier read-back
+#   mute_key.c/.h, mute_key2.c/.h      leftover restore for the two key-publisher patches
+#   ui_queue.c/.h                      leftover restore for the UI recv site
+#   lut_hook.c/.h                      leftover restore + section mode read-back + lut3d_disable
+#   check_navv22.py                    122 static checks (one path, no IO in it, four triggers)
+#   navv22_harness.py                  navv19's unicorn machine + the acre_tsk mock
+#   test_navv22_exit.py                150 assertions: the four triggers, report, idempotence,
+#                                      uninstall, row placement, no re-takeover
+#   test_navv22_equiv.py               30 checks: no-trigger flight == navv19 byte for byte
+#   test_navv22_{whitelist,fixes,evidence}.py   the inherited navv19 suites (unchanged behaviour)
+#   mk_cards_navv22.py                 the three desktop cards + their unicorn checks
+#   check_cfg_navv22.py                shared check_card_cfg.py + EXITWATCH/UNINSTALL ranges
 #
 # Baseline inputs: port/gx9/navv2..navv19, novahold, novanav, hookdraw and repo/ are manifest-gated:
 # the build hashes them before it starts and again before it exits, and refuses to write on any
-# change.  The released BINs (novahold/novanav, navv2..navv10) plus navv11..navv19 are sha256-pinned
-# before/after.
+# change.  The released BINs (novahold/novanav, navv2..navv19) are sha256-pinned before/after.
 #
 # Artefact: out/GX9LDR_NAVV22.BIN (SEALED: raw + 40 B GX9S trailer) and out/NOVALANG_NAVV22.BIN
 # (navv19's pack, byte-identical: navv22 adds no string to the catalogue).
@@ -300,7 +303,7 @@ echo "build_navv22.sh: parent navv19 sealed ($now18) and raw ($raw18) are the so
   echo "raw_sha256=$(sha256sum "$OUT/navv22.bin" | cut -d' ' -f1)"
   echo "sealed_sha256=$(sha256sum "$OUT/navv22.sealed.bin" | cut -d' ' -f1)"
   echo "pack=$(wc -c < "$PACK_OUT" | tr -d ' ') pack_sha256=$(sha256sum "$PACK_OUT" | cut -d' ' -f1)"
-  echo "parent18_sealed=$PARENT19_SHA parent18_raw=$PARENT19_RAW_SHA"
+  echo "parent19_sealed=$PARENT19_SHA parent19_raw=$PARENT19_RAW_SHA"
   echo "items0_json_sha256=$(sha256sum "$NOVA/out/page0-map/items.json" | cut -d' ' -f1)"
   echo "items9_json_sha256=$(sha256sum "$NOVA/out/page-map-others/items.json" | cut -d' ' -f1)"
   echo "entry_symbol=0x$ENTRY_SYM at 0x00A13000+8"
@@ -315,7 +318,7 @@ echo "build_navv22.sh: parent navv19 sealed ($now18) and raw ($raw18) are the so
   echo "idgate=fwver u16@0x03F60002 in {0x0151,0x0154}; model \"DC-GX9\\0\\0\" @0x03F1C020 (program off 0x9C020);"
   echo "idgate_sites=each site accepts its ORIGINAL or THIS flight's own hook word; a wild word still fails why=0x35"
   echo "idgate_loader=0x0407D030 in {fc5df7ff stock, ffe6f621 our 1.54 hook}"
-echo "tests=check_navv22(128) + test_navv22_fixes + test_navv22_whitelist(392) + test_navv22_evidence(117) + test_navv22_equiv(75) + navv19 suites unchanged + test_lut3d_pack/hook + navv12/navv11 release guards"
+echo "tests=check_navv22(123) + test_lut3d_pack/hook(39+91) + whitelist(392) + fixes(209) + evidence(117) + equiv(30) + exit(150) + navv12/navv11 release guards = 1151 assertions"
   cat "$OUT/navanav.size.txt"
 } > "$OUT/build-info.txt"
 
@@ -328,7 +331,7 @@ echo "  artefact : $FINAL ($(wc -c < "$FINAL" | tr -d ' ') B)"
 echo "  raw      : $OUT/navv22.bin ($(wc -c < "$OUT/navv22.bin" | tr -d ' ') B)"
 echo "  pack     : $PACK_OUT ($(wc -c < "$PACK_OUT" | tr -d ' ') B, navv19's)"
 echo "  exit     : Exit NOVA row / pull-card watchdog / BACK+AFAE 2 s / Fn2; one release path"
-echo "  report   : restore=ok|FAIL rbad= site=0x<addr>:<want>/<got> osd= lutrb=; cardgone=1"
+echo "  report   : restore=ok|FAIL rbad= site=<addr>:<want>/<got> osd= lutrb=; cardgone=1"
 echo "  uninstall: UNINSTALL=1 card restores 5 sites + OSD plane + LUT; no hook, no paint"
 echo "  gates    : FUSE retired; SAFE=1 IDGATE=1 by default; REAL=0 == navv19 (test_navv22_equiv.py)"
 echo "  whitelist: 13 rows (strict=0) / 12 (strict=1); the other 25 measured write paths stay preview-only"

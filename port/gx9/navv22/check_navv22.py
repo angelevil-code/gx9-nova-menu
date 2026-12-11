@@ -9,7 +9,7 @@ The properties a source/binary inspection can prove without booting:
   C  the release function contains no file I/O (p_file_write/p_fopen/p_fread/log_emit/log_final);
   D  the four triggers exist and name the same path: Fn2, the "Exit NOVA" menu row, the card-gone
      watchdog (acre_tsk task + two debounced p_fopen probes + cardgone=1), and BACK+AFAE >= 2 s;
-  E  the read-back report exists: restore=ok/FAIL, rbad=, site=0x<addr>:<want>/<got>, and the
+  E  the read-back report exists: restore=ok/FAIL, rbad=, site=<addr>:<want>/<got>, and the
      OSD plane bit / LUT mode are read back too;
   F  the notice is a full-screen frame ("NOVA removed. Camera restored." / "Restored: OK" /
      "Restored: CHECK") and is held for EXIT_HOLD_MS before the funnel is restored;
@@ -101,7 +101,7 @@ def main() -> int:
         ck(re.search(r"\b%s\b" % re.escape(sym), nm) is not None, "A6: %s is linked" % sym)
 
     # ---- B: exactly one release implementation ---------------------------------------------
-    ck(nav.count("static void nova_release_run(u32 reason, u32 persist, u32 notice, u32 hold)") == 1,
+    ck(nav.count("static void nova_release_run(u32 reason, u32 notice, u32 hold)") == 1,
        "B1: nova_release_run() is defined exactly once")
     ck(nav.count("static void nova_release_finish(void)") == 1,
        "B2: nova_release_finish() is defined exactly once")
@@ -129,7 +129,7 @@ def main() -> int:
 
     # ---- C: no file I/O in the release path -------------------------------------------------
     for bad in ("p_file_write", "p_file_read", "p_fopen", "p_fclose", "log_emit", "log_final",
-                "log_entry", "nav_store_save", "sb_s"):
+                "log_entry", "nav_store_save", "nav_persist", "sb_s"):
         ck(bad not in rel, "C1: the release path contains no %s" % bad)
 
     # ---- D: the four triggers ---------------------------------------------------------------
@@ -181,8 +181,8 @@ def main() -> int:
        "E4: the LUT section mode is read back too")
     ck('" restore="' in nav and 'sb_s(&s, st.rok ? "ok" : "FAIL");' in nav,
        "E5: the log spells restore=ok/FAIL")
-    ck('"\\nsite=0x"' in nav and '":"' in nav and '"/"' in nav,
-       "E6: the log spells site=0x<addr>:<want>/<got>")
+    ck('"\\nsite="' in nav and '":"' in nav and '"/"' in nav,
+       "E6: the log spells site=<addr>:<want>/<got>")
     ck('" rbad="' in nav and "st.rbad" in nav, "E7: the mismatch count is in the log")
     ck("st.rok = (bad == 0u" in nav, "E8: restore=ok is computed from the READ values")
     ck("OSD_APPLIER_ADDR" in osdh and "osd_off_applier_read" in osdh,

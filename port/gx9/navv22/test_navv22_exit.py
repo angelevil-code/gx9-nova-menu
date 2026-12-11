@@ -152,7 +152,7 @@ def tok(m, key):
 def site_report(m):
     out = {}
     for ln in m.logtext().splitlines():
-        mm = re.match(r"site=0x([0-9A-Fa-f]{8}):([0-9A-Fa-f]{8})/([0-9A-Fa-f]{8})$", ln.strip())
+        mm = re.match(r"site=([0-9A-Fa-f]{8}):([0-9A-Fa-f]{8})/([0-9A-Fa-f]{8})$", ln.strip())
         if mm:
             out[int(mm.group(1), 16)] = (int(mm.group(2), 16), int(mm.group(3), 16))
     return out
@@ -258,6 +258,14 @@ def s1_menu_exit(blob):
     ck(m.egl >= 3, "S1: every exchange after the release is a real swap")
     ck(fw_stores_since(m, n0) == [], "S1: not one firmware byte is written after the release",
        str(fw_stores_since(m, n0)[:4]))
+    # validation #5: the SWAP RETURN VALUE is no longer modified.  Call hook_swap directly with a
+    # stale-B.W situation and a sentinel index: it must return 0 (let the exchange run) and leave
+    # *idxp untouched.
+    sentinel = 0x00BE0000
+    m.uc.mem_write(sentinel, struct.pack("<I", 0xDEADBEEF))
+    r = call(m, "hook_swap", H.SCR_LCD, sentinel)
+    ck(r == 0, "S1: hook_swap() returns 0 after the release (pass-through)", hex(r))
+    ck(m.u32(sentinel) == 0xDEADBEEF, "S1: the released hook does not rewrite the swap index")
     return m
 
 
@@ -394,26 +402,26 @@ def s4_hard(blob):
 def s5_idempotent(blob):
     print("\nS5 the release is idempotent and writes nothing on the second call")
     m = boot(blob, cfg_of(**ALL), audit=True)
-    r = call(m, "nova_release_run", 1, 1, 0, 0)      # EXIT_FN2, persist, no notice, no hold
+    r = call(m, "nova_release_run", 1, 0, 0)      # EXIT_FN2, no notice, no hold
     ck(m.error is None, "S5: the first release returns normally")
     ck(m.u32(FUNNEL) == ORIG[FUNNEL], "S5: the first release restores the funnel")
     n0 = len(m.outside_payload())
-    call(m, "nova_release_run", 1, 1, 0, 0)
-    call(m, "nova_release_run", 2, 1, 1, 0)
+    call(m, "nova_release_run", 1, 0, 0)
+    call(m, "nova_release_run", 2, 1, 0)
     ck(m.u32(FUNNEL) == ORIG[FUNNEL], "S5: repeated calls leave the funnel original")
     ck(fw_stores_since(m, n0) == [], "S5: repeated calls write no firmware byte",
        str(fw_stores_since(m, n0)[:3]))
 
     # the hold path: begin, finish, repeat
     m2 = boot(blob, cfg_of(**ALL), audit=True)
-    call(m2, "nova_release_run", 2, 1, 1, 2000)      # EXIT_MENU with the notice hold
+    call(m2, "nova_release_run", 2, 1, 2000)      # EXIT_MENU with the notice hold
     ck(m2.u32(FUNNEL) != ORIG[FUNNEL], "S5: the hold path leaves the funnel up on purpose")
     n1 = len(m2.outside_payload())
-    call(m2, "nova_release_run", 2, 1, 1, 0)         # finish
+    call(m2, "nova_release_run", 2, 1, 0)         # finish
     ck(m2.u32(FUNNEL) == ORIG[FUNNEL], "S5: the finish restores the funnel")
     n2 = len(m2.outside_payload())
-    call(m2, "nova_release_run", 2, 1, 1, 0)
-    call(m2, "nova_release_run", 4, 1, 1, 0)
+    call(m2, "nova_release_run", 2, 1, 0)
+    call(m2, "nova_release_run", 4, 1, 0)
     ck(m2.u32(FUNNEL) == ORIG[FUNNEL], "S5: begin+finish+repeat is clean")
     ck(fw_stores_since(m2, n2) == [], "S5: no write after the finish",
        str(fw_stores_since(m2, n2)[:3]))
@@ -455,7 +463,7 @@ def s6_uninstall(blob):
     ck(tok(b, "osd") == "1/1", "S6: the OSD plane is back (and reported)", tok(b, "osd") or "?")
     ck("lutrb=" in lg, "S6: the LUT mode is in the report")
     ck(b.u32(LUT) == ORIG[LUT], "S6: the LUT BL is back")
-    ck("site=0x0403F31E:FB37F7FF/FB37F7FF" in lg, "S6: the LUT site line is want==got")
+    ck("site=0403F31E:FB37F7FF/FB37F7FF" in lg, "S6: the LUT site line is want==got")
 
     # a clean camera: nothing to restore, nothing to write, still ok
     c = ExitMachine(blob, cfg_of(UNINSTALL=1))

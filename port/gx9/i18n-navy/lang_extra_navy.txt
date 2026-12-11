@@ -1,0 +1,72 @@
+# i18n-navy extra English catalogue -- the navv18..navv22 UI copy that navv19's 86-entry pack
+# does not translate yet.
+#
+# WHY THIS FILE EXISTS: mklang.py decides "is this English key real?" from its catalogue
+# (port/gx9/cjk/lang/en.txt + navv9/lang_extra_v8.txt).  A translation whose English key is not in
+# the catalogue is dropped as STALE, and the screen falls back to English.  navv19's new help /
+# toast / LUT strings are product strings that no upstream catalogue line contains, so they are
+# listed here and mklang_navy.py appends this file to the catalogue for THIS pack only.
+#
+# CONTRACT: every line is an English SOURCE string, byte-for-byte the C literal the renderer hands
+# to gfx.c -> tr().  It is an FNV-1a lookup key, not prose: a typo here fails verify_navy.py's
+# "every key is a literal in navv19" assertion instead of silently staying English.
+#
+# WHAT IS *NOT* HERE, ON PURPOSE:
+#   * wl_class_name()'s log tokens ("whitelisted", "blacklist", "waitbench", "unproven", "strict",
+#     "preview").  They are written to NAVW10/NAVW11.LOG, and the log is English ASCII by contract.
+#     The UI strings for those classes are wl_help()/wl_toast() and ARE translated below.
+#   * camera row labels / camera value lists added by navv10/navv11 (page 0/9/2/3).  They are
+#     visible but outside this task's list; packing their glyphs would exceed i18n_pack_v8.c's
+#     128 KiB block ceiling.  reports/i18n-navy-2026-12-11.md quantifies the budget.
+#   * symbols, numbers, model names (NOVA, Lumix, S9, SET, Fn2) and the "?" / "*" marks: no
+#     translation is meaningful and the renderer draws them from the built-in font.
+
+# ---- camera page titles (navv10/navv11) ---------------------------------------------------------
+Camera
+Camera9
+Camera2
+Camera3
+
+# ---- LUT page rows (navv13's Looks page) --------------------------------------------------------
+LUT On/Off
+LUT select
+LUT strength
+
+# ---- LUT values: the built-in table vs a card file, and 0x1A's 0x08 (row-3 fix) -----------------
+Identity
+Card file
+AUTO
+
+# ---- page 0 / page 9 camera-row help (page0_page.c / pages_v11.c) -------------------------------
+Live camera value. SET writes it and reads back
+Not in this row's list: read-only
+No list here: SET opens the camera's menu
+No value here: SET opens the camera's menu
+AUTO (not set). SET picks a limit
+P9REAL=0: page 9 is read-only
+
+# ---- camera pages 2/3 preview help (p23_page.c) ------------------------------------------------
+SET opens the camera's own menu
+
+# ---- whitelist help lines (whitelist.c wl_help) ------------------------------------------------
+Not opened: this write changes other settings
+Waitbench: write not proven yet, not opened
+Value encoding unproven: not opened
+Strict mode: write-back is not byte-identical
+Preview only: this build opens no write here
+
+# ---- hint-row toasts (navanav.c nav_toast_show / whitelist.c wl_toast) -------------------------
+Preview only
+No card LUT
+LUT not applied
+Other rows changed: reboot
+Wrote OK
+Not applied
+Side write: rolled back
+Clear ISO limit first
+Use the camera's own menu
+Camera menu opened
+Changes other settings: not opened
+Not bench-proven yet: not opened
+Strict mode: not opened
+Not opened in this build

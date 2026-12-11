@@ -58,6 +58,10 @@ RANGES = {
     #   SAFE=0/1   默认 1；1 = 卡上存在 A:\GX9SAFE.TXT 就零钩子启动（stage=4）
     #   IDGATE=0/1 默认 1；1 = 装钩前校验固件版本字/机型串/站点原值，任一不符不装
     "FUSE": (0, 1), "SAFE": (0, 1), "IDGATE": (0, 1),
+    # navv24 新增（port/gx9/navv24/navanav.c 的 cfg_num() 一一对应）：
+    #   RAMFUSE=0/1 默认 0；1 = 崩溃熔断计数放在 RAM（loader_status.user[0]/[1]），零文件 IO；
+    #                  0 = 与 navv19 逐字节等价（那两个 user 字不读也不写）
+    "RAMFUSE": (0, 1),
     # navsub 新增（port/gx9/navsub/navsub.c 的 cfg_num() 一一对应）
     #   SUB0=0/1   默认 0；1 = 合成 sub 值表实验（会写相机 RAM）
     #   SUBVAL=0/1 默认 0；0 = 表值 0（净变化 0），1 = 表值 3（eep+0x88 bit9 客观回读）

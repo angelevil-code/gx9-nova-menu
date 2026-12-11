@@ -1,140 +1,221 @@
-# navv19 — navv18 + 两处真机暴露的修复（不再被自己的旧钩子字拒、提交不再等 Fn2 才落盘）
+# navv23 — navv19 + 提交护栏（读-改-写 + 掩码 diff + 超范围自动回滚）
 
-> 2026-12-11 · 交付目录 `port/gx9/navv19/` · 发布物 `out/GX9LDR_NAVV19.BIN`
-> 父版本 navv18（`out/GX9LDR_NAVV18.BIN`，sha256 `effaaf29…f3fd3`，只读输入）
-> 两处问题的真机证据：`reports/navv19-2026-12-11.md` §1
-> 既有白名单依据：`reports/sidebar-whitelist-2026-12-11.md` + `out/sidebar-whitelist/whitelist.json`
+> 2026-12-11 · 交付目录 `port/gx9/navv23/` · 发布物 `out/GX9LDR_NAVV23.BIN`
+> 父版本 navv19（`out/GX9LDR_NAVV19.BIN`，sha256 `c737e1bd…7c57273`，只读输入）
+> 依据：`reports/p0-rest-rows-2026-12-11.md`（13/14 条未开放行在 abort 之前已经改了别的行的字段）
+> 与 `reports/brand-sweep-2026-12-11.md` §2.3 建议 1（FX30 的事务判据：白名单/最大改动/读回 diff/计数器豁免/自动回滚）
 
 ---
 
 ## 0. 一句话结论
 
-navv18 的写入门控（13 条白名单行）、REAL=0、日志字段、卡契约全部保留。navv19 只改两件事：
+navv23 只加一件事：**给每一次页 0 / 页 9 的二级提交包一层护栏**。`SUBMIT_GUARD=0`（默认）时护栏代码
+一行不跑、日志一个字段不加，**与 navv19 逐字节等价**（`test_navv23_equiv.py` 86 checks，帧缓冲 /
+日志 / 补丁字 / 存储审计 / 卡上文件全等）；`SUBMIT_GUARD=1` 时每次提交按五步走：
 
-1. **IDGATE 的站点检查接受"原值或本次飞行自己的钩子字"**。上次没正常退出留下的我们的 B.W
-   不再把下一次插卡拒掉（旧行为：`verdict=REFUSE refuse=idgate why=0x00000035`，用户被迫拔电池）；
-   站点是我们的字时走 install() 的三态收养（`cleaned=1`），释放时仍恢复原厂值（`rel=0`）。
-   野值仍然 REFUSE，一个字节都不写。
-2. **提交证据和最终汇总不再依赖 Fn2**：`p0_commit()/p9_commit()` 无论成功失败，返回前都写一次
-   `p0_evt_save()/p9_evt_save()`；成功 toast 是 `Wrote OK`；每 200 帧自动把 `NOVAHOLD.LOG`
-   的汇总节重写成 `when=final`。
+| 步 | 做什么 | 代码 |
+|---|---|---|
+| 1 | 提交前快照 live RAM（三块，见 §2） | `sg_begin()` |
+| 2 | `G_BLOCK` + `p_call(0x04270043)`（navv10 起就在用的提交） | `p0_call()/p9_call()` |
+| 3 | 再快照一次，逐字节 diff | `sg_end()` |
+| 4 | 判定 diff ⊆ 本行 mask；超范围 → 4a 用快照写回、4b 第三次快照确认、4c 本行字段用原值提交回去 | `sg_end()` + `p?_commit_core()` |
+| 5 | 日志 `guard=ok|rollback|cap`、`side=<超范围字节>`、`地址:旧:新`（≤8 条） | `p0wr/p9wr` + `p0gd/p9gd` |
 
-`REAL=0` 仍与 navv18 逐字节等价（`test_navv19_equiv.py` 75 checks）；navv18 的 4 套套件用
-**未修改的原文件**跑在 navv19 BIN 上全部通过（84 + 392 + 117 + 75 = 668 条断言）。
-
----
-
-## 1. 两处改动（以及"为什么不用再拔电池"）
-
-### 1.1 上次没正常退出 → 下次插卡被拒
-
-真机日志：`verdict=REFUSE refuse=idgate why=0x00000035`（`IDG_WHY_SITE`）。
-
-根因不是站点坏了，而是**站点上是上一次飞行自己的 B.W**：`0x0480A442` 原本 `404a70b5`，
-上次飞行写了我们的 B.W 后断电；navv18 的 `idgate_check()` 检查 4 只接受原值，于是在
-`install()` 的三态逻辑（`site == patch` 本来就能收养）之前就拒绝了。
-
-navv19：
-
-- `idgate_check(want_swap, want_mute2, want_uirecv, swap_patch, mute2_patch, uirecv_patch)`：
-  检查 4/5/6 各接受 `{原值, 本飞行要写的 patch 字}`；patch 字由 `nav_swap_patch()` /
-  `mute_key2_patch()` / `ui_recv_patch()` 用与安装器相同的编码器算出，传 0 时只认原值（fail-closed）。
-- `install()` 的收养路径原样保留：`site == patch` → `st.patched = patch`；stub 仍是我们的时候
-  `cleaned=1`；释放 `restore_site(st.patched)` 只在站点仍是我们自己的字时写回原厂值。
-- MUTE2 的收养路径顺手修了一个旧 bug：navv18 把"读到的站点字"存进 `g.orig`，导致收养后释放
-  变成 no-op、钩子留在站点上；navv19 用 `g.sitew` 记读到的字、`g.orig` 恒为分析原值。
-- UIRECV 增加同样的收养：站点是我们自己的 BL 时重写 relay/站点，释放恢复原厂 BL。
-
-**不拔电池的边界（重要）**：这只覆盖"上次留下的是我们自己的钩子字，且 stub/桩区仍是我们的"。
-如果留下的是野值、或 stub 被清掉导致站点指向不可执行字节，navv19 仍然 REFUSE。这是故意的
-fail-closed，不是"任何崩溃都能自愈"。
-
-### 1.2 没按 Fn2 就关机 → 汇总和写日志丢了
-
-真机证据：`NOVAHOLD.LOG` 只有 `when=install`（`frames=3 held_ms=68`），没有 `when=final`；
-`NAVW10.LOG` 里一条 `p0wr` 都没有。
-
-navv19 三件：
-
-1. `p0_commit()` / `p9_commit()` 改成单出口包装：body 跑完（成功、白名单拒绝、侧写回滚、
-   range/gate、UI 任务超时）**返回前恰好调用一次** `p?evt_save()`。该调用在
-   `p?_commit_core()` 之外，所以 UI 任务里的 job 仍然零文件 IO。
-2. 成功 toast `Wrote OK`；失败保留 `Not applied` 以及按原因的分类提示。
-3. `hook_swap()` 每 200 个被抑制的 exchange（`LOG_PERIOD_FRAMES`，纯帧计数，不读事件环）
-   调用 `log_emit(2)` 重写 `NOVAHOLD.LOG`，`when=final`。它**不设置** `logged_final`，
-   所以真正按 Fn2 时仍会写一条更新的 final。
+真机未跑；离线证据来自**真固件字节 + 真 dispatcher（0x04270042）+ unicorn**，
+以及 388 + 86 + 61 条 navv23 断言与 navv19 的 392 + 209 + 117 + 75 条继承断言（全部通过）。
 
 ---
 
-## 2. 与 navv18 的关系
+## 1. 为什么是“护栏”，不是“再关一批行”
+
+`p0-rest-rows` 的结论是：页 0 的 14 条 ABORT 行里 **13 条在 abort 之前就已经写了别的行的声明字段**
+（12 条会写 `0x0613B63D 00→01`，那是 `0x005B` 的字段）。所以：
+
+* “能跑完 = 安全”是错的（`0x005B` 跑完但侧写 18 B）；
+* “ABORT = 没写”也是错的（值在 abort 前就落盘了）；
+* 于是只能“一律不开放”——**安全，但不可测量**。
+
+护栏把这件事变成**可测量、可回滚**：每次提交都告诉你 diff 到底在哪、有没有超出本行字段；超了就当场
+按快照写回并**再读一次证明写回成功**。这才有条件在真机上逐行试那 26 行（页 0）+ 9 行（页 9）。
+
+---
+
+## 2. 快照哪三块（以及为什么不只快照那两块 664 B）
 
 ```
-navv18（只读输入）                          navv19（本目录）
-├─ 菜单/页模型/LUT/语言包/白名单/REAL=0   →  逐字节相同
-├─ idgate.c / idgate.h                    →  检查 4/5/6 接受原值或本飞行的钩子字
-├─ navanav.c                              →  gate_eval 传入三个钩子字；log_emit(2) 周期汇总；
-│                                            "Wrote OK" toast；收养后 st.logper 计时
-├─ page0_live.c / page9_live.c            →  p?_commit 单出口、每次返回都落盘；core 零写入
-├─ mute_key2.c/.h                         →  mute_key2_patch()；accept 自己的 B.W；修复收养释放
-├─ ui_queue.c/.h                          →  ui_recv_patch()；accept 自己的 BL；release 恢复原值
-├─ check_navv19.py                        →  navv18 的 84 条 + 44 条 navv19 静态检查（共 128）
-├─ navv19_harness.py                      →  navv18 的机器（未改行为）
-├─ test_navv19_fixes.py                   →  新增：两处修复的行为/静态证明（209 assertions）
-├─ test_navv19_whitelist.py               →  navv18 白名单套件（392 assertions）
-├─ test_navv19_evidence.py                →  13 条白名单行重跑真 dispatcher（117）
-└─ test_navv19_equiv.py                   →  REAL=0 vs navv18（75 checks）
+窗口   SG_WIN 0x06137C90 + 0x4740   ← 页 0/页 9 的全部 41 个字段地址都在里面，
+                                      并且包含 SG_MIR = 0x0613B518 + 0x664（“那两块 664 B”之一）
+eep    SG_EEP 0x03EAF000 + 0x664    ← case body 回灌的那块 eep 副本
+计数器 SG_CTR 0x03E9F100 + 0x20     ← 我们自己的 loader_status，只登记、绝不回滚
 ```
 
-- navv18 及以下、`repo/`、`_todo.json`、`CURRENT.md`、其他卡包均未改动；`verify_all.sh` 未改。
-- 9 个已发布 BIN（novahold ×3、novanav ×2、navv2..navv10）+ navv11..navv18 的 sha256
-  在 `build_navv19.sh` 构建前后各校验一次；navv18 的 sealed/raw BIN 也单独钉了 sha。
-- 语言包：`out/NOVALANG_NAVV19.BIN` = `out/NOVALANG_NAVV18.BIN`（75,008 B，
-  `7a5365dd…fc1f`）。navv19 新增的界面文字只有英文源串，不改语言包。
+**为什么不是只快照 0x0613B518+0x664 / 0x03EAF000+0x664**（任务注释里的字面写法）：实测
+`out/sidebar-whitelist/whitelist.json` 里 `0x000A`（已知 SIDEBAR）的 3 个侧写字节在
+`0x061381FA / 0x061381FB / 0x06138201` —— 在 `0x0613B518` **以下 0x33xx**，两块 664 B 根本看不见。
+只审计那两块的话，`0x000A` 会被判成 clean，而这正是本模块要抓的错误。
 
----
+`GUARD_WIN=0` 保留字面写法，用来**证明**这件事：同一台机器、同一个真 dispatcher、同一次提交——
 
-## 3. 产物与卡
+| CFG | 0x000A 的判决 | side | 3 个侧写字节 |
+|---|---|---|---|
+| `GUARD_WIN=1`（默认） | `guard=rollback` | 3 | 写回并确认 |
+| `GUARD_WIN=0` | `guard=ok` | 0 | **留在 RAM 里**（`test_navv23_guard.py` M2） |
+
+所以默认 `GUARD_WIN=1`；字面写法作为可复现的反例保留。
+
+## 3. mask 从哪来（不许手写）
+
+`page0_live.c` 的 `p0_mask_fill()` / `page9_live.c` 的 `p9_mask_fill()` 直接读**编译进镜像的字段表**
+`P0F[] / P9F[]`（由 `page0_fields.h / page9_fields.h` 生成，而这两份头又是 `gen_fields.py` 从
+`out/page0-map/items.json` / `out/page-map-others/items.json` 生成的，构建时 `--check` 校验）：
+
+```
+addr   = f->addr                 # read_field 的地址
+width  = f->width                # 1 / 2 / 4
+bits   = f->kind == P0K_BIT ? 1 << (f->bit & 7) : 0xFF
+bitoff = f->kind == P0K_BIT ? f->bit >> 3 : 0     # 位域只允许它所在的那一个字节动
+eep    = (f->addr 在 0x0613B518+0x664 内) ? 0x03EAF000 + (f->addr - 0x0613B518) : 0
+in_win / in_eep = 该字段是否真落在对应区域内
+```
+
+`sg_mask_of(page,item,&o)` 把同一份 mask 导出给测试；`test_navv23_guard.py` 的 M1 用
+**自己从 page0_fields.h/page9_fields.h 重新解析出来的表**逐行比对 41 个字段行的
+addr / eep / width / bits / bitoff / 区域归属（共 287 条断言）。`check_navv23.py` C4 另外静态断言
+`submit_guard.c` 里**没有任何一个手写的字段地址字面量**。
+
+## 4. 三条硬限制（照 FX30 的判据）
+
+1. **最大改动字节数 = 64**（`SG_MAX_CHANGED`，`sg_max()` 可读）。
+   理由：一次合法提交实测只改 **2 字节**（0x0016：`0x0613B5B4` + `0x03EAF09C`，见 §6），位域行
+   最多 1–2 字节；64 是它的 16 倍，仍只有窗口的 1/10。超了直接判失败（`guard=cap`）并回滚——
+   防的是“mask 写宽了，于是把一次大面积写当成合法提交”。64 而不是 8：给真机上的固件附带写
+   留余量（`p0-rest-rows` 里 ABORT 行的块内改动是 7–19 B，侧写把它们判成 rollback 而不是 cap，
+   判决词更准）。
+2. **回滚后再快照一次**（`rb=ok|fail`）。写回是 `p_poke8(addr, 快照字节)`，逐字节、不重算；
+   写回后**再读一遍**，任何一字节没落地就是 `rb=fail`。日志与页面都照实说（提示行
+   `Rollback failed`，绝不显示成功）。测试 G4 用一个“把写回吃掉的”内存写注入器强制这条路径。
+3. **计数器区豁免**（`SG_CTR`，`sg_exempt()`）。护栏**看得见**对 `0x03E9F100` 的改动（日志 `ctr=`），
+   但**绝不写回**：把我们自己的崩溃计数改回去等于毁证据。测试 G6 让“相机”在提交中写计数器，
+   提交后计数器保留、`side=0`、`guard=ok`。
+
+## 5. `GUARD_MEASURE=1`：逐行测量（默认关闭）
+
+`SUBMIT_GUARD=1` + `GUARD_MEASURE=1` 时，第 2 帧自动跑一轮（`navanav.c hook_swap`）：
+
+* 页 0：**26 条未开放行**全枚举；其中 16 条有值表 → 逐条提交一次；10 条无字段/无值表 → `mask=skip`。
+* 页 9：15 条未开放行全枚举；其中 **9 条**有值表 → 逐条提交一次；6 条 skip。
+* 每条用的值 = **该行值表里第一个与当前值不同的合法值**（`state==4` 就是“在该行 sub 表里”，
+  与 `out/sidebar-whitelist/whitelist.json` 的 `value_table` 同口径；测试会把每一行的 `v=` 用头文件
+  + dump 复算一遍）。
+* 每提交一次，**立刻用原值再提交一次恢复**（走的也是同一条护栏路径），然后读回、写一行日志。
+* 每行之后重写 `a:\NAVGUARD.LOG`（崩溃也能留下已完成的行）。
+* 整轮结束再跑一次**全量快照比对**：`round=ok` 或 `round=residual N`。
+
+一行一条（真实输出）：
+
+```
+navv23 navguard round: guard=1 win=1 max=64
+p0 0016 r=0006 v=0001 idx=0 mask=ok side=0 rb=na rest=ok
+p0 000A r=0007 v=0002 idx=1 mask=ok side=0 rb=na rest=ok
+p0 001A r=000D v=002B idx=0 mask=none side=0 rb=na rest=ok     ← mock 下单调门禁拒绝：没有发提交
+p0 0002 r=0001 mask=skip why=no_value_table_or_gate
+...
+round=ok residual=0 rows=41 measured=25 skipped=16 guard_ok=24 guard_rb=0 guard_cap=0 rest_fail=0 side=0
+```
+
+> 注意：mock dispatcher 下所有可提交行都是 `mask=ok`（mock 只写字段本身）；真实侧写由
+> `test_navv23_guard.py` 用**真 dispatcher** 和故障注入分别验证（§6）。测量卡在真机上跑时，
+> 这 41 行就是那 26+15 行的真实答案。
+
+**安全**：`GUARD_MEASURE` 没有 `SUBMIT_GUARD` 时在 `entry()` 里被强制关掉（`sg_set_measure(cfg.guard
+&& cfg.gmeasure)`）；关掉时 `sg_measure_round()` 直接返回 0、不写任何文件。
+
+## 6. 两种结果（真 dispatcher，0x04270042）
+
+**`0x0016`（measured CLEAN）** —— `test_navv23_guard.py` G2：
+
+```
+p0wr id=0016 v=0001 back=0001 ok=1 side=0 guard=ok rb=na
+```
+diff = **恰好 2 字节**（`0x0613B5B4:00→01` 自己的字段 + `0x03EAF09C:00→01` 它的 eep 副本），
+没有第三个字节，不回滚，`rc=1`。
+
+**`0x000A`（measured SIDEBAR）** —— G3：
+
+```
+p0wr id=000A v=0002 back=0001 ok=0 why=guard guard=rollback side=3 rb=ok
+p0gd 061381FA:88:00;061381FB:01:00;06138201:06:00;
+```
+* 3 个侧写字节被**按快照写回**，第三次快照确认 `rb=ok`；
+* 本行自己的字段 `0x0002` 也被“原值提交”还原成 `0x0001`（`back=0001`，`rc=0`）；
+* 提交后**三块区域与提交前逐字节相同**（G3 断言 `d == []`）；
+* 页面提示 `Rolled back`（G9 用真 UI 按键路径读 `ui_toast_get()` 验证）。
+
+**写回失败**（G4，注入器让写回不落地）：`rb=fail`、提示 `Rollback failed`、**不假装成功**。
+
+## 7. 与 navv19 的关系
+
+```
+navv19（只读输入）                        navv23（本目录）
+├─ 菜单/页模型/LUT/语言包/白名单/REAL=0  → 逐字节相同
+├─ 提交顺序/读回/why 分类/日志字段        → 相同（SUBMIT_GUARD=0 时连 guard= 都不打印）
+├─ submit_guard.c/.h                     → 新增：三块快照、mask diff、回滚+确认、测量轮
+├─ page0_live.c / page9_live.c           → L2 提交外面包护栏；p0_mask/p9_mask 从字段表生成；
+│                                           ok=0 why=guard；p0gd/p9gd 明细环
+├─ navanav.c                             → SUBMIT_GUARD / GUARD_WIN / GUARD_MEASURE 三个键；
+│                                          仅护栏开启时打印 guard= 普查行；测量轮触发；
+│                                          "Rolled back" / "Rollback failed" 提示
+├─ check_navv23.py                       → 61 条静态检查
+├─ navv23_harness.py                     → navv19 的机器 + 真 dispatcher 模式 + 三个故障注入器
+├─ test_navv23_guard.py                  → 388 条：7 项要求 + mask 生成 + 窗口反例
+└─ test_navv23_equiv.py                  → 86 条：SUBMIT_GUARD=0 vs navv19 逐字节
+```
+
+继承套件（nvav19 的**未修改文件**，跑在 navv23 的 BIN 上）：`test_navv19_whitelist` 392、
+`test_navv19_fixes` 209、`test_navv19_evidence` 117、`test_navv19_equiv` 75，全部通过。
+
+未改动：navv19 及以下、`repo/`、`_todo.json`、`CURRENT.md`、其他卡包、`verify_all.sh`。构建脚本对
+navv2..navv19 / novahold / novanav / hookdraw / repo 做前后 manifest 校验，对已发布 BIN 做前后 sha256
+校验（navv20/21/22 是并行分支，本构建既不读也不钉）。
+
+## 8. 产物与卡
 
 | 产物 | 说明 |
 |---|---|
-| `out/GX9LDR_NAVV19.BIN` | 封尾版（raw 243,640 B + 40 B GX9S），entry 0x00A13008 |
-| `out/NOVALANG_NAVV19.BIN` | navv18 语言包逐字节副本 |
-| `port/gx9/navv19/out/` | 中间件、disasm/nm/size、构建信息 |
-| 桌面 `GX9卡-navv19-写-最小` | `REAL=1 P9REAL=0 LUTHOOK=0 MUTEKEY=0` + OSDOFF=1/UIQ=0/SAFE=1/IDGATE=1 |
-| 桌面 `GX9卡-navv19-零写` | `REAL=0`（只读；日志同样会周期写 final） |
+| `out/GX9LDR_NAVV23.BIN` | 封尾版（raw 252,208 B + 40 B GX9S），entry `0x00A13008` |
+| `out/NOVALANG_NAVV23.BIN` | navv19 语言包逐字节副本（navv23 不新增界面串） |
+| 桌面 `GX9卡-navv23-护栏写` | `REAL=1 SUBMIT_GUARD=1`（P9REAL=1、OSDOFF=1、SAFE=1、IDGATE=1…） |
+| 桌面 `GX9卡-navv23-测量` | `REAL=1 SUBMIT_GUARD=1 GUARD_MEASURE=1`（会真的改设置，实验台专用） |
 
-两张卡都带全 6 个键位（`KEY_UP=0x08 KEY_PREV=0x40 KEY_DOWN=0x10 KEY_NEXT=0x20 KEY_SET=0x1000
-KEY_BACK=0x480`），并过 `port/gx9/check_card_cfg.py`（exit 0）。
+两张卡都带全 6 个键位，过 `port/gx9/check_card_cfg.py`（exit 0），并在 unicorn 里启动验证
+（`mk_cards_navv23.py`）。
 
----
-
-## 4. 复算
+## 9. 复算
 
 ```sh
 cd D:/deepseek-harness/default-workspace/nova-gx9
-sh port/gx9/navv19/build_navv19.sh            # 编译 + 128 静态 + 209 + 392 + 117 + 75 + navv18 原套件 + 卡
+sh port/gx9/navv23/build_navv23.sh        # 编译 + 全部静态/unicorn 套件 + 卡
 
-# 单独跑：
-python port/gx9/navv19/check_navv19.py --elf port/gx9/navv19/out/navv19.elf \
-  --bin port/gx9/navv19/out/navv19.bin --sealed port/gx9/navv19/out/navv19.sealed.bin \
-  --nm port/gx9/navv19/out/navanav.nm.txt                          # 128 checks
-python port/gx9/navv19/test_navv19_fixes.py \
-  --bin port/gx9/navv19/out/navv19.sealed.bin --nm port/gx9/navv19/out/navanav.nm.txt  # 209
-python port/gx9/navv19/test_navv19_whitelist.py \
-  --bin port/gx9/navv19/out/navv19.sealed.bin                      # 392
-python port/gx9/navv19/test_navv19_evidence.py                     # 117
-python port/gx9/navv19/test_navv19_equiv.py \
-  --bin port/gx9/navv19/out/navv19.sealed.bin --parent out/GX9LDR_NAVV18.BIN  # 75
+python port/gx9/navv23/check_navv23.py --elf port/gx9/navv23/out/navv23.elf \
+  --bin port/gx9/navv23/out/navv23.bin --sealed port/gx9/navv23/out/navv23.sealed.bin \
+  --nm port/gx9/navv23/out/navanav.nm.txt                       # 61
+python port/gx9/navv23/test_navv23_guard.py \
+  --bin port/gx9/navv23/out/navv23.sealed.bin \
+  --nm port/gx9/navv23/out/navanav.nm.txt                       # 388
+python port/gx9/navv23/test_navv23_equiv.py \
+  --bin port/gx9/navv23/out/navv23.sealed.bin --parent out/GX9LDR_NAVV19.BIN   # 86
 ```
 
----
+## 10. 未证 / 边界（明说）
 
-## 5. 未证 / 边界（明说）
-
-- **真机未跑**：两处修复的证据来自真固件字节 + unicorn + 源码断言；真机"连续换卡/断电重插"
-  尚未实测。`cleaned=1`、`when=final`、`Wrote OK` 都是可 grep 的现场证据，请以真机日志为准。
-- **收养只认本镜像自己的钩子字**：镜像大小/布局变化会改变 B.W，旧卡留下的字可能不再匹配；
-  这是故意的 fail-closed。
-- **周期汇总的开销未测**：每 200 帧写 4 KB，慢卡上可能有轻微卡顿；真机未测。
-- 白名单的边界（13 行、一行一个值、ABORT 不入表、eep 何时进非易失存储）与 navv18 报告相同，
-  本版没有外推。
+* **真机未跑**。`0x0016`/`0x000A`/`0x001A` 的结果来自真固件字节 + 真 dispatcher + unicorn；
+  真机上的 EEPROM 落盘时刻、以及三块区域之外的 RAM，本版不审计。
+* **回滚是 RAM 写回**，不是“撤销固件已经做的 EEPROM 写”。`rb=ok` 只说明 RAM 里读回来了；
+  持久化与否取决于固件自己什么时候落盘。best effort，报告里不夸大。
+* **只有三块区域被审计**。字段在这三块之外的行（例如 0x000C / 0x0003 的 `0x061381xx`）也在窗口里，
+  能审计；但**窗口之外**的侧写看不见——本版没有外推到窗口外。
+* **64 字节上限是工程取值**，不是硬件常数；理由见 §4，`sg_max()` 与日志 `sgmax=` 都把它写明。
+* **测量卡会真的改设置**：页 0 的 16 条 + 页 9 的 9 条各提交一次再恢复。真机上请先在备用卡上跑，
+  把 `a:\NAVGUARD.LOG` 发回来；若 `round=residual` 非 0，日志里有地址。
+* `GUARD_MEASURE` 的触发依赖 `HOOK=1`（第 2 个被抑制的 exchange）。`HOOK=0` 的纯探针飞行不会自动跑，
+  需要显式按键/另行触发（本版没有做，未证）。
