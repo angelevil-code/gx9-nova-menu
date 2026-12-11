@@ -44,6 +44,7 @@ run "navv22 (退出/回到标准状态)" 0 sh port/gx9/navv22/build_navv22.sh
 run "navv23 (提交护栏)" 0 sh port/gx9/navv23/build_navv23.sh
 run "navv24 (RAM 失败计数)" 0 sh port/gx9/navv24/build_navv24.sh
 run "navv25 (PS 派生表重算探针)" 0 sh port/gx9/navv25/build_navv25.sh
+run "navv26 (总卡：六个模块合一)" 0 sh port/gx9/navv26/build_navv26.sh
 echo "== 独立测试（与构建无关的复跑） =="
 run "slot 自愈" 0 python port/gx9/hookdraw/test_hookdraw_slotclean.py
 run "DISPHOLD 修复/尺子" 0 python port/gx9/hookdraw/test_hookdraw_repair.py
