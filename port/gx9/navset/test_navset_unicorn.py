@@ -180,7 +180,7 @@ class NavMachine(P.ProbeMachine):
         if prologue is not None:
             uc.mem_write(DISPATCH, struct.pack("<I", prologue))
         else:
-            uc.mem_write(DISPATCH, struct.pack("<I", 0x2DE9F041))   # the real prologue bytes
+            uc.mem_write(DISPATCH, struct.pack("<I", 0x41F0E92D))   # the real prologue bytes
         if terminator_bad:
             uc.mem_write(PG0 + 8 * 32, struct.pack("<H", 0x0001))   # no 0xFFFF terminator
 

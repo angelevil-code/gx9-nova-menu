@@ -1,0 +1,28 @@
+NOVA-GX9 NOVANAV-EDIT v1 gxld=0x0003B65C seal=0 refuse=- when=final verdict=HOOKED-THEN-RELEASED why=0x00000000 cfg=30 cfgfile=1 site=0x0480A442 slot=0x03E9F098 stub=48 cleaned=0 rel=0 sitew=0xB5704A40
+rec=0x07F98198 surf=0x0977A200 idx=0 idxflips=0 w=1280 h=720 stride=5120 front=0x09A2C800 back=0x09DB0800 mfb=0x09DB0800/0x09A2C800
+frames=800 suppressed=799 passed=1 skip=0 eglw=799 rerenders=0 intact=99/99 repairs=0 rep_bands=0 composed=1 panelw=864 waited=0 held_ms=62350 band0=0x7A7724E6
+ui=Camera rows=32 sel=6 tw=18459
+nav keyaddr=0x062191A8 keybad=0 keys=66 sel=6 fullsel=6 fullval=0 page=9 pages=13 fullpage=9 pagesw=6 pageblocked=3 scrolls=26 osdreq=1 osdoff=1 osdarm=0 osdst=0 osd0=0x10001C40 osdsite=0xB0CEB510 osdrel=0 mutereq=0 mute=0 mutest=0x00000000 muteq=0 mutel=0 smpcfg=1 actlr=0x00006040 smpbit=1 smpsync=6 smplock=6 smplocal=0 keyreads=800 redraws=16 navbands=75 mode=NAV val=0 edits=4 editbands=36 modebands=50 hintbands=6 toasts=4 m_up=0x00000008 m_down=0x00000010 m_set=0x00001000 m_back=0x00000480 m_afae=0x00000400 m_prev=0x00000040 m_next=0x00000020
+wl=13 wl0=6 wl9=7 strict=0 bl=3 wb=7 unproven=2
+real=1 p0rd=24 p0map=22 p0unk=2 p0none=8 p0wr=4 p0wrok=4 p0l1=0 p0_2step=0
+p0rd id=0003 v=0000 idx=0
+p0rd id=005B v=0000 idx=0
+p0rd id=0016 v=0000 idx=0
+p0rd id=000A v=0001 idx=0
+p0rd id=000A v=0001 idx=0
+p0rd id=0016 v=0000 idx=0
+p0wr id=0016 v=0000 back=0000 ok=1 side=0
+p0rd id=000A v=0001 idx=0
+p0rd id=0016 v=0000 idx=0
+p0wr id=0016 v=0000 back=0000 ok=1 side=0
+p0rd id=0002 v=0423 idx=-1
+p0rd id=007C v=0000 idx=-1
+p0rd n=24 map=22 unk=2 none=8
+p0rd id=0016 v=0000 idx=0
+p0wr id=0016 v=0001 back=0001 ok=1 side=0
+p0wr id=0016 v=0000 back=0000 ok=1 side=0
+p9real=0 p9rd=0 p9map=0 p9unk=0 p9none=0 p9wr=0 p9wrok=0 p9l1=0
+p23l1=0 p23mode=0
+p0side=0 p9side=0 p9chg=2 03EAF09C:01:00;0613B5B4:01:00; p9x=0 p0x=0
+bands=10 h0=7A7724E6 h1=EEC6ABA4 h2=89FDEFC3 h3=9A6DF917 h4=11ABAC0D h5=FC3DF046 h6=D0F66786 h7=8B2B1704 h8=687A4231 h9=88DE760E
+probe=0

@@ -17,7 +17,7 @@ What it proves
      p_block_flip, p_touch_enable are not linked; the swap funnel / stub slot / OSDOFF constants
      and the two framebuffers are absent.
   D  the payload targets the addresses the report names, including the identity gate
-     (0x04270042 == 2DE9F041) and the read-back field mirror+0x48C (0x0613811C).
+     (0x04270042 == 41F0E92D) and the read-back field mirror+0x48C (0x0613811C).
   E  the log format tokens the test harness and the parser depend on are in the image.
   F  every "a:\\..." name is 8.3 (PAYLOAD-RULES 6).
   G  the stack budget from the .su files.
@@ -62,7 +62,7 @@ ADDRS = [(0x0613B0E0, "G_BLOCK"), (0x04270042, "the dispatcher"),
          (0x05EB08E0, "page 0 row table"), (0x05EB0E98, "Aspect Ratio value table"),
          (0x0613811C, "the Aspect Ratio field (mirror+0x48C)"),
          (0x06137C90, "the settings mirror"), (0x05EC1A96, "the menu cursor the level-0 branch reads"),
-         (0x2DE9F041, "the dispatcher prologue")]
+         (0x41F0E92D, "the dispatcher prologue")]
 
 TOKENS = [b"[set] navset=1", b"[set] gblock ", b"[set] gb ", b"[set] row i=",
           b"[set] page0=", b"[set] rd k=", b"[set] rdsum n=", b"[set] gate dispatch=",

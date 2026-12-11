@@ -60,7 +60,11 @@
 
 /* --------------------------------------------------------------------------- dispatcher (A) */
 #define FW_DISPATCH      0x04270042u    /* p_call(FW_DISPATCH | 1, 0,0,0,0)                 */
-#define DISP_PROLOGUE    0x2DE9F041u    /* push.w {r4,r5,r6,r7,r8,lr}: the identity gate    */
+/* FIXED 2026-12-11 (hardware log hwlog-2026-12-11-navset.log): the 4 bytes at 0x04270042
+ * are 2D E9 F0 41, so a LITTLE-ENDIAN u32 read is 0x41F0E92D.  The old 0x2DE9F041 was the
+ * byte sequence typed as a number, so the gate always failed (why=0x31) and the three
+ * level-0 reads never ran.  Hardware-found: match=0 got=41F0E92D want=2DE9F041. */
+#define DISP_PROLOGUE    0x41F0E92Du    /* push.w {r4-r8,lr} @0x04270042, little-endian      */
 
 /* --------------------------------------------------------------------------- page 0 (A) */
 #define PG0_TABLE        0x05EB08E0u    /* page 0 row table: 32 x {u16 id,u8 st,u8 ty,u32 sub} */

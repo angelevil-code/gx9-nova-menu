@@ -1,0 +1,17 @@
+
+p0rd id=0003 v=0000 idx=0
+p0rd id=005B v=0000 idx=0
+p0rd id=0016 v=0000 idx=0
+p0rd id=000A v=0001 idx=0
+p0rd id=000A v=0001 idx=0
+p0rd id=0016 v=0000 idx=0
+p0wr id=0016 v=0000 back=0000 ok=1 side=0
+p0rd id=000A v=0001 idx=0
+p0rd id=0016 v=0000 idx=0
+p0wr id=0016 v=0000 back=0000 ok=1 side=0
+p0rd id=0002 v=0423 idx=-1
+p0rd id=007C v=0000 idx=-1
+p0rd n=24 map=22 unk=2 none=8
+p0rd id=0016 v=0000 idx=0
+p0wr id=0016 v=0001 back=0001 ok=1 side=0
+p0wr id=0016 v=0000 back=0000 ok=1 side=0
