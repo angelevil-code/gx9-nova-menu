@@ -14,48 +14,82 @@
 # 中文
 
 把 NOVA 的界面接管到相机自己的屏幕上（864×480 面板，1:1 无缩放）：中文、上下选行、改值并持久化、
-强调色、按键静音、关掉相机的 OSD 叠层。navv14 这个版本还包括：**相机页 0（navv10）/ 相机页 9
-（navv11）的真读真写**（写走固件自己的 level-2 提交通道，写完回读）、把提交排进相机 UI 任务的
-队列（navv12）、以及**实时 3D LUT**（navv13）。
+强调色、按键静音、关掉相机的 OSD 叠层。**2026-12-11：第一次在真机上把相机设置写成功**
+（Color Space：sRGB → AdobeRGB → sRGB，四次提交 `back == 请求值`、`side=0`）；navv10 之后的离线模型
+也在这次飞行里逐项对上（10 项，见「[硬件验证里程碑](#硬件验证里程碑)」）。当前载荷是 **navv19**
+（navv18 + 站点收养 + 写日志加固），它本身还没上机。
 
-载荷**没有 flash 写入路径**：代码从 SD 卡读进 RAM，掉电后 RAM 镜像消失。但相机固件会不会把设置块
-自行落盘，**未验证**（见「已知限制」）；不要把“拔电”当成回滚设置的保证。
+载荷**没有 flash 写入路径**：代码从 SD 卡读进 RAM。**GX9 的电源开关是软开关 —— 关机不清 RAM**，
+RAM 镜像会活到拔电池为止（见「已知限制」）；固件是否把设置块自行落盘**仍未验证**，
+不要把"关机"当成回滚设置的保证。
 
 ## 现在能做什么
 
-当前载荷是 **`navv14`**。下面两张表按 **2026-12-10** 的证据分档：**没上过真机的一律放在
-“尚未真机验证”里**；离线断言全绿不等于真机通过。
+当前载荷是 **`navv19`**，按 **2026-12-11** 的真机证据分档：**只有 10 项算"已验证"**（逐项判据、载荷和
+日志在「[硬件验证里程碑](#硬件验证里程碑)」）；离线断言全绿不等于真机通过。
 
-**真机已验证（8 项）**
+- **已经在真机上成立**：卡加载 / 满屏 864 / 9 页翻页 / 8 键 / 选行·进子项·改值·退出 /
+  `OSDOFF` 可逆 / SMP 跨核发布 / 帧完整不卡 / level-0 驱动固件菜单引擎 / **`0x0016` 真写 + 回读**。
+- **还没上机**：页 0 白名单的其余 5 行、页 0 的 16 条未开放写路径、页 9 写（白名单 7 行）、
+  实时 LUT、`MUTEKEY=2`、UI 任务队列、`WHITELIST_STRICT=1`、`L1A2STEP`、NAND 备份。
+- **navv19 本身也未上机**：站点收养、每次提交落盘、每 200 帧重写 final 都只有离线证据。
+- **界面能按，不等于这一行有效果**：页 1–9 的翻页 / 选行 / 改值今天都按过，但每一行的副作用
+  （写 `NOVAUI.CFG`、改显示）不在那 10 项里；逐行状态见
+  [`docs/CAPABILITY-MATRIX.md`](docs/CAPABILITY-MATRIX.md)。
 
-| 能力 | 状态 |
-|---|---|
-| 一次性刷机 + 卡载荷加载（插卡约 5–8 秒进载荷） | ✅ |
-| 全屏接管相机屏幕（864×480，右侧 144 px 填背景） | ✅ |
-| 中文界面满屏（真机目视；“逐像素 0 差异”是离线 oracle 对载荷帧缓冲，不是屏幕截图） | ✅ |
-| 8 个键位实测（↑ ↓ ← → / MENU-SET / Fn2 / AF-AE / PLAYBACK） | ✅ 掩码逐键核对 |
-| ↑/↓ 选行 / SET 改值 / Fn2 退出回固件 | ✅ |
-| 4 页翻页（←/→） | ✅（navv3 的 4 页；navv6 起的 9 页没跑过） |
-| 强调色真变色 | ✅ 目视 + 日志 |
-| 改值写盘：插卡后卡上出现 `NOVAUI.CFG` | ✅ 文件真机出现（重插读回未单独复测） |
+## 硬件验证里程碑
 
-**尚未真机验证（其余全部）**
+2026-12-11 是这条路线第一次把 navv10 之后的离线模型整轮搬上真机，也是**第一次真的改动相机设置**。
+所有判据都来自当天的插卡日志；原始文件存档在 [`docs/hwlogs/`](docs/hwlogs/)（4 份），
+汇总见 [`reports/hw-verified-2026-12-11.md`](reports/hw-verified-2026-12-11.md)。
 
-`navv4` 及之后的所有版本都没有上过机。下面只列用户最容易误以为“已经验过”的部分：
+### 一、真机已验证（10 项；navv18 卡 + 探针 v3 / 设置读取卡）
 
-| 能力 | 现状 |
-|---|---|
-| 9 页 / 47 行 / 147 值菜单（navv6 起） | 离线断言全过；真机只跑过 4 页 |
-| navv4 的两个缺陷修复 / `OSDOFF=1` / `MUTEKEY=1/2` | 离线全过；真机未试 |
-| SMP 跨核 I-cache 广播（navv7 / navv9） | 离线；真机要看 `smpsync=` / `smpbit=` |
-| 载荷自校验（`GX9S` 40 B 尾 + CRC32）与 P0 钩子恢复（navv9） | 离线；真机未试 |
-| **相机页 0 真读 24 行** | 离线 24/24 与真机 dump 一致（21 行能对上值表，3 行显示 `?`）；真机未看 |
-| **相机页 0 写路径 22 行**（按“可写”口径 21 行；`0x0007` state=2 不计） | 离线用真固件字节证过；`0x1A` 需 `L1A2STEP=1` 两步；真机未试 |
-| **相机页 9 真读 17 行 / 写路径 16 行** | 离线 8/8 闭环（16 次提交里 8 次跑完；另 8 次 abort）；真机未试 |
-| navv12 UI 任务队列（`UIHOOK=1 UIQ=1`） | 离线 571 条断言；真机未试 |
-| navv13/14 实时 3D LUT（`LUTHOOK=1` / `LUTPROBE=1`） | 离线；第一次真机必须先跑 `LUT探针` 卡 |
-| navv14 的 664 B 侧写审计 / 像素守卫重试 | 离线；真机未试 |
-| navsub（合成 `sub` 值表实验） | 离线 202 条断言；不是产品链，未上机 |
+| # | 能力 | 判据（日志字段） | 载荷 |
+|---:|---|---|---|
+| 1 | 卡加载 / 日志落盘 | `done=1 ovf=0 logfail=0`（`flushes=5`） | 探针 v3 |
+| 2 | 屏幕满屏接管（864 宽） | `panelw=864 composed=1` | navv18 |
+| 3 | 9 页菜单 + 左右翻页 | `page=0 pages=9 pagesw=13`（冷启动）/ `page=9 pages=13 pagesw=6`（`REAL=1`） | navv18 |
+| 4 | 8 键位 | `keys=66` / `keys=25`，`keyreads=800` / `346`，`keybad=0`，6 个键掩码 | navv18 |
+| 5 | 上下选行 / 进子项 / 改值 / 退出 | `edits=4`、`sel=6 fullsel=6` | navv18 |
+| 6 | **OSDOFF**：菜单里无对焦网格，`Fn2` 后恢复（可逆） | `osdreq=1 osdoff=1` + 用户目视恢复 | navv18 |
+| 7 | **SMP 跨核代码发布** | `smpcfg=1 smpbit=1 actlr=0x00006040 smpsync=6 smplock=6` | navv18 |
+| 8 | 帧完整性 / 不卡 | `intact=99/99 repairs=0`，单次 `held_ms=62350`；用户目视不卡 | navv18 |
+| 9 | **驱动固件菜单引擎（level-0）** | `rd k=0/1/2 … level=1 ok=1`，3/3（`level1=3 ok=3`） | navset |
+| 10 | **真写设置 + 回读确认** | `p0wr=4`、`p0wrok=4`、`p0side=0`；见下面 Color Space 的 4 行 | navv18 `REAL=1` |
+
+### 二、页 0 模型在硬件上 100% 对上
+
+| 项 | 离线模型 | 真机 |
+|---|---|---|
+| 页注册表 | 11 页，其中 `state=4` 的 6 页 | `0x00→0x05EB08E0`、`0x09→0x05EB23C0`、`0x01→0x05EB0670`、`0x02→0x05EB3610`、`0x15→0x05EB9660`、`0x03→0x05EB3358`，逐项一致 |
+| 页 0 行数 | 32 行 | 32 行（`ui=Camera rows=32`） |
+| `sub==0` 的行 | 9 行 | `0x02 0x32 0x55 0x46 0x7C 0x47 0x53 0x84 0x13`，完全相同 |
+| 页 9 行数 | 22 行 | 22 行 |
+| `0x0007` 行 state | 2（相机灰显） | `st=2` |
+| 每行的值个数 `nv` | 我们之前没建模 | 真机给出全部 32 行的 `nv` |
+
+> 表指针的离线表在 [`reports/l2-commit-2026-12-09.md`](reports/l2-commit-2026-12-09.md) §7 与
+> [`reports/firmware-map-2026-12-09.md`](reports/firmware-map-2026-12-09.md) §页注册表；
+> 真机逐项一致见 [`reports/hw-verified-2026-12-11.md`](reports/hw-verified-2026-12-11.md) §3。
+
+### 三、第一次真写：Color Space
+
+```
+p0wr id=0016 v=0000 back=0000 ok=1 side=0
+p0wr id=0016 v=0000 back=0000 ok=1 side=0
+p0wr id=0016 v=0001 back=0001 ok=1 side=0   ← 改成 AdobeRGB，固件回读 1
+p0wr id=0016 v=0000 back=0000 ok=1 side=0   ← 改回 sRGB，固件回读 0
+```
+
+判据是两条同时成立：`back == 请求值`（固件写完回读一致，不是"假成功"）+ `side=0`
+（660 B 设置块与镜像窗口双快照比对，没有动别的字段）。这次 4 次提交 4 次成功
+（`p0wr=4`、`p0wrok=4`、`p0side=0`）；`p9chg=2 03EAF09C:01:00;0613B5B4:01:00;` 是这一行自己的 2 字节
+（eep 与镜像各 1），不是侧写。
+
+> 日志存档：`docs/hwlogs/` 的 4 份（`probe3` / `navv18-coldboot` / `navv18-write-final` /
+> `navv18-write-navw10`）。`navset` 那次 level-0 的原始日志没有归档，判据以
+> `reports/hw-verified-2026-12-11.md` §1 第 9 项为准；两个真机的具体 bug 见「红队与自我纠错」#10 / #11。
 
 ## 载荷演进
 
@@ -63,6 +97,8 @@
 novahold → navv2 → navv3 → navv4 → navv5 → navv6 → navv9 → navv10（页0真读写）
          → navv11（页9）→ navv12（UI任务队列）→ navv13（实时LUT）
          → navv14（全功能 + 三行回读修复 + 红队 P0/P1）
+         → navv15（熔断+安全+身份闸门）→ navv16（原子熔断）→ navv17（熔断退役）
+         → navv18（白名单门控写）→ navv19（站点收养 + 写日志加固）
 ```
 
 | 载荷 | 相对上一版新增 | 产物 |
@@ -80,7 +116,12 @@ novahold → navv2 → navv3 → navv4 → navv5 → navv6 → navv9 → navv10�
 | `navv11` | + 相机页 9 真读真写（17 读 / 16 写路径）；相机页 2/3 明确降级为只预览 | 229,840 B / `08d1b7c0…` |
 | `navv12` | + UI 任务队列（`ui_wake` / `UIHOOK` / `UIQ`）：level-2 提交可排进相机自己的 UI 任务 | 232,736 B / `f575485f…` |
 | `navv13` | + 实时 3D LUT：钩 `0x0403F31E` 单点，729 节点 → 2916 B section，flags `0x07`、mode 7 | 236,668 B / `d5100dfe…` |
-| `navv14` | navv13 + 页 0 回读判据修复（`0x07`/`0x36`/`0x7C`）+ `0x1A` 单调闸门 + 红队 P0/P1 处置（664 B 侧写审计、abort 变致命、像素守卫重试） | **238,820 B / `146fdc99…`** |
+| `navv14` | navv13 + 页 0 回读判据修复（`0x07`/`0x36`/`0x7C`）+ `0x1A` 单调闸门 + 红队 P0/P1 处置（664 B 侧写审计、abort 变致命、像素守卫重试） | 238,820 B / `146fdc99…` |
+| `navv15` | + 熔断 + 安全模式 + 身份闸门（IDGATE）：装前先核站点字 | 240,860 B / `ce622620…` |
+| `navv16` | 原子熔断（双槽 + 账本） | 243,692 B / `95ff1a5f…` |
+| `navv17` | **熔断退役**：这块 FAT 没有 fsync/rename，跨开机熔断做不可靠；改成纯 RAM 的迟到帧守卫 + 物理恢复（拔卡/删 BIN） | 239,712 B / `a559b7df…` |
+| `navv18` | + **写入门控**：38 条实测写路径只开放 13 条白名单（页 0 六条 / 页 9 七条；`WHITELIST_STRICT=1` 时 12 条），非白名单按 SET 不调 dispatcher，侧写双保险 | 243,332 B / `effaaf29…` |
+| `navv19` | navv18 + **站点收养**（上次没退出留下的自己的钩子字不再 REFUSE，改为收养 `cleaned=1`）+ **写日志加固**（每次提交返回前落盘一次、每 200 帧重写 final、成功 toast `Wrote OK`） | **243,680 B / `c737e1bd…`**（**navv19 未上机**） |
 
 > `navv7` / `navv8` 是 navv6 上的两条并行分支，不是 navv6 的直接替代；navv9 把两者合在一起。
 > `navsub` 是独立实验载荷（9,712 B / `88cbc4d0…`，202 条断言），验证“合成 `sub` 值表能否让
@@ -116,18 +157,25 @@ SD 卡                     闪存（一次性刷）                       RAM
    （`0x8D` 写 bit26 会把整字改成 `eep_fix` 的值，见 redteam 位域审计）。写失败就显示回读的真值，
    不假装成功。`0x1A` ISO Limit 有**单调闸门**：单发按设计不写；`L1A2STEP=1` 时先单字节 poke
    `0x0613B717=0x2B` 再提交，两份副本都回读一致才算成功。
-5. **按键静音**（`MUTEKEY`）：`0` 关；`1` 把按键发布入口 `0x041B4EE4` 改成 `movs r0,#1; bx lr`
+   **navv18 起加了一道写入门控**：38 条实测写路径只有白名单 13 条（页 0 六条 + 页 9 七条）会走到
+   dispatcher；其余行按 SET **不写 `G_BLOCK`、不调 dispatcher**，日志记
+   `ok=0 why=notwhitelisted class=<blacklist|waitbench|unproven|preview>`，菜单在值后面标 `*` 并用
+   help 说明原因。白名单行的每次提交仍跑 navv14 的 664 B 侧写审计，越界就立刻用原值回滚。
+5. **提交证据不再等 Fn2**（navv19）：`p0_commit()` / `p9_commit()` 无论成功、白名单拒绝、侧写回滚、
+   range/gate 还是 UI 任务超时，**返回前恰好落盘一次**写日志；成功 toast `Wrote OK`；每 200 个被抑制的
+   exchange 重写一次 `NOVAHOLD.LOG` 的 `when=final` 汇总。这让"没按 Fn2 就关机"不再等于"日志全丢"。
+6. **按键静音**（`MUTEKEY`）：`0` 关；`1` 把按键发布入口 `0x041B4EE4` 改成 `movs r0,#1; bx lr`
    （相机不再在每次按键时停帧）；`2` 选择性——只吞 ↑↓←→/SET/BACK，保留快门、AE-LOCK、电源。
-6. **关叠层**（`OSDOFF=1`）：清 LCD 可见性字的 `v[8]`（`+0x1CC` bit0）。`v[7]` 是我们自己的帧，
+7. **关叠层**（`OSDOFF=1`）：清 LCD 可见性字的 `v[8]`（`+0x1CC` bit0）。`v[7]` 是我们自己的帧，
    **碰它必黑屏**。
-7. **实时 LUT**（navv13/14）：钩 `0x0403F31E` 这一条 `bl` 调用点（**不钩函数入口**），把 729 个节点
+8. **实时 LUT**（navv13/14）：钩 `0x0403F31E` 这一条 `bl` 调用点（**不钩函数入口**），把 729 个节点
    按 NOVA 的 8 子格序打包成 **2916 B**，写进 GX9 的 LUT section（`image+0x14E4`），flags `0x07`、
    mode 7；`LUTHOOK=1` 时每次固件 push 都 relay 到固件自己的 `0x0403E990`。`LUTPROBE=1 LUTHOOK=0` 是零写探针。
-8. **UI 任务队列**（navv12/14）：`UIHOOK=1 UIQ=1` 时页 0/9 的 level-2 提交排进相机自己的 UI 任务，
+9. **UI 任务队列**（navv12/14）：`UIHOOK=1 UIQ=1` 时页 0/9 的 level-2 提交排进相机自己的 UI 任务，
    用 `ui_wake` 投 `{0xC1,0xE8,0xE8004,0,0}`（固件 `0x03F6D638` 合成的块），1500 ms 超时失败；
    失败显示回读真值，不假装成功。
-9. **所有代码写都走 SMP 门**（navv7 起）：`IRQ_LOCK → 写 → 跨核 I-cache 广播`（19 条指令），
-   不再假设“另一个核没在执行这段”。
+10. **所有代码写都走 SMP 门**（navv7 起）：`IRQ_LOCK → 写 → 跨核 I-cache 广播`（19 条指令），
+    不再假设“另一个核没在执行这段”。
 
 > **基线固件**：官方 **Ver.1.5**（2020-07-21），下载包 `GX9__V15.zip` 100,196,752 B，
 > 解出的 `GX9__V15.bin` 102,538,240 B，sha256 `c08354c9…b801`；
@@ -135,38 +183,46 @@ SD 卡                     闪存（一次性刷）                       RAM
 
 ## 放到相机上
 
-> **第一次上机，先跑零写卡，再跑全功能卡：**
-> `GX9卡-探针v3-安全` → `GX9卡-设置读取` → `GX9卡-navv14-LUT探针` → `GX9卡-navv14-全功能`。
+> **第一次上机：先跑零写卡，再跑写卡：**
+> `GX9卡-探针v3-安全` → `GX9卡-设置读取` → `GX9卡-navv19-零写` → `GX9卡-navv19-写-最小`。
 > 前三张只读/零写，最后一张才可能改相机（也只写 RAM）。为什么是这个顺序、每张看哪几行日志，
 > 见下一节「一次飞行能验证什么」。
 
-1. 构建：`sh port/gx9/navv14/build_navv14.sh`，得到 `out/GX9LDR_NAVV14.BIN`
-   （238,820 B，702 条断言全过）。改名为 `GX9LDR.BIN`，连同 `artifacts/NOVALANG_NAVV9.BIN`
+1. 构建：`sh port/gx9/navv19/build_navv19.sh`，得到 `out/GX9LDR_NAVV19.BIN`
+   （243,680 B，921 条断言全过）。改名为 `GX9LDR.BIN`，连同 `out/NOVALANG_NAVV19.BIN`
    （75,008 B，改名为 `NOVALANG.BIN`）和一份 `NOVAHOLD.CFG` 放到卡根。
-   两张成品卡也可以直接用 `python port/gx9/navv14/mk_cards_navv14.py --force` 生成
-   （全功能 / LUT探针）。
+   两张成品卡也可以直接用 `python port/gx9/navv19/mk_cards_navv19.py --force` 生成
+   （`GX9卡-navv19-写-最小` / `GX9卡-navv19-零写`）。
 2. 相机开机 → 插卡 → 约 5–8 秒后屏幕换成 NOVA 菜单。
 3. **↑/↓** 选行，**MENU/SET** 进编辑、再按一次确认，**Fn2** / **AF-AE LOCK** 退出，**←/→** 翻页。
-4. 取卡 / 关机即退出载荷；`HOLD` 超时也会自己释放并回到取景。
+4. **退出用 Fn2**：释放钩子并写 final 日志；navv19 起即使不按，也每 200 帧重写一次 final。
+   **关机不会卸载载荷** —— GX9 的电源开关是软开关，RAM 保留到拔电池；所以看完菜单先按 Fn2，
+   别直接关机。要彻底清空：拔电池 ≥2 分钟。
 
 > CFG 必须 ≤ 512 字节（固件会静默截断），文件名用 8.3。各载荷的 CFG 文件名不同
 > （`NOVAHOLD.CFG` / `NAVSET.CFG`），**不要改名**。`OSDOFF` / `MUTEKEY` / `UIHOOK` / `UIQ` /
-> `LUTHOOK` / `LUTPROBE` / `L1A2STEP` 默认都是 0；要试就一次只开一个。`REAL` / `P9REAL` 默认 1。
+> `LUTHOOK` / `LUTPROBE` / `L1A2STEP` 默认都是 0；要试就一次只开一个。`REAL` / `P9REAL` 默认 1，
+> 但 navv19 的两张成品卡只开已验证的 `OSDOFF=1`，LUT / 静音 / 页 9 / UI 队列全 0；
+> 写卡额外开 `REAL=1`，零写卡 `REAL=0`。
 >
-> **同一个开机里不要换版本**：先跑过 navv13/14 再插更早的卡，旧版会在主钩子 install 处
-> fail-closed `REFUSE`（不写任何字节）。换版本先关机重启（RAM 清空）。
+> **同一个开机里不要换版本**：先跑过 navv13+ 再插更早的卡，旧版会在主钩子 install 处
+> fail-closed `REFUSE`（不写任何字节）。换版本先按 Fn2，再**拔电池 ≥2 分钟**（关机不清 RAM）。
 
 ## 一次飞行能验证什么
 
-“一次飞行”= 插一张卡、按几步、取卡把日志拷回来。四张卡的分工是固定的：**前三张只读/零写，
-回答“这台机器现在是什么样”；第四张才回答“我们真的能改它吗”。**
+“一次飞行”= 插一张卡、按几步、取卡把日志拷回来。分工是固定的：**前几张只读/零写，回答“这台机器
+现在是什么样”；最后一张才回答“我们真的能改它吗”。**
 
 | 顺序 | 卡（载荷） | 它验证什么 | 判据（日志 / 屏幕） |
 |---|---|---|---|
-| ① | `GX9卡-探针v3-安全`（navprobe3，`MYMENU=0`） | 机器是干净的：四个补丁站点都是原值，My Menu 列表全空，页 0 行表和“固件会重建 My Menu”的调用边都在 | `presitcode=…:0` ×4；`mylist=FFFF/…(23)`；`mybuild=… ok=1`；卡上只多一个 `NOVAHOLD.LOG` |
-| ② | `GX9卡-设置读取`（navset，`L2SET=0`） | 固件自己的 level-0 读通道能被接住；页 0 行表形状对 | `[set] rdsum n=3 level1=3 valnz=0 ok=3`；`row i=0 id=000C st=4 ty=1 sub=05EB0E98 nv=4`；没有 `l2write`，`done=1 l2set=0` |
-| ③ | `GX9卡-navv14-LUT探针`（navv14，`LUTPROBE=1 LUTHOOK=0 UIHOOK=0 UIQ=0`） | LUT 的站点/表/菜单三件事能在不改画面的前提下装起来；相机不黑屏、不重启 | 探针只读；`LUT On/Off` 可进改值态但不装钩；判据见卡内 `怎么用.txt` 与 `reports/navv13-2026-12-09.md` §5 |
-| ④ | `GX9卡-navv14-全功能`（navv14，`REAL=1 P9REAL=1 UIHOOK=1 UIQ=1 LUTHOOK=1`） | 页 0 真读真写、页 9 真读、LUT 真生效、13 页翻页、静音 / SMP / 自校验；顺带看 664 B 侧写审计字段 `p9side=` / `p0x=` / `p9x=` | 进相机页 0：`p0rd n=24 map=21 unk=3 none=8`；光标停 `Aspect Ratio` → SET → ↓（4:3→3:2）→ SET：屏幕变 3:2，`p0wr id=000C v=0200 back=0200 ok=1`；退出后相机自己的菜单里也是 3:2。LUT：`LUT On/Off` 选 ON，画面应变化，日志有 `lut=` 段 |
+| ① | `GX9卡-探针v3-安全`（navprobe3，`MYMENU=0`） | 机器是干净的：四个补丁站点都是原值，My Menu 列表全空，页 0 行表和“固件会重建 My Menu”的调用边都在 | `presitcode=…:0` ×4；`mylist=FFFF/…(23)`；`mybuild=… ok=1`；`done=1 ovf=0 logfail=0` |
+| ② | `GX9卡-设置读取`（navset，`L2SET=0`） | 固件自己的 level-0 读通道能被接住；页 0 行表形状对 | `rdsum n=3 level1=3 valnz=0 ok=3`；`row i=0 id=000C st=4 ty=1 sub=05EB0E98 nv=4`；没有 `l2write`，`done=1 l2set=0` |
+| ③ | `GX9卡-navv19-零写`（`REAL=0`，其余全 0） | 载荷能装、能上屏、能翻页，而且**一个字节都不写**（`REAL=0` 与 navv18 的零写逐字节等价，再往上是 navv17） | `verdict=HOOKED…`；日志里**没有 `real=` / `wl=` 字段**；卡上不出现 `NAVW10.LOG`；`done=1 ovf=0 logfail=0` |
+| ④ | `GX9卡-navv19-写-最小`（`REAL=1`，`P9REAL=0`，`LUTHOOK=0`，`MUTEKEY=0`，`OSDOFF=1`） | 页 0 真读 + **白名单真写 + 回读**；`OSDOFF` 可逆；SMP；侧写审计 | `p0rd n=24 map=22 unk=2 none=8`；Color Space → SET → 选到 AdobeRGB（`v=0001`）→ SET：`p0wr id=0016 v=0001 back=0001 ok=1 side=0`；`p0wr=4`、`p0wrok=4`、`p0side=0`；`p9chg=2` 是该行自己的 2 字节 |
+| ⑤（可选） | `GX9卡-navv14-LUT探针`（`LUTPROBE=1 LUTHOOK=0 UIHOOK=0 UIQ=0`） | 只装 LUT 站点检查、不改画面；**只有要试 LUT 的人才需要**，而且它是 LUT 的第一张卡 | 探针只读；`LUT On/Off` 可进改值态但不装钩；判据见卡内 `怎么用.txt` 与 `reports/navv13-2026-12-09.md` §5 |
+
+> ③ 的“0 dispatcher / 没有 `wl=`”来自 navv19 报告 §3 的 unicorn 卡校验；真机上自己核对 `done=1`
+> 和卡上有没有 `NAVW10.LOG`。
 
 **① 探针v3-安全（只读）**
 
@@ -188,34 +244,42 @@ SD 卡                     闪存（一次性刷）                       RAM
   日志写完前重启了；日志是分步落盘的，重启前的部分还在卡上。
 - 这一张证明的是“固件的读路径认我们”；它不证明写。
 
-**③ LUT探针（零写）**
+**③ navv19-零写（零写）**
 
-- 同一份 navv14 BIN，只把 `LUTPROBE=1`、`LUTHOOK=0`、`UIHOOK=0`、`UIQ=0`。只装 LUT 站点检查，
-  不执行 relay、不改画面；第一次上机先跑它，确认相机能正常取景、翻页、LUT 菜单能进。
-- 如果探针卡都黑屏/重启：不要插全功能卡，先按 `reports/recovery.md` 处理。
+- 同一份 navv19 BIN 只把 `REAL=0`：页 10 不加载，`p0_*` 第一行就 return，帧 / 日志 / 站点与 navv18 的
+  零写逐字节等价（`test_navv19_equiv.py` 75 checks；navv18 的 `REAL=0` 又与 navv17 等价）。
+- 判据：`verdict=HOOKED`（正常退出时 `HOOKED-THEN-RELEASED`）；日志里没有 `real=1` / `wl=` 段；
+  卡上不出现 `NAVW10.LOG`；`done=1 ovf=0 logfail=0`。
+- 如果这张卡都黑屏 / 重启：不要插写卡，先按 `reports/recovery.md` 处理。
 
-**④ navv14-全功能（唯一会改相机的一张，且只写 RAM）**
+**④ navv19-写-最小（唯一会改相机的一张，且只写 RAM）**
 
-- 先看 `p0rd n=24 map=21 unk=3 none=8`：24 行读到真值，21 行能对上值表，3 行只能显示 `?`，
-  8 行本来就没有字段。
-- 再试一行写：`Aspect Ratio` → SET → ↓ → SET。屏幕应显示 3:2；日志出现
-  `p0wr id=000C v=0200 back=0200 ok=1`；卡上出现 `NAVW14.LOG`（每次真写或 level-1 之后立刻落盘，
-  断电也留得住）。**真正算数的判据是退出后进相机自己的菜单**：那里也应该是 3:2。
+- 先看 `p0rd n=24 map=22 unk=2 none=8`：24 行读到真值，22 行能对上值（`0x001A` 的 `0x08` 显示
+  AUTO 并计入 `map`），2 行只能显示 `?`（`0x0002` / `0x007C` 两个 GATE），8 行本来就没有字段。
+- 再试一行写：光标停 **Color Space** → SET → ↓（sRGB→AdobeRGB）→ SET。屏幕应显示 AdobeRGB；
+  日志出现 `p0wr id=0016 v=0001 back=0001 ok=1 side=0`；再改回 sRGB，得到 `v=0000` 的第二条。
+  **navv18 起只有白名单 6 行能提交**：`0x0016 0x0029 0x0018 0x0090 0x0017 0x007E`。按别的行
+  （例如老文档里的 `Aspect Ratio` `0x000C`）会显示“未开放”并记
+  `ok=0 why=notwhitelisted class=…`——这是设计，不是 bug。
 - 失败长这样：`p0wr … ok=0 why=back`，屏幕回到**回读到的真值**，提示条写“未生效”。这不是 bug，
   是设计——写不进去的行本来就该这样显示。
 - **664 B 侧写审计**：每次 `p0_call` / `p9_call` 前后各快照 `0x03EAF000..+0x664` 与它的 RAM 镜像
   `0x0613B518..+0x664`；日志 `p9side=<计数> <地址:旧:新;…>`（最多列 16 项），以及 `p0x=` / `p9x=`
-  表示“本页还有几行也被改了”。非 0 时屏幕提示 **“Other rows changed: reboot”**——只有断电才能
-  复原 RAM 镜像。
+  表示“本页还有几行也被改了”。非 0 时屏幕提示 **“Other rows changed: reboot”**——只有拔电池才能
+  复原 RAM 镜像（关机不清 RAM）。今天 `0x0016` 的提交 `side=0`。
 - 同一趟还能看：翻到相机页 2/3/9 不黑屏不重启；按方向键时对焦点网格消失（`OSDOFF=1`）；
-  按键不卡、快门和电源键仍有效（`MUTEKEY=2`）；日志里有 `smpsync=` / `smpbit=` / `seal=0`。
+  日志里有 `smpsync=` / `smpbit=` / `seal=0`。**按键不卡要靠 `MUTEKEY=2`**，写-最小卡没开它，
+  这一趟不验。
 
 **一次飞行不能证明什么**
 
-- 不能证明页 0/页 9 的写在真机上一定成功（离线证的是“固件字节里有这条路径”）。
+- 不能证明**白名单里其余 12 行**（页 0 另 5 行 + 页 9 7 行）在真机上也会成功——到 2026-12-11 只按过 `0x0016`。
+- 不能证明页 0 那 16 条没开放的写路径真的写不进去：它们是**不开放**，不是被证伪。
 - 不能证明 level-1 的屏幕交接时序安全（相机原生界面是否马上可见、释放冻结帧是否安全）。
-- 不能证明 SMP 广播在真机双核下真的生效——日志里的 `smpsync` / `smpbit` 只是“我们确实广播了”的计数。
-- 不能证明“断电后设置一定回到原样”：载荷只写 RAM，但固件是否把设置块自行落盘**未验证**。
+- 不能证明 SMP 广播在真机双核下真的让另一个核失效——今天的 `smpbit=1 actlr=0x00006040 smpsync=6`
+  只证明我们按设计发布了。
+- 不能证明“关机后设置回到原样”：**关机不清 RAM**（软开关），载荷跨关机存活到拔电池；固件是否把
+  设置块自行落盘**未验证**。
 - 不能证明 LUT 在 GX9 真机上的颜色正确：第三方有 JPEG 证据，我们只有字节级/unicorn 级证据。
 
 ## 仓库结构
@@ -231,6 +295,11 @@ port/gx9/            载荷与工具（C + ARM 汇编 + Python 测试）
   navv12/            UI 任务队列（571 条新增断言）
   navv13/            实时 3D LUT（493 条断言；packer 与 NOVA 逐字节对拍）
   navv14/            navv13 + 页 0 回读修复 + 红队 P0/P1（702 条断言）
+  navv15/            熔断 + 安全模式 + 身份闸门（862 条自有断言）
+  navv16/            原子熔断（双槽 + 账本）
+  navv17/            熔断退役（纯 RAM 迟到帧守卫 + 物理恢复）
+  navv18/            白名单门控写（13 条开放；668 条既有断言）
+  navv19/            navv18 + 站点收养 + 写日志加固（921 条断言）
   navsub/            合成 sub 值表实验（202 条断言，非产品链）
   navprobe*/ navset/ 只读探针 / level-2 设置读写判决载荷
   nandbak/           出厂分区只读备份
@@ -242,13 +311,15 @@ kit/                 固件容器工具（解密 / 重建 / 调用者扫描）+ 
 tests/               跨模块测试（卡包端到端、文档数字一致性）
 reports/             技术报告（固件地图、L2 提交、页 0/9 映射、红队、救回手册…）
 docs/                文档索引 + 能力矩阵 + 质量方法（`docs/QUALITY.md`）
+docs/hwlogs/         真机原始日志（2026-12-11 的 4 份）
 artifacts/           已发布的载荷 + 语言包 + 示例 CFG
 verify_all.sh        一条命令跑全部门禁
 ```
 
 `docs/CAPABILITY-MATRIX.md` 不是手写的：`python docs/gen_capability.py` 从
-`out/page0-map/items.json`、`port/gx9/navv10/README.md` 和 `nav_pages_v8.c` 生成，
-五个来源（含 `artifacts/GX9LDR_NAVV14.BIN` 与 navv14 报告的尺寸/哈希/断言数）交叉核对不过就拒绝出文件。
+`out/page0-map/items.json`、`port/gx9/navv10/README.md`、`nav_pages_v8.c`、
+`port/gx9/navv19/whitelist.c` 生成，六个来源（含 `artifacts/GX9LDR_NAVV19.BIN` 与 navv19 报告的
+尺寸/哈希/断言数、`docs/hwlogs/` 的真机写日志、navv18 报告的 13/3/7/2/13 分类）交叉核对不过就拒绝出文件。
 它需要工作区里的 `out/page0-map/items.json`（仓库副本不含 `out/`）。
 
 ## 构建与验证
@@ -256,15 +327,16 @@ verify_all.sh        一条命令跑全部门禁
 依赖：clang（ARM 目标）、Python 3、`unicorn` / `capstone`（纯离线断言）。
 
 ```sh
-sh verify_all.sh                                    # 30 道门禁（28 项期望 PASS + 2 项 KNOWN）
+sh verify_all.sh                                    # 35 道门禁（33 项期望 PASS + 2 项 KNOWN）
+sh port/gx9/navv19/build_navv19.sh                  # 只构建 navv19（921 条断言）
 sh port/gx9/navv14/build_navv14.sh                  # 只构建 navv14（702 条断言）
-sh port/gx9/navv13/build_navv13.sh                  # 只构建 navv13（493 条断言）
-python port/gx9/hookdraw/test_hookdraw_keycap.py    # 按键捕获 12 条断言
+python docs/gen_capability.py --check               # 能力矩阵与来源一致（需工作区 out/）
 ```
 
-当前：**30 道门禁**（17 道构建 + 11 道独立测试 + 2 道台账/回归；其中 `todo_gate` 与 `run_checks`
-按设计以退出码 1 记 KNOWN）。navv12 新增 571 条、navv13 合计 493 条、navv14 自有 702 条；
-navsub 202 条。所有数字都能在对应 `build_*.sh` 的输出和 `reports/` 里找到。
+当前：**35 道门禁**（22 道构建 + 11 道独立测试 + 2 道台账/回归；其中 `todo_gate` 与 `run_checks`
+按设计以退出码 1 记 KNOWN）。navv12 新增 571 条、navv13 合计 493 条、navv14 自有 702 条、
+navv19 五套 921 条（其中新增 253 条）、navsub 202 条。所有数字都能在对应 `build_*.sh` 的输出和
+`reports/` 里找到；`verify_all.sh` 现在是 **35 个 `run`**。
 
 ## 安全设计
 
@@ -278,6 +350,10 @@ navsub 202 条。所有数字都能在对应 `build_*.sh` 的输出和 `reports/
   屏幕上提示重启（navv14）。
 - **测试不吞异常**：navv14 起 `Fw.run()` 遇到 `UcError` 直接 abort 整个套件，不再把异常当返回值。
 - **校验不过就放行**：显示钩子在几何/字节校验失败时立即放行，不当场“猜”。
+- **写入门控**（navv18）：38 条实测写路径只开放 13 条白名单（页 0 六条 + 页 9 七条）；其余行按 SET
+  一个字节都不提交，日志写清 `class`，不做“试一下看看”。
+- **提交即落盘**（navv19）：每次提交返回前恰好写一次写日志，每 200 帧重写 `when=final`；不按 Fn2
+  也不会把“写了什么”丢掉。
 - **可卸载**：刷回官方固件包即清除全部改动（`reports/recovery.md` §4）。
 
 ## 我们与另一条技术路线的关系
@@ -308,44 +384,55 @@ navsub 202 条。所有数字都能在对应 `build_*.sh` 的输出和 `reports/
 
 | 项 | 真实行为 |
 |---|---|
-| **相机页 9 的 16 次真实提交** | ⚠️ 在 unicorn 里只有 **8 次能跑完**（另 8 次因 MMIO 读 / 非法指令 abort）。**“16/16 闭环”已撤回，实际是 8/8 闭环**（闭环 = 跑完且回读一致）。8 个 abort 里含 `0x007B`、`0x005B`、`0x0025`、`0x0007`，所以 664 B 侧写审计只能取 abort 前已落盘的部分 |
-| **664 B `eep_fix` 整块回灌** | ⚠️ 部分行提交会让固件把 `0x03EAF000..+0x664` 整块回灌 RAM 镜像 `0x0613B518`，静默改动用户没碰过的字段：`0x007B=1` 改 **10 B**（eep 1 + mirror 9），`0x002A=1` 改 **21 B**（eep 7 + mirror 14）。navv14 会把这些记进 `p9side=` / `p0x=` / `p9x=` 并提示重启，但**未上真机**；红队在真机 dump 上量到 33–35 B 非原值，与模拟器的 10/21 B 数字不能互搬（模拟器在 UI 收尾处 abort），机制同源 |
-| **`0x0007`（Stabilizer）** | ⚠️ 行 `state=2`（相机自己灰显），**不计入“可写”**。虽然 level-2 真会存（`eep+0x6A`），但按相机可选口径它只是“强制写”的那一行，**页 0 和相机页 9 都不计入“可写”** |
-| **相机页 0 写路径 22 行** | ✅（离线）22 条写路径；按“可写”口径 **21 行**（`0x0007` 不计）。回读修正涉及 `0x07` / `0x36` / `0x7C`（`0x7C` 是 GATE 行，不在 22 条里）：`eep+0x6A` / `eep+0x84` bit19 / `eep+0x88` bit9；`0x1A` 是单调闸门（单发不写，`L1A2STEP=1` 两步可写）。**全部未上真机** |
-| **`0x7C` 4K PHOTO** | ⚠️ 回读已改真（`eep+0x88` bit9），但 `sub=0` 闸门仍在：SET **打开相机原生界面**，不是提交一行。`navsub` 只离线证明“合成 24 B sub 表能让闸门放行”，未上机 |
-| **相机页 9 真读 / 写** | ✅（离线）17 行真读、16 条写路径；`0x0008` 有字段但 `sub==0` → `?` 只读；4 个 `sub==0` + 2 个 no-op 共 6 行走 level-1。**未上真机** |
-| **页 0 里的 8 个无字段行 / 9 个 `sub==0` 行** | ⚠️ 8 行显示 `?` + 行尾 `*`；9 行 SET 走 level-1 打开原生界面（`P0L1=1` 会解除冻结把屏幕交还相机）。**交接时序未证实**，不回来就 Fn2 / 关机 |
-| **navv11 追加的相机页 2/3（53 行）** | ⚠️ **只预览**：行尾 `*` + help“仅预览”，确认只改我们自己的 `.bss`，不写卡、不改相机；`P23L1=1` 时 SET 只发 level-1 打开原生界面 |
+| **页 0 的写：只有白名单 6 行开放** | ✅ 38 条写路径逐条真调用 `p_call(0x04270043)` 实测：CLEAN **13** / SIDEBAR **3** / ABORT **22**。页 0 的 22 条里只有 **6 行**过门：`0x0016 0x0029 0x0018 0x0090 0x0017 0x007E`；其余 16 行按 SET **不写 `G_BLOCK`、不调 dispatcher**，日志记 `ok=0 why=notwhitelisted class=…`。**真机上只按过 `0x0016`** |
+| **`0x000A` / `0x001A` 黑名单** | ⛔ 提交会静默改别的设置且写回撤不干净：`0x000A` 清零 `0x061381FA/FB/201`（3 B），`0x001A` 把 `0x03EAF066`/`0x0613B57E` 改成 `0x2B`（4 B）。navv18 起拒绝，toast "Changes other settings: not opened"；`L1A2STEP=1` 也不再放开 `0x001A` |
+| **页 0 的另外 14 行** | ⚠️ 13 行 handler 尾部未建模（22 条 ABORT 里的页 0 部分）+ `0x0007` 值编码未证 → 拒绝类别 `preview` / `unproven`。菜单在值后面标 `*` 并用 help 说明原因；**拒绝不等于证明写不进去** |
+| **`0x0007`（Stabilizer）** | ⚠️ 行 `state=2`（相机自己灰显），且值编码未证（写 1 回读 4、写 2 读回 5）→ 页 0 / 页 9 都不开放，**不计入“可写”** |
+| **9 行 `sub==0`** | ⚠️ 只能打开原生菜单（level-1）：`0x02 0x32 0x55 0x46 0x7C 0x47 0x53 0x84 0x13`。`0x7C` 的回读已改真（`eep+0x88` bit9），但 `sub=0` 闸门仍在——SET **打开相机原生界面**，不是提交一行；`navsub` 只离线证明“合成 24 B sub 表能让闸门放行”。**交接时序未证实**，不回来就 Fn2（关机不清 RAM） |
+| **页 0 的 8 个无字段行** | ⚠️ 显示 `?` + 行尾 `*`；SET 走 level-1 打开原生界面（`0x001F` 的 case 体是 no-op，也走原生） |
+| **页 9 的写（`P9REAL=1`）** | ⚠️ 白名单 **7 行**（`0x0029 0x00A4 0x007E 0x0035 0x002D 0x0022 0x007F`），**未上机**；其余 9 条拒绝（1 黑名单 / 7 waitbench / 1 值编码未证）。`WHITELIST_STRICT=1` 时去掉 `0x0022` → 12 条，同样未上机 |
+| **页 9 的读** | ✅（离线）17 行真读、16 条写路径；`0x0008` 有字段但 `sub==0` → `?` 只读；4 个 `sub==0` + 2 个 no-op 共 6 行走 level-1。**真机未读过** |
+| **页 0/9 的离线闭环口径** | ⚠️ 16 次真固件调用在 unicorn 里只有 **8 次跑完**（另 8 次 abort）；**“16/16 闭环”已撤回，实际是 8/8 闭环**（闭环 = 跑完且回读一致）。`abort8` / `sidebar-whitelist` 把 22 条 ABORT 定性为模拟器侧（payload 指针为 0 / NEON `vpush`），不是固件拒绝 |
+| **664 B `eep_fix` 整块回灌** | ⚠️ 部分行提交会让固件把 `0x03EAF000..+0x664` 整块回灌镜像：`0x007B=1` 改 **10 B**、`0x002A=1` 改 **21 B**（模拟器数）；红队在真机 dump 上量到 33–35 B 非原值，两套数字不能互搬（模拟器在 UI 收尾处 abort），机制同源。navv14 起 `p9side=`/`p0x=`/`p9x=` 记录并在越界时回滚；**今天 `0x0016` 的提交 `side=0`**，其余行未上机 |
+| **LUT（`LUTHOOK=1`）** | ⚠️ **代码就绪，未上机**：`0x0403F31E` 单点钩在 GX9 1.5 上的实际效果、8 个奇偶子格角序（GX80 验证）只有离线/第三方证据；三行 LUT 菜单字符串**不在语言包里**（中文 UI 回落英文）；`LUT strength` 只预览 |
+| **`MUTEKEY=2`（选择性吞键）** | ⚠️ **代码就绪，未上机**：只吞 ↑↓←→/SET/BACK，保留快门 / AE-LOCK / 电源 |
+| **UI 任务队列（`UIHOOK=1 UIQ=1`）** | ⚠️ **代码就绪，未上机**：UI 任务里跑 level-2 的完全安全性、1500 ms 超时行为都没有真机证据；卡顿时先把 `UIHOOK=0` |
+| **`L1A2STEP=1`** | ⚠️ 未上机；navv18 起 `0x001A` 是黑名单，这个开关也不再能放开它 |
+| **相机页 2/3（53 行）** | ⚠️ **只预览**：确认只改我们自己的 `.bss`，不写卡、不改相机；`P23L1=1` 时 SET 只发 level-1 打开原生界面 |
 | **NOVA 页 2–9（43 行）** | ⚠️ **只改显示**，不写卡、不改相机；行尾 `*` + “仅预览”help |
-| 语言行（页 1 第 1 行） | ⚠️ **只记录，不切换界面**（卡上语言包只有中文） |
-| 页 1 的另外 3 行 | ✅（真机，navv3）写 `NOVAUI.CFG`（我们的设置）；强调色立即变色 |
-| navv12 UI 队列（`UIHOOK=1 UIQ=1`） | ⚠️ offline only：UI 任务里跑 level-2 的完全安全性、1500 ms 超时行为都**未上真机**；卡顿时先把 `UIHOOK` 设 0 |
-| navv13/14 LUT | ⚠️ 未上真机：`0x0403F31E` 单点钩在 GX9 1.5 上的实际效果、8 个奇偶子格角序（GX80 验证）都只有离线/第三方证据；三行 LUT 菜单字符串**不在语言包里**，中文 UI 下回落英文；`LUT strength` 只预览 |
-| 版本切换 | ⚠️ navv11/12 的 `slot_is_our_stub()` 不认 navv13 在槽里的 8 B 跳板：**先跑过 navv13/14 再插旧卡会 fail-closed `REFUSE`**（不写任何字节）；换版本先关机重启 |
+| 语言行 / 页 1 其余 3 行 | ⚠️ 语言行只记录、不切换（卡上语言包只有中文）；页 1 的 3 行写 `NOVAUI.CFG`（2026-12-08 真机见过文件，**不在 2026-12-11 的 10 项里**） |
+| **GX9 电源开关是软开关：关机不清 RAM** | ⚠️ 载荷跨“关机”存活，直到拔电池（≥2 分钟）。**看着菜单别直接关机，先按 Fn2 释放**；否则补丁留在 RAM，下次插新卡会被身份闸门拒绝（navv19 起，若站点是我们自己的钩子字 → 收养 `cleaned=1` 并继续；野值仍 `REFUSE why=0x35`） |
 | 改值态 | ✅（离线逐像素）navv8 起有黄色边框 + `>` 光标 + 提示条 |
+| 版本切换 | ⚠️ navv11/12 的 `slot_is_our_stub()` 不认 navv13 在槽里的 8 B 跳板：先跑过 navv13+ 再插旧卡会 fail-closed `REFUSE`（不写任何字节）；换版本先按 Fn2，再拔电池 ≥2 分钟 |
+| **断电 / 设置是否落盘** | ⚠️ **未验证**：载荷不写 flash，但设置块在 RAM，固件是否自行落盘未知（按可能持久化对待）。真写只证明“固件接受并回读一致”，没证明断电后保留 |
+| **真机覆盖** | ⚠️ 只有「[硬件验证里程碑](#硬件验证里程碑)」里的 10 项；`navv19` 本身、页 9 写、LUT、`MUTEKEY=2`、UI 队列、`WHITELIST_STRICT=1`、`L1A2STEP`、NAND 备份都**未上机** |
 | 4 个 GX9 新增 id | ⚠️ `0x5B` / `0x90` / `0x8D` / `0x85` 没有名字；显示原始码，**不猜** |
-| 断电是否复原 | ⚠️ **未验证**：载荷不写 flash，但设置块在 RAM，固件可能自行落盘（按可能持久化对待） |
-| 真机覆盖 | ⚠️ **navv4 及之后的所有版本都没上过真机**；`OSDOFF`、`MUTEKEY`、SMP、页 0/9 读写、UI 队列、LUT 全部只有离线证据 |
 
 > 旧文档里写的“页 1–5 只改显示”是 6 页时代的范围。navv6 起内容页已经扩到 8 页，
 > 现在准确的说法是“NOVA 页 2–9（43 行）只改显示”；页 1 的 3 行写我们自己的 `NOVAUI.CFG`。
+> 另外，旧版“navv4 及之后全部没上过真机”的说法在 2026-12-11 作废：**navv18 上机了 10 项**，
+> 但除这 10 项以外的一切仍未上机。
 
 ## 红队与自我纠错
 
 2026-12-09 有两轮独立红队。他们不看我写的摘要，只认字节、日志和复算脚本；下面是**被推翻的说法**，
 不是成绩单。每条都保留“原说法 → 实际 → 现状”，因为删掉错误比假装没说过更有用。
+2026-12-11 真机又添了三条（#10–#12）：两条是实验设计/工程错误，一条是判据泛化错误。
 
 | # | 我们原来的说法 | 实际是什么 | 结论现状 |
 |---|---|---|---|
-| 1 | “`0x07` / `0x36` / `0x7C` 写不进去，离线证不了” | `0x07` / `0x36` **写成功了**，我们回读的是固件从存储值派生的字段：`0x07` 真值在 `eep+0x6A`（`mirror+0x38F2` 是 `1→4 / 2→5` 的生效码）、`0x36` 在 `eep+0x84` bit19；`0x7C` 的回读同样应看 `eep+0x88` bit9，但它的 `sub=0` 闸门仍在，SET 仍开原生屏 | navv14 把回读判据改到存储字段，派生值降级为 `eff=`；`0x7C` 仍不是可提交行；**都未上真机** |
+| 1 | “`0x07` / `0x36` / `0x7C` 写不进去，离线证不了” | `0x07` / `0x36` **写成功了**，我们回读的是固件从存储值派生的字段：`0x07` 真值在 `eep+0x6A`（`mirror+0x38F2` 是 `1→4 / 2→5` 的生效码）、`0x36` 在 `eep+0x84` bit19；`0x7C` 的回读同样应看 `eep+0x88` bit9，但它的 `sub=0` 闸门仍在，SET 仍开原生屏 | navv14 把回读判据改到存储字段，派生值降级为 `eff=`（`eff=` 来源见 `test_navv14_row3.py`）；`0x7C` 仍不是可提交行；2026-12-11 真机只按过 `0x0016`，这三行仍未真机按过 |
 | 2 | “`0x1A` 单发失败是 bug / 外设读导致写不进” | 是**单调闸门**：只有当前值 ≥ 请求值才写。11 份 dump 的当前值都是 `0x08`，8 个合法值全大于它，所以单发按设计不写 | navv14 单发报 `ok=0 why=monotonic` + “Clear ISO limit first”；`L1A2STEP=1` 时先单字节 poke `0x0613B717=0x2B` 再提交，双副本回读一致才算成功 |
 | 3 | “`0x205C` 是 LUT 段” | `0x205C = 0x14E4 + 0xB78`，是紧邻 LUT 段的**另一块**；LUT section 指针就是 `image+0x14E4` | 已更正；`lut-debug` / `muyky-audit` 都按 `0x14E4` 重写 |
 | 4 | “两个 packer 节点序不一致，727/729 个节点不同” | **比错了阶段**：拿打包后的 729×4 与打包前的 729×3 源序比。对方 `cube2novaluts.py` 的源序与 NOVA `cube.c:87 node_rgb()` 一致；我们的 packer 与 `repo/developer/src/lut3d.c` **逐字节相同（2916 B × 6 组表）**，验证方式是跨 packer 对拍 | 已对外撤回；`test_lut3d_pack.py` 的稻草人断言删除，只留站得住的四条 |
-| 5 | “我们在自己的载荷上踩过 SMP I-cache 事故” | **不实**：我们在真机上没装过 navv7+ 的钩子；那是**静态审计 + 第三方经历**，不是我们的真机事故 | 已对外更正；结论（只本核失效 → 必须跨核广播）不变，修复在 navv7+，**尚未上机** |
+| 5 | “我们在自己的载荷上踩过 SMP I-cache 事故” | **不实**：我们在真机上没装过 navv7+ 的钩子；那是**静态审计 + 第三方经历**，不是我们的真机事故 | 已对外更正；结论（只本核失效 → 必须跨核广播）不变，修复在 navv7+；2026-12-11 navv18 真机确实执行了发布（`smpbit=1 smpsync=6`），但“另一核的旧指令真的失效”仍未直接验证 |
 | 6 | “相机页 0 / 9 16/16 端到端闭环” | 16 次真固件调用在 unicorn 里**全部在 handler 返回前 abort**，测试的 `Fw.run()` 把 `UcError` 吞成了返回值。映射两个 MMIO 页后：8/16 跑完、8/16 仍 abort；跑完的 8/8 回读一致 | **“16/16”撤回，改为“8 跑完 / 8 abort / 8 闭环”**；navv14 让 abort 变致命 |
 | 7 | “`0x7C` 已经能真写了” | 只修了**回读**；`sub=0` 闸门还在，SET 仍打开相机原生屏，不是可提交行 | 已更正；`navsub` 只离线证明“合成 sub 表能让闸门放行”，未上机 |
 | 8 | “LUT 不是我们的需求，可以不做” | **错**：NOVA 的 Looks / Film 全建在 3D LUT 上，不做 LUT 就没有完整的 NOVA 菜单 | 已采纳；navv13 做成实时 LUT（钩单条 `bl` 调用点，不钩函数入口） |
 | 9 | “`flags 0x05` 是对方颜色不对的根因，必须改 `0x07`” | bit1 是真实控制位（A 级），但“0x05 只出色度、0x07 完整”来自上游文档/第三方；上游代码自己写 `0x05`，Muyky 在 GX9 实机说 `0x05` 完整生效——**我们把他的证据引反了**，因果未定 | 已更正：`0x07` 是方向不是已证根因；先做纯亮度 A/B，再改生产 flags |
+| 10 | “identity gate 的常量按 `0x2DE9F041` 写” | 固件 `0x04270042` 处的 4 字节是 `2D E9 F0 41`，按小端读应为 **`0x41F0E92D`**。写反的表现：三次 level-0 读取**一条都没发出去**（`why=0x31`）。更糟的是**离线测试的桩也写反了，所以全绿** | 已修；判据改为看 `item_after` 与 `level=1`；桩必须从固件字节取常量。真机第一次暴露 |
+| 11 | “一张卡可以一次开三个新特性（`LUTHOOK` / `MUTEKEY` / `P9REAL`）” | 真机上 install 阶段就崩、没有日志。改成只开 `REAL=1` 的最小卡后一次通过。**实验设计错误**：一次改多个变量，失败无法归因 | 已定规则：**一张卡只改一个变量**；navv19 的写-最小卡 `P9REAL=0 LUTHOOK=0 MUTEKEY=0` |
+| 12 | “`back == 请求值` 可作为所有页 0 写路径的判据” | `back` 读的是固件回读的字段：只有存储字段（如 `0x0016` → `mirror+0x9C` / `eep+0x9C`）才等于请求值；`0x7C` / `0x07` / `0x36` 早年回读的是**派生字段**（`mirror+0x38F2` 是 `1→4 / 2→5` 的生效码等）。今天的真写判据只对 `0x0016` 成立 | navv14 已把回读改到存储字段；白名单 13 行按“本行字段 + 侧写字节复原”判。这个坑和 #1 / #7 同源，今天换了个形式 |
 
 > 红队的完整报告：[`reports/redteam-navv11-2026-12-09.md`](reports/redteam-navv11-2026-12-09.md)
 > （navv11 的 P0/P1/P2）、[`reports/redteam-claims-2026-12-09.md`](reports/redteam-claims-2026-12-09.md)
@@ -364,52 +451,93 @@ navsub 202 条。所有数字都能在对应 `build_*.sh` 的输出和 `reports/
 
 This project takes over the camera's own display (864×480 panel, 1:1, no scaling) with the
 [NOVA](https://github.com/frxncyyy/nova) UI: Chinese localization, row navigation, value editing
-that persists, accent colours, key mute, and switching the camera's OSD overlay off. The navv14
-build also includes **real read/write of camera page 0 (navv10) and page 9 (navv11)** (writes go
-through the firmware's own level-2 commit path and are read back), a queue that runs commits inside
-the camera's own UI task (navv12), and a **real-time 3D LUT** (navv13).
+that persists, accent colours, key mute, and switching the camera's OSD overlay off.
+**On 2026-12-11 the camera settings were written successfully for the first time** (Color Space:
+sRGB → AdobeRGB → sRGB, four commits with `back == requested` and `side=0`), and the offline
+model built since navv10 was checked item by item on hardware (10 items — see
+[Hardware verification milestone](#hardware-verification-milestone)). The current payload is
+**navv19** (navv18 + site adoption + write-log hardening); navv19 itself has not been on a camera.
 
-The payload has **no flash-write path**: code is read from the SD card into RAM, and the RAM image
-is gone after power-off. Whether the camera firmware itself persists the settings block to NVM is
-**unverified** (see "Known limitations"); do not treat "pull the battery" as a rollback guarantee.
+The payload has **no flash-write path**: code is read from the SD card into RAM. **The GX9's power
+switch is a soft switch — powering off does not clear RAM**, so the RAM image survives until the
+battery is pulled (see "Known limitations"). Whether the camera firmware itself persists the
+settings block to NVM is **still unverified**; do not treat "power off" as a rollback guarantee.
 
 ## What works
 
-The current payload is **`navv14`**. The two tables below split the state as of **2026-12-10**;
-anything that has not been on the camera stays in the second table — green offline gates are not a
-hardware pass.
+The current payload is **`navv19`**, and the state is split by the **2026-12-11** hardware
+evidence: **only the 10 items count as "verified"** (criteria, payload and logs are in
+[Hardware verification milestone](#hardware-verification-milestone)); green offline gates are not
+a hardware pass.
 
-**Verified on hardware (8)**
+- **Verified on hardware**: card load / full-screen 864 / 9-page paging / 8 keys / row select ·
+  enter · edit · exit / `OSDOFF` reversible / SMP cross-core publish / intact frames / level-0
+  driving the firmware menu engine / **`0x0016` real write + readback**.
+- **Never on hardware**: the other 5 page-0 whitelist rows, the 16 page-0 write paths that are not
+  opened, page-9 writes (7 whitelist rows), the real-time LUT, `MUTEKEY=2`, the UI-task queue,
+  `WHITELIST_STRICT=1`, `L1A2STEP`, the NAND backup.
+- **navv19 itself is not on hardware either**: site adoption, per-commit log save and the periodic
+  `when=final` rewrite have offline evidence only.
+- **A page that reacts is not a row that works**: paging / selection / editing on pages 1–9 were all
+  exercised today, but each row's side effect (writing `NOVAUI.CFG`, changing the display) is not in
+  those 10 items; per-row status is in [`docs/CAPABILITY-MATRIX.md`](docs/CAPABILITY-MATRIX.md).
 
-| Capability | Status |
-|---|---|
-| One-time flash + card payload load (≈5–8 s after insertion) | ✅ |
-| Full-screen takeover (864×480, right 144 px filled) | ✅ |
-| Full-screen Chinese UI (seen on hardware; the "0-pixel diff" is an offline oracle against the payload framebuffer, not a screen capture) | ✅ |
-| 8 keys measured (↑ ↓ ← → / MENU-SET / Fn2 / AF-AE / PLAYBACK) | ✅ mask per key |
-| ↑/↓ select, SET edits, Fn2 exits back to the firmware | ✅ |
-| 4-page paging (←/→) | ✅ (navv3's 4 pages; the 9-page menu never ran) |
-| Accent colour actually repaints | ✅ by eye + log |
-| Edit + write: `NOVAUI.CFG` appears on the card | ✅ file seen on hardware (re-read after re-insertion not re-tested) |
+## Hardware verification milestone
 
-**Not yet verified on hardware (everything else)**
+2026-12-11 is the first time this route took the whole offline model built since navv10 onto real
+hardware, and the **first time a camera setting was actually changed**. Every criterion below comes
+from that day's card logs; the raw files are archived in [`docs/hwlogs/`](docs/hwlogs/) (4 files),
+summarised in [`reports/hw-verified-2026-12-11.md`](reports/hw-verified-2026-12-11.md).
 
-Nothing from navv4 onward has ever been on a camera. These are the rows users most often mistake for
-already-verified:
+### 1. Verified on hardware (10 items; navv18 + probe v3 / settings-read cards)
 
-| Capability | State |
-|---|---|
-| 9-page / 47-row / 147-value menu (since navv6) | all offline assertions green; only 4 pages ever ran |
-| navv4's two defect fixes / `OSDOFF=1` / `MUTEKEY=1/2` | offline green; never tried on hardware |
-| SMP cross-core I-cache broadcast (navv7 / navv9) | offline; watch `smpsync=` / `smpbit=` on hardware |
-| Payload self-check (`GX9S` 40 B trailer + CRC32) and P0 hook recovery (navv9) | offline; never tried on hardware |
-| **Camera page 0: real read, 24 rows** | 24/24 match the hardware dump offline (21 map to a value table, 3 show `?`); not seen on hardware |
-| **Camera page 0: 22 write paths** (21 counted writable; `0x0007` state=2 excluded) | proven against real firmware bytes offline; `0x1A` needs `L1A2STEP=1`; not tried on hardware |
-| **Camera page 9: 17 read / 16 write paths** | offline 8/8 closure (8 of 16 submissions complete; 8 abort); not tried on hardware |
-| navv12 UI-task queue (`UIHOOK=1 UIQ=1`) | 571 offline assertions; not tried on hardware |
-| navv13/14 real-time 3D LUT (`LUTHOOK=1` / `LUTPROBE=1`) | offline; the first hardware run must be the `LUT probe` card |
-| navv14 664 B side-write audit / pixel-guard retry | offline; not tried on hardware |
-| navsub (synthetic `sub` table experiment) | 202 offline assertions; not a product build, never on hardware |
+| # | Capability | Criterion (log field) | Payload |
+|---:|---|---|---|
+| 1 | Card load / log persistence | `done=1 ovf=0 logfail=0` (`flushes=5`) | probe v3 |
+| 2 | Full-screen takeover (864 wide) | `panelw=864 composed=1` | navv18 |
+| 3 | 9-page menu + left/right paging | `page=0 pages=9 pagesw=13` (cold boot) / `page=9 pages=13 pagesw=6` (`REAL=1`) | navv18 |
+| 4 | 8 keys | `keys=66` / `keys=25`, `keyreads=800` / `346`, `keybad=0`, six key masks | navv18 |
+| 5 | Select / enter / edit / exit | `edits=4`, `sel=6 fullsel=6` | navv18 |
+| 6 | **OSDOFF**: no AF grid in the menu, back after `Fn2` (reversible) | `osdreq=1 osdoff=1` + operator confirms it comes back | navv18 |
+| 7 | **SMP cross-core code publish** | `smpcfg=1 smpbit=1 actlr=0x00006040 smpsync=6 smplock=6` | navv18 |
+| 8 | Frame integrity / no stutter | `intact=99/99 repairs=0`, one `held_ms=62350`; operator sees no stutter | navv18 |
+| 9 | **Driving the firmware menu engine (level-0)** | `rd k=0/1/2 … level=1 ok=1`, 3/3 (`level1=3 ok=3`) | navset |
+| 10 | **Real write + readback** | `p0wr=4`, `p0wrok=4`, `p0side=0`; see the four Color Space lines below | navv18 `REAL=1` |
+
+### 2. The page-0 model matches hardware 100%
+
+| Item | Offline model | Hardware |
+|---|---|---|
+| Page registry | 11 pages, 6 of them `state=4` | `0x00→0x05EB08E0`, `0x09→0x05EB23C0`, `0x01→0x05EB0670`, `0x02→0x05EB3610`, `0x15→0x05EB9660`, `0x03→0x05EB3358` — all six match |
+| Page-0 row count | 32 | 32 (`ui=Camera rows=32`) |
+| `sub==0` rows | 9 | `0x02 0x32 0x55 0x46 0x7C 0x47 0x53 0x84 0x13`, identical |
+| Page-9 row count | 22 | 22 |
+| `0x0007` row state | 2 (camera greys it out) | `st=2` |
+| Values per row `nv` | not modelled before | hardware gave `nv` for all 32 rows |
+
+> The offline table pointers are in [`reports/l2-commit-2026-12-09.md`](reports/l2-commit-2026-12-09.md) §7
+> and [`reports/firmware-map-2026-12-09.md`](reports/firmware-map-2026-12-09.md); the item-by-item
+> hardware match is in [`reports/hw-verified-2026-12-11.md`](reports/hw-verified-2026-12-11.md) §3.
+
+### 3. The first real write: Color Space
+
+```
+p0wr id=0016 v=0000 back=0000 ok=1 side=0
+p0wr id=0016 v=0000 back=0000 ok=1 side=0
+p0wr id=0016 v=0001 back=0001 ok=1 side=0   ← changed to AdobeRGB, firmware reads back 1
+p0wr id=0016 v=0000 back=0000 ok=1 side=0   ← back to sRGB, firmware reads back 0
+```
+
+Two criteria must hold together: `back == requested` (the firmware read back what it stored — not a
+fake success) and `side=0` (a double snapshot of the 660 B settings block and its mirror window shows
+no other field moved). This run: 4 of 4 commits succeeded (`p0wr=4`, `p0wrok=4`, `p0side=0`);
+`p9chg=2 03EAF09C:01:00;0613B5B4:01:00;` is that row's own 2 bytes (one in eep, one in the mirror),
+not a side write.
+
+> Log archive: the 4 files in `docs/hwlogs/` (`probe3` / `navv18-coldboot` / `navv18-write-final` /
+> `navv18-write-navw10`). The raw log of the `navset` level-0 run was not archived; its criteria come
+> from `reports/hw-verified-2026-12-11.md` §1 item 9. The two concrete hardware bugs are red-team
+> rows #10 / #11 below.
 
 ## Payload lineage
 
@@ -417,6 +545,9 @@ already-verified:
 novahold → navv2 → navv3 → navv4 → navv5 → navv6 → navv9 → navv10 (page-0 read/write)
          → navv11 (page 9) → navv12 (UI task queue) → navv13 (real-time LUT)
          → navv14 (full feature set + three-row readback fix + red-team P0/P1)
+         → navv15 (fuse + safe mode + identity gate) → navv16 (atomic fuse)
+         → navv17 (fuse retired) → navv18 (whitelist-gated writes)
+         → navv19 (site adoption + write-log hardening)
 ```
 
 | Payload | Added over the previous one | Artefact |
@@ -434,7 +565,12 @@ novahold → navv2 → navv3 → navv4 → navv5 → navv6 → navv9 → navv10 
 | `navv11` | + camera page 9 real read/write (17 read / 16 write paths); camera pages 2/3 explicitly downgraded to preview-only | 229,840 B / `08d1b7c0…` |
 | `navv12` | + UI-task queue (`ui_wake` / `UIHOOK` / `UIQ`): level-2 commits can run in the camera's own UI task | 232,736 B / `f575485f…` |
 | `navv13` | + real-time 3D LUT: single-site hook at `0x0403F31E`, 729 nodes → 2916 B section, flags `0x07`, mode 7 | 236,668 B / `d5100dfe…` |
-| `navv14` | navv13 + page-0 readback fixes (`0x07`/`0x36`/`0x7C`) + `0x1A` monotonic gate + red-team P0/P1 (664 B side-write audit, fatal aborts, pixel-guard retry) | **238,820 B / `146fdc99…`** |
+| `navv14` | navv13 + page-0 readback fixes (`0x07`/`0x36`/`0x7C`) + `0x1A` monotonic gate + red-team P0/P1 (664 B side-write audit, fatal aborts, pixel-guard retry) | 238,820 B / `146fdc99…` |
+| `navv15` | + fuse + safe mode + identity gate (IDGATE): check the site words before installing | 240,860 B / `ce622620…` |
+| `navv16` | atomic fuse (two slots + ledger) | 243,692 B / `95ff1a5f…` |
+| `navv17` | **fuse retired**: this FAT has no fsync/rename, so a cross-boot fuse cannot be made reliable; replaced by a RAM-only late-frame guard + physical recovery (pull the card / delete the BIN) | 239,712 B / `a559b7df…` |
+| `navv18` | + **write gate**: of 38 measured write paths only 13 whitelist rows are opened (6 page 0 / 7 page 9; 12 with `WHITELIST_STRICT=1`); non-whitelisted rows never call the dispatcher, with a side-write double check | 243,332 B / `effaaf29…` |
+| `navv19` | navv18 + **site adoption** (our own hook word left by a previous run is adopted, `cleaned=1`, instead of `REFUSE`) + **write-log hardening** (each commit saves exactly once before returning, the `when=final` summary is rewritten every 200 frames, success toast `Wrote OK`) | **243,680 B / `c737e1bd…`** (**navv19 has not run on hardware**) |
 
 > `navv7` / `navv8` are two parallel branches off navv6, not replacements for it; navv9 merges both.
 > `navsub` is a standalone experiment (9,712 B / `88cbc4d0…`, 202 assertions) testing whether a
@@ -475,21 +611,31 @@ SD card                    flash (one-time flash)                  RAM
    value — see the red-team bitfield audit). A failed write shows the value that came back instead
    of pretending success. `0x1A` ISO Limit has a **monotonic gate**: a single shot does not write
    by design; with `L1A2STEP=1` the payload first pokes one byte `0x0613B717=0x2B`, then commits,
-   and both copies must read back equal.
-5. **Key mute** (`MUTEKEY`): `0` off; `1` patches the key publisher entry `0x041B4EE4` to
+   and both copies must read back equal. **Since navv18 there is a write gate**: of the 38 measured
+   write paths only 13 whitelist rows (6 page 0 + 7 page 9) reach the dispatcher; every other row
+   **does not write `G_BLOCK` and does not call the dispatcher** when SET confirms, logging
+   `ok=0 why=notwhitelisted class=<blacklist|waitbench|unproven|preview>` and marking the value with
+   `*` plus a help line. Whitelisted commits still run navv14's 664 B side-write audit and roll back
+   with the original value the moment it sees a side write.
+5. **Commit evidence no longer waits for Fn2** (navv19): `p0_commit()` / `p9_commit()` save the
+   write log **exactly once before returning** on success, whitelist refusal, side-write rollback,
+   range/gate and UI-task timeout; the success toast is `Wrote OK`; every 200 suppressed exchanges
+   rewrite the `when=final` summary in `NOVAHOLD.LOG`. "Powered off without pressing Fn2" no longer
+   means "the log is gone".
+6. **Key mute** (`MUTEKEY`): `0` off; `1` patches the key publisher entry `0x041B4EE4` to
    `movs r0,#1; bx lr` (the camera stops stalling on every key); `2` selective — only
    ↑↓←→/SET/BACK are swallowed, the shutter, AE-LOCK and power keys are kept.
-6. **Overlay off** (`OSDOFF=1`): clears `v[8]` of the LCD visibility word (`+0x1CC` bit0).
+7. **Overlay off** (`OSDOFF=1`): clears `v[8]` of the LCD visibility word (`+0x1CC` bit0).
    `v[7]` is our own frame — **touch it and the screen goes black**.
-7. **Real-time LUT** (navv13/14): hooks the single `bl` call site at `0x0403F31E` (**not** a function
+8. **Real-time LUT** (navv13/14): hooks the single `bl` call site at `0x0403F31E` (**not** a function
    entry), packs 729 nodes in NOVA's 8-sublattice order into **2916 B**, writes them into GX9's LUT
    section (`image+0x14E4`) with flags `0x07` and mode 7; with `LUTHOOK=1` the relay calls the
    firmware's own `0x0403E990` on every push. `LUTPROBE=1 LUTHOOK=0` is a zero-write probe.
-8. **UI-task queue** (navv12/14): with `UIHOOK=1 UIQ=1`, page 0/9 level-2 commits are queued into the
+9. **UI-task queue** (navv12/14): with `UIHOOK=1 UIQ=1`, page 0/9 level-2 commits are queued into the
    camera's own UI task; `ui_wake` sends `{0xC1,0xE8,0xE8004,0,0}` (the block the firmware builds at
    `0x03F6D638`). A 1500 ms timeout fails honestly and shows the value read back.
-9. **Every code write goes through the SMP door** (since navv7): `IRQ_LOCK → write → cross-core
-   I-cache broadcast` (19 instructions), instead of assuming the other core is not executing it.
+10. **Every code write goes through the SMP door** (since navv7): `IRQ_LOCK → write → cross-core
+    I-cache broadcast` (19 instructions), instead of assuming the other core is not executing it.
 
 > **Baseline firmware**: official **Ver.1.5** (2020-07-21). The download `GX9__V15.zip` is
 > 100,196,752 bytes; the extracted `GX9__V15.bin` is 102,538,240 bytes, sha256 `c08354c9…b801`,
@@ -498,40 +644,50 @@ SD card                    flash (one-time flash)                  RAM
 
 ## Putting it on the camera
 
-> **First time on the camera, run the zero-write card first, then the full card**:
-> `probe v3 - safe` → `settings read` → `navv14 - LUT probe` → `navv14 - full feature`.
+> **First time on the camera: the zero-write card first, then the write card**:
+> `probe v3 - safe` → `settings read` → `navv19 - zero write` → `navv19 - minimal write`.
 > The first three are read-only / zero-write; only the last may change the camera (RAM only).
 
-1. Build: `sh port/gx9/navv14/build_navv14.sh` → `out/GX9LDR_NAVV14.BIN` (238,820 B, 702 assertions).
-   Rename it to `GX9LDR.BIN` and copy it, `artifacts/NOVALANG_NAVV9.BIN` (75,008 B, rename to
+1. Build: `sh port/gx9/navv19/build_navv19.sh` → `out/GX9LDR_NAVV19.BIN` (243,680 B, 921 assertions).
+   Rename it to `GX9LDR.BIN` and copy it, `out/NOVALANG_NAVV19.BIN` (75,008 B, rename to
    `NOVALANG.BIN`) and a `NOVAHOLD.CFG` to the card root. Ready-made cards can also be produced with
-   `python port/gx9/navv14/mk_cards_navv14.py --force` (full / LUT probe).
+   `python port/gx9/navv19/mk_cards_navv19.py --force`
+   (`GX9卡-navv19-写-最小` / `GX9卡-navv19-零写`).
 2. Power on the camera, insert the card — about 5–8 seconds later the screen becomes the NOVA menu.
 3. **↑/↓** select a row, **MENU/SET** enters edit and confirms, **Fn2** / **AF-AE LOCK** exits,
    **←/→** flips pages.
-4. Eject the card or power off to leave the payload; the `HOLD` timeout also releases and returns
-   to the viewfinder.
+4. **Exit with Fn2**: it releases the hooks and writes the final log; since navv19 the summary is also
+   rewritten every 200 frames even if you do not. **Powering off does not unload the payload** — the
+   GX9's power switch is a soft switch and RAM survives until the battery is pulled, so press Fn2
+   before switching off. To clear everything: pull the battery for ≥ 2 minutes.
 
 > The CFG must stay ≤ 512 bytes (the firmware truncates silently). Filenames must be 8.3. Each
 > payload has its own CFG name (`NOVAHOLD.CFG` / `NAVSET.CFG`) — **do not rename them**.
 > `OSDOFF` / `MUTEKEY` / `UIHOOK` / `UIQ` / `LUTHOOK` / `LUTPROBE` / `L1A2STEP` default to 0;
-> change one at a time. `REAL` / `P9REAL` default to 1.
+> change one at a time. `REAL` / `P9REAL` default to 1, but the two navv19 cards only enable the
+> verified `OSDOFF=1` and turn LUT / mute / page 9 / the UI queue off; the write card adds `REAL=1`,
+> the zero-write card `REAL=0`.
 >
-> **Do not switch versions in one boot**: after running navv13/14, inserting an older card makes the
-> old payload fail-closed `REFUSE` at the main hook install (it writes nothing). Power-cycle first.
+> **Do not switch versions in one boot**: after running navv13+, inserting an older card makes the
+> old payload fail-closed `REFUSE` at the main hook install (it writes nothing). Press Fn2 first and
+> then **pull the battery for ≥ 2 minutes** (powering off does not clear RAM).
 
 ## What one flight can verify
 
-A "flight" is one card insertion, a few button presses, and the logs copied back. The four cards
-have fixed jobs: **the first three are read-only / zero-write and answer "what is this machine like
-right now"; the fourth answers "can we actually change it?"**
+A "flight" is one card insertion, a few button presses, and the logs copied back. The jobs are
+fixed: **the early cards are read-only / zero-write and answer "what is this machine like right
+now"; the last one answers "can we actually change it?"**
 
 | Order | Card (payload) | What it verifies | Criteria (log / screen) |
 |---|---|---|---|
-| ① | `probe v3 - safe` (navprobe3, `MYMENU=0`) | the machine is clean: all four patch sites are original, the My Menu list is empty, the page-0 row table and the "firmware rebuilds My Menu" call edge exist | `presitcode=…:0` ×4; `mylist=FFFF/…(23)`; `mybuild=… ok=1`; only `NOVAHOLD.LOG` appears on the card |
-| ② | `settings read` (navset, `L2SET=0`) | the firmware's own level-0 read channel answers us; the page-0 row table has the expected shape | `[set] rdsum n=3 level1=3 valnz=0 ok=3`; `row i=0 id=000C st=4 ty=1 sub=05EB0E98 nv=4`; no `l2write`, `done=1 l2set=0` |
-| ③ | `navv14 - LUT probe` (`LUTPROBE=1 LUTHOOK=0 UIHOOK=0 UIQ=0`) | the LUT hook site/table/menu can be set up without changing the picture; the camera does not black-screen or reboot | probe is read-only; `LUT On/Off` enters edit but does not install the hook; criteria in the card's `怎么用.txt` and `reports/navv13-2026-12-09.md` §5 |
-| ④ | `navv14 - full feature` (`REAL=1 P9REAL=1 UIHOOK=1 UIQ=1 LUTHOOK=1`) | page-0 real read/write, page-9 real read, LUT really applies, 13-page paging, mute / SMP / self-check; also watch the 664 B audit fields `p9side=` / `p0x=` / `p9x=` | on camera page 0: `p0rd n=24 map=21 unk=3 none=8`; cursor on `Aspect Ratio` → SET → ↓ (4:3→3:2) → SET: screen shows 3:2, `p0wr id=000C v=0200 back=0200 ok=1`; after exiting, the camera's own menu also says 3:2. LUT: `LUT On/Off` ON should change the picture, log carries a `lut=` section |
+| ① | `probe v3 - safe` (navprobe3, `MYMENU=0`) | the machine is clean: all four patch sites are original, the My Menu list is empty, the page-0 row table and the "firmware rebuilds My Menu" call edge exist | `presitcode=…:0` ×4; `mylist=FFFF/…(23)`; `mybuild=… ok=1`; `done=1 ovf=0 logfail=0` |
+| ② | `settings read` (navset, `L2SET=0`) | the firmware's own level-0 read channel answers us; the page-0 row table has the expected shape | `rdsum n=3 level1=3 valnz=0 ok=3`; `row i=0 id=000C st=4 ty=1 sub=05EB0E98 nv=4`; no `l2write`, `done=1 l2set=0` |
+| ③ | `navv19 - zero write` (`REAL=0`, everything else 0) | the payload installs, takes the screen and pages, and **writes not a single byte** (`REAL=0` is byte-identical to navv18's zero-write, which in turn matches navv17) | `verdict=HOOKED…`; **no `real=` / `wl=` field** in the log; no `NAVW10.LOG` on the card; `done=1 ovf=0 logfail=0` |
+| ④ | `navv19 - minimal write` (`REAL=1`, `P9REAL=0`, `LUTHOOK=0`, `MUTEKEY=0`, `OSDOFF=1`) | page-0 real read + **whitelist real write + readback**; `OSDOFF` reversible; SMP; side-write audit | `p0rd n=24 map=22 unk=2 none=8`; Color Space → SET → pick AdobeRGB (`v=0001`) → SET: `p0wr id=0016 v=0001 back=0001 ok=1 side=0`; `p0wr=4`, `p0wrok=4`, `p0side=0`; `p9chg=2` is that row's own 2 bytes |
+| ⑤ (optional) | `navv14 - LUT probe` (`LUTPROBE=1 LUTHOOK=0 UIHOOK=0 UIQ=0`) | checks the LUT site without changing the picture; **only needed if you want to try the LUT**, and it is the LUT's first card | probe is read-only; `LUT On/Off` enters edit but does not install the hook; criteria in the card's `怎么用.txt` and `reports/navv13-2026-12-09.md` §5 |
+
+> Card ③'s "0 dispatcher / no `wl=`" comes from the unicorn card check in `reports/navv19-2026-12-11.md`
+> §3; on hardware, check `done=1` and whether `NAVW10.LOG` exists.
 
 **① probe v3 - safe (read-only)**
 
@@ -556,41 +712,52 @@ right now"; the fourth answers "can we actually change it?"**
 - If the three reads do not end in `level=1`: check whether `SETTLE` (default 3000 ms) is too
   short, or whether the camera rebooted before the log was written; the log is flushed step by step.
 
-**③ LUT probe (zero-write)**
+**③ navv19 - zero write**
 
-- Same navv14 BIN with only `LUTPROBE=1`, `LUTHOOK=0`, `UIHOOK=0`, `UIQ=0`. It checks the LUT site
-  and table without running the relay or changing the picture. Run this first on hardware; confirm
-  the camera still frames, pages, and enters the LUT menu.
-- If even the probe card black-screens or reboots, do not insert the full card; follow
+- The same navv19 BIN with only `REAL=0`: page 10 is not loaded, `p0_*` returns on its first line,
+  and frames / log / sites are byte-identical to navv18's zero-write (`test_navv19_equiv.py`,
+  75 checks; navv18's `REAL=0` in turn matches navv17).
+- Criteria: `verdict=HOOKED` (or `HOOKED-THEN-RELEASED` on a clean exit); no `real=1` / `wl=`
+  section in the log; no `NAVW10.LOG` on the card; `done=1 ovf=0 logfail=0`.
+- If even this card black-screens or reboots, do not insert the write card; follow
   `reports/recovery.md`.
 
-**④ navv14 - full feature (the only card that may change the camera, and only in RAM)**
+**④ navv19 - minimal write (the only card that may change the camera, and only in RAM)**
 
-- First look for `p0rd n=24 map=21 unk=3 none=8`: 24 rows read real values, 21 map to a value
-  table, 3 can only show `?`, 8 have no field at all.
-- Then try one write: `Aspect Ratio` → SET → ↓ → SET. The screen should show 3:2; the log should
-  contain `p0wr id=000C v=0200 back=0200 ok=1`; `NAVW14.LOG` appears on the card. **The criterion
-  that really counts is the camera's own menu after exiting** — it should say 3:2 too.
+- First look for `p0rd n=24 map=22 unk=2 none=8`: 24 rows read real values, 22 map to a value
+  (`0x001A`'s `0x08` shows AUTO and counts in `map`), 2 can only show `?` (`0x0002` / `0x007C`,
+  the two GATEs), 8 have no field at all.
+- Then try one write: cursor on **Color Space** → SET → pick AdobeRGB (`v=0001`) → SET. The screen
+  should show AdobeRGB; the log should contain `p0wr id=0016 v=0001 back=0001 ok=1 side=0`; change it
+  back to sRGB for a second line with `v=0000`. **Since navv18 only the six whitelist rows may
+  commit**: `0x0016 0x0029 0x0018 0x0090 0x0017 0x007E`. Pressing another row (for example the old
+  example `Aspect Ratio` `0x000C`) shows "not opened" and logs `ok=0 why=notwhitelisted class=…` —
+  by design.
 - A failure looks like `p0wr … ok=0 why=back`: the row shows the **value read back**, and the hint
   row says it did not take. That is by design — rows that cannot be written must say so.
 - **664 B side-write audit**: before and after every `p0_call` / `p9_call`, the payload snapshots
   `0x03EAF000..+0x664` and its RAM mirror `0x0613B518..+0x664`; the log line `p9side=<count>
   <addr:old:new;…>` lists at most 16 items, and `p0x=` / `p9x=` count how many other rows also
-  changed. If non-zero, the hint row says **"Other rows changed: reboot"** — only a power cycle
-  restores the RAM mirror.
+  changed. If non-zero, the hint row says **"Other rows changed: reboot"** — only pulling the
+  battery restores the RAM mirror (powering off does not clear RAM). Today's `0x0016` commit had
+  `side=0`.
 - The same flight also checks: paging to camera pages 2/3/9 without a black screen or reboot; the AF
-  grid disappearing while pressing a direction key (`OSDOFF=1`); keys not stalling while shutter and
-  power still work (`MUTEKEY=2`); `smpsync=` / `smpbit=` / `seal=0` in the log.
+  grid disappearing while pressing a direction key (`OSDOFF=1`); `smpsync=` / `smpbit=` / `seal=0` in
+  the log. **Keys not stalling needs `MUTEKEY=2`**, which the minimal write card does not enable, so
+  this flight does not test it.
 
 **What one flight cannot prove**
 
-- That page 0/9 writes really succeed on hardware (offline only proves the firmware bytes contain
-  the path).
+- That the **other 12 whitelist rows** (5 on page 0, 7 on page 9) succeed on hardware too — only
+  `0x0016` has been pressed as of 2026-12-11.
+- That the 16 page-0 write paths left closed really cannot be written: they are **not opened**, not
+  disproven.
 - That the level-1 screen handover is safe in time.
-- That the SMP broadcast really worked on both cores — `smpsync` / `smpbit` only count that we
-  broadcast.
-- That power-off restores settings: the payload writes RAM only, but the firmware may persist the
-  settings block to NVM (**unverified**).
+- That the SMP broadcast really invalidated the other core — today's `smpbit=1 actlr=0x00006040
+  smpsync=6` only proves we published as designed.
+- That settings survive a power-off: **powering off does not clear RAM** (soft switch) and the
+  payload lives until the battery is pulled; whether the firmware persists the settings block to NVM
+  is **unverified**.
 - That the LUT colours are correct on a GX9: a third party has JPEG evidence; we have byte-level /
   unicorn-level evidence only.
 
@@ -607,6 +774,11 @@ port/gx9/            payloads and tooling (C + ARM asm + Python tests)
   navv12/            UI-task queue (571 new assertions)
   navv13/            real-time 3D LUT (493 assertions; packer byte-compared with NOVA)
   navv14/            navv13 + page-0 readback fixes + red-team P0/P1 (702 assertions)
+  navv15/            fuse + safe mode + identity gate (862 own assertions)
+  navv16/            atomic fuse (two slots + ledger)
+  navv17/            fuse retired (RAM-only late-frame guard + physical recovery)
+  navv18/            whitelist-gated writes (13 rows open; 668 inherited assertions)
+  navv19/            navv18 + site adoption + write-log hardening (921 assertions)
   navsub/            synthetic sub-table experiment (202 assertions, not a product build)
   navprobe*/ navset/ read-only probe / level-2 settings read-write experiment
   nandbak/           read-only factory-partition backup
@@ -618,30 +790,34 @@ kit/                 firmware container tools (decrypt / rebuild / call-site sca
 tests/               cross-module tests (end-to-end card package, doc-number consistency)
 reports/             technical reports (firmware map, L2 commit, page 0/9 map, red team, recovery)
 docs/                document index + capability matrix + quality method (`docs/QUALITY.md`)
+docs/hwlogs/         raw hardware logs (4 files from 2026-12-11)
 artifacts/           released payloads + language pack + example CFG
 verify_all.sh        one command to run every gate
 ```
 
 `docs/CAPABILITY-MATRIX.md` is not hand-written: `python docs/gen_capability.py` renders it from
-`out/page0-map/items.json`, `port/gx9/navv10/README.md` and `nav_pages_v8.c`, and refuses to write
-if the sources disagree. It needs the workspace copy of `out/page0-map/items.json` (the repo
-does not contain `out/`).
+`out/page0-map/items.json`, `port/gx9/navv10/README.md`, `nav_pages_v8.c` and
+`port/gx9/navv19/whitelist.c`, and refuses to write if its six sources disagree — including
+`artifacts/GX9LDR_NAVV19.BIN` vs the navv19 report (size/sha/assertions), the `docs/hwlogs/` write
+log, and the navv18 report's 13/3/7/2/13 classification. It needs the workspace copy of
+`out/page0-map/items.json` (the repo does not contain `out/`).
 
 ## Build and verify
 
 Requires clang (ARM target), Python 3, and `unicorn` / `capstone` (offline assertions only).
 
 ```sh
-sh verify_all.sh                                    # all 30 gates (28 expected PASS + 2 KNOWN)
+sh verify_all.sh                                    # all 35 gates (33 expected PASS + 2 KNOWN)
+sh port/gx9/navv19/build_navv19.sh                  # build navv19 only (921 assertions)
 sh port/gx9/navv14/build_navv14.sh                  # build navv14 only (702 assertions)
-sh port/gx9/navv13/build_navv13.sh                  # build navv13 only (493 assertions)
-python port/gx9/hookdraw/test_hookdraw_keycap.py    # 12 assertions for key capture
+python docs/gen_capability.py --check               # matrix agrees with its sources (needs workspace out/)
 ```
 
-Current state: **30 gates** (17 build + 11 independent tests + 2 ledger/regression; `todo_gate` and
+Current state: **35 gates** (22 build + 11 independent tests + 2 ledger/regression; `todo_gate` and
 `run_checks` are designed to exit 1 and count as KNOWN). navv12 added 571, navv13 totals 493,
-navv14 has 702 own assertions; navsub has 202. Every number is traceable to the corresponding
-`build_*.sh` output and `reports/`.
+navv14 has 702 own assertions, navv19's five suites total 921 (253 new), navsub has 202. Every number
+is traceable to the corresponding `build_*.sh` output and `reports/`; `verify_all.sh` now contains
+**35 `run` lines**.
 
 ## Safety design
 
@@ -662,6 +838,12 @@ navv14 has 702 own assertions; navsub has 202. Every number is traceable to the 
   instead of returning it as a status string.
 - **Bail out rather than guess**: the display hook passes the frame through whenever geometry or
   pixel checks fail.
+- **Write gate** (navv18): of 38 measured write paths only 13 whitelist rows are opened (6 page 0 +
+  7 page 9); every other row writes not a single byte on SET and logs the refusal class instead of
+  "just trying it".
+- **Commit = evidence** (navv19): each commit saves the write log exactly once before returning, and
+  the `when=final` summary is rewritten every 200 frames — not pressing Fn2 does not lose what was
+  written.
 - **Uninstallable**: flashing the official firmware package removes every change
   (`reports/recovery.md` §4).
 
@@ -699,47 +881,58 @@ really read and really write it.
 
 | Item | Real behaviour |
 |---|---|
-| **Camera page 9's 16 real submissions** | ⚠️ In unicorn only **8 complete** (8 abort on MMIO read / illegal instruction). **"16/16 closure" is retracted; the actual figure is 8/8 closure** (closure = completed and read back equal). The 8 aborts include `0x007B`, `0x005B`, `0x0025`, `0x0007`, so the 664 B audit can only use what was written before the abort |
-| **664 B `eep_fix` block reload** | ⚠️ Some submissions make the firmware reload `0x03EAF000..+0x664` wholesale into the RAM mirror `0x0613B518`, silently changing fields the user never touched: `0x007B=1` changes **10 B** (eep 1 + mirror 9), `0x002A=1` changes **21 B** (eep 7 + mirror 14). navv14 logs these via `p9side=` / `p0x=` / `p9x=` and asks for a reboot, but **has never run on hardware**. The red team measured 33–35 B of non-original bytes on a real dump; the 10/21 B simulator numbers cannot be carried over (the simulator aborts at UI teardown) — the mechanism is the same |
-| **`0x0007` (Stabilizer)** | ⚠️ Row `state=2` (the camera greys it out), **not counted as "writable"**. Level-2 really stores it (`eep+0x6A`), but by the camera's own selectability it is only the forced row — **excluded from the writable count on both page 0 and camera page 9** |
-| **Camera page 0: 22 write paths** | ✅ (offline) 22 write paths; **21 counted writable** (`0x0007` excluded). The readback fixes cover `0x07` / `0x36` / `0x7C` (`0x7C` is a GATE row, not one of the 22): `eep+0x6A` / `eep+0x84` bit19 / `eep+0x88` bit9; `0x1A` is a monotonic gate (single shot does not write; `L1A2STEP=1` two-step does). **Never on hardware** |
-| **`0x7C` 4K PHOTO** | ⚠️ Readback fixed (`eep+0x88` bit9), but the `sub=0` gate remains: SET **opens the camera's own UI**, it does not commit a row. `navsub` only proves offline that a synthetic 24 B sub table passes the gate; never on hardware |
-| **Camera page 9: read / write** | ✅ (offline) 17 rows read, 16 write paths; `0x0008` has a field but `sub==0` → `?`, read-only; 4 `sub==0` + 2 no-op rows (6 total) take level-1. **Never on hardware** |
-| **8 field-less / 9 `sub==0` rows on page 0** | ⚠️ 8 show `?` + `*`; 9 take level-1 to open the native UI (`P0L1=1` releases the frozen frame and hands the screen back). **The handover timing is unproven**; press Fn2 or power off if it does not come back |
-| **Camera pages 2/3 added by navv11 (53 rows)** | ⚠️ **preview only**: trailing `*` + "preview only" help; confirming only changes our own `.bss`, not even the card; with `P23L1=1` SET only sends level-1 to open the native UI |
+| **Page-0 writes: only 6 whitelist rows open** | ✅ All 38 write paths were really dispatched once: CLEAN **13** / SIDEBAR **3** / ABORT **22**. Of page 0's 22, only **6** pass the gate: `0x0016 0x0029 0x0018 0x0090 0x0017 0x007E`; the other 16 **do not write `G_BLOCK` and do not call the dispatcher** on SET, logging `ok=0 why=notwhitelisted class=…`. **Only `0x0016` has been pressed on hardware** |
+| **`0x000A` / `0x001A` blacklist** | ⛔ Committing silently changes other settings and the write-back does not undo it: `0x000A` clears `0x061381FA/FB/201` (3 B), `0x001A` sets `0x03EAF066`/`0x0613B57E` to `0x2B` (4 B). Refused since navv18 with the toast "Changes other settings: not opened"; `L1A2STEP=1` no longer opens `0x001A` either |
+| **The other 14 page-0 rows** | ⚠️ 13 rows have an unmodelled handler tail (page 0's share of the 22 ABORTs) + `0x0007`'s value encoding is unproven → refusal classes `preview` / `unproven`. The menu marks the value with `*` and explains in the help line; **refused is not the same as proven unwritable** |
+| **`0x0007` (Stabilizer)** | ⚠️ Row `state=2` (the camera greys it out) and the value encoding is unproven (writing 1 reads back 4, writing 2 reads back 5) → not opened on page 0 or page 9, **not counted as "writable"** |
+| **9 `sub==0` rows** | ⚠️ Only open the native menu (level-1): `0x02 0x32 0x55 0x46 0x7C 0x47 0x53 0x84 0x13`. `0x7C`'s readback is fixed (`eep+0x88` bit9) but the `sub=0` gate remains — SET **opens the camera's own UI**, it does not commit a row; `navsub` only proves offline that a synthetic 24 B sub table passes. **The handover timing is unproven**; press Fn2 if it does not come back (powering off does not clear RAM) |
+| **Page 0's 8 field-less rows** | ⚠️ Show `?` + a trailing `*`; SET takes level-1 to the native UI (`0x001F`'s case body is a no-op and goes native too) |
+| **Page-9 writes (`P9REAL=1`)** | ⚠️ **7 whitelist rows** (`0x0029 0x00A4 0x007E 0x0035 0x002D 0x0022 0x007F`), **never on hardware**; the other 9 are refused (1 blacklist / 7 waitbench / 1 unproven). `WHITELIST_STRICT=1` drops `0x0022` → 12 rows, also never on hardware |
+| **Page-9 reads** | ✅ (offline) 17 rows read, 16 write paths; `0x0008` has a field but `sub==0` → `?`, read-only; 4 `sub==0` + 2 no-op rows (6) take level-1. **Never read on hardware** |
+| **Offline closure wording for pages 0/9** | ⚠️ Of 16 real firmware calls only **8 complete** in unicorn (8 abort); **"16/16 closure" is retracted — the actual figure is 8/8 closure** (closure = completed and read back equal). `abort8` / `sidebar-whitelist` classify all 22 aborts as simulator-side (null payload pointer / NEON `vpush`), not firmware refusal |
+| **664 B `eep_fix` block reload** | ⚠️ Some commits make the firmware reload `0x03EAF000..+0x664` wholesale into the mirror: `0x007B=1` changes **10 B**, `0x002A=1` changes **21 B** (simulator numbers); the red team measured 33–35 B of non-original bytes on a real dump — the two sets cannot be carried over (the simulator aborts at UI teardown), same mechanism. Since navv14 `p9side=`/`p0x=`/`p9x=` record it and roll back on a side write; **today's `0x0016` commit had `side=0`**, the rest has not been on hardware |
+| **LUT (`LUTHOOK=1`)** | ⚠️ **code ready, never on hardware**: the effect of the `0x0403F31E` single-site hook on GX9 1.5 and the 8 odd/even sublattice corner order (proven on GX80) have offline/third-party evidence only; the three LUT menu strings are **not in the language pack** (Chinese UI falls back to English); `LUT strength` is preview only |
+| **`MUTEKEY=2` (selective mute)** | ⚠️ **code ready, never on hardware**: only ↑↓←→/SET/BACK are swallowed; shutter / AE-LOCK / power are kept |
+| **UI-task queue (`UIHOOK=1 UIQ=1`)** | ⚠️ **code ready, never on hardware**: level-2 inside the camera UI task and the 1500 ms timeout have no hardware evidence; on UI stutter, set `UIHOOK=0` first |
+| **`L1A2STEP=1`** | ⚠️ never on hardware; since navv18 `0x001A` is blacklisted, so this switch cannot open it any more |
+| **Camera pages 2/3 (53 rows)** | ⚠️ **preview only**: confirming only changes our own `.bss`, not even the card; with `P23L1=1` SET only sends level-1 to open the native UI |
 | **NOVA pages 2–9 (43 rows)** | ⚠️ **display only**: no card write, no camera change; trailing `*` + "preview only" help |
-| Language row (page 1, row 1) | ⚠️ **records only, does not switch the UI** (the card's language pack carries Chinese only) |
-| The other 3 rows on page 1 | ✅ (hardware, navv3) write `NOVAUI.CFG` (our settings); the accent colour repaints immediately |
-| navv12 UI queue (`UIHOOK=1 UIQ=1`) | ⚠️ offline only: level-2 inside the camera UI task, and the 1500 ms timeout, are **unverified on hardware**; on UI stutter, set `UIHOOK=0` first |
-| navv13/14 LUT | ⚠️ never on hardware: the `0x0403F31E` single-site hook on GX9 1.5 and the 8 odd/even sublattice corner order (proven on GX80) have offline/third-party evidence only; the three LUT menu strings are **not in the language pack**, so Chinese UI falls back to English; `LUT strength` is preview only |
-| Version switching | ⚠️ navv11/12's `slot_is_our_stub()` does not recognise navv13's 8 B trampoline: **running navv13/14 first and then an older card fails closed with `REFUSE`** (writes nothing). Power-cycle to switch |
+| Language row / the other 3 rows on page 1 | ⚠️ the Language row records only, it does not switch the UI (the card's pack carries Chinese only); page 1's 3 rows write `NOVAUI.CFG` (the file was seen on hardware on 2026-12-08, **not part of the 2026-12-11 ten**) |
+| **The GX9 power switch is a soft switch: powering off does not clear RAM** | ⚠️ The payload survives "power off" until the battery is pulled (≥ 2 minutes). **Do not switch off while looking at the menu — press Fn2 to release first**; otherwise the patches stay in RAM and the next new card is refused by the identity gate (since navv19, our own hook word is adopted with `cleaned=1` and the run continues; a wild value still `REFUSE why=0x35`) |
 | Edit mode | ✅ (offline, pixel evidence) since navv8: yellow frame + `>` cursor + hint row |
+| Version switching | ⚠️ navv11/12's `slot_is_our_stub()` does not recognise navv13's 8 B trampoline: running navv13+ first and then an older card fails closed with `REFUSE` (writes nothing). Press Fn2, then pull the battery for ≥ 2 minutes |
+| **Power-off / settings persistence** | ⚠️ **unverified**: the payload does not write flash, but the settings block lives in RAM and the firmware may persist it (treat it as possibly persistent). The real write only proved "the firmware accepts it and reads back equal", not that it survives a power-off |
+| **Hardware coverage** | ⚠️ Only the 10 items in [Hardware verification milestone](#hardware-verification-milestone); navv19 itself, page-9 writes, the LUT, `MUTEKEY=2`, the UI queue, `WHITELIST_STRICT=1`, `L1A2STEP` and the NAND backup have **never been on hardware** |
 | 4 GX9-only ids | ⚠️ `0x5B` / `0x90` / `0x8D` / `0x85` have no name; they show the raw code, **we do not invent one** |
-| Power-off restore | ⚠️ **unverified**: the payload does not write flash, but the settings block lives in RAM and the firmware may persist it (treat it as possibly persistent) |
-| Hardware coverage | ⚠️ **nothing from navv4 onward has ever been on a camera**; `OSDOFF`, `MUTEKEY`, SMP, page 0/9 read/write, the UI queue and the LUT all have offline evidence only |
 
 > The old line "pages 1–5 are display only" was the 6-page era. Since navv6 the content pages grew
 > to 8, so the accurate statement is "NOVA pages 2–9 (43 rows) are display only"; page 1's three
-> rows write our own `NOVAUI.CFG`.
+> rows write our own `NOVAUI.CFG`. The old "nothing from navv4 onward has been on a camera" is
+> obsolete as of 2026-12-11: **navv18 ran on hardware, 10 items passed** — everything outside those
+> 10 is still offline.
 
 ## Red team and self-correction
 
 On 2026-12-09 there were two independent red-team rounds. They do not read my summaries — only
 bytes, logs and re-computation scripts. Below are the **claims they overturned**, not a scorecard.
 Each keeps "old claim → what was actually true → current status", because deleting a mistake is
-worse than admitting it.
+worse than admitting it. Hardware added three more on 2026-12-11 (#10–#12): two engineering /
+experiment-design errors and one criterion over-generalisation.
 
 | # | What we used to say | What was actually true | Current status |
 |---|---|---|---|
-| 1 | "`0x07` / `0x36` / `0x7C` cannot be written; unprovable offline" | `0x07` / `0x36` **wrote successfully**; we read back fields the firmware derives from the stored value: `0x07` lives at `eep+0x6A` (`mirror+0x38F2` is the `1→4 / 2→5` effective code), `0x36` at `eep+0x84` bit19. `0x7C`'s readback should also use `eep+0x88` bit9, but its `sub=0` gate remains, so SET still opens the native UI | navv14 moves the readback to the stored field and demotes the derived value to `eff=`; `0x7C` is still not a commit row; **nothing on hardware** |
+| 1 | "`0x07` / `0x36` / `0x7C` cannot be written; unprovable offline" | `0x07` / `0x36` **wrote successfully**; we read back fields the firmware derives from the stored value: `0x07` lives at `eep+0x6A` (`mirror+0x38F2` is the `1→4 / 2→5` effective code), `0x36` at `eep+0x84` bit19. `0x7C`'s readback should also use `eep+0x88` bit9, but its `sub=0` gate remains, so SET still opens the native UI | navv14 moves the readback to the stored field and demotes the derived value to `eff=` (see `test_navv14_row3.py`); `0x7C` is still not a commit row; on 2026-12-11 only `0x0016` was pressed, these three still have no hardware press |
 | 2 | "`0x1A` single-shot failure is a bug / an external read blocks the write" | It is a **monotonic gate**: it writes only when the current value ≥ the requested value. All 11 dumps have `0x08`; all 8 legal values are greater, so a single shot does not write by design | navv14 reports `ok=0 why=monotonic` + "Clear ISO limit first"; with `L1A2STEP=1` it pokes one byte `0x0613B717=0x2B`, then commits, and both copies must read back equal |
 | 3 | "`0x205C` is the LUT section" | `0x205C = 0x14E4 + 0xB78`, an adjacent block; the LUT section pointer is `image+0x14E4` | corrected; `lut-debug` / `muyky-audit` were rewritten around `0x14E4` |
 | 4 | "the two packers disagree on node order; 727/729 nodes differ" | **We compared different stages**: post-pack 729×4 vs pre-pack 729×3 source order. FuchaZ's `cube2novaluts.py` source order matches NOVA `cube.c:87 node_rgb()`; our packer is **byte-identical** to `repo/developer/src/lut3d.c` (6 tables × 2916 B), verified by cross-packer comparison | retracted publicly; the straw-man assertion in `test_lut3d_pack.py` is gone |
-| 5 | "we hit an SMP I-cache incident in our own payload" | **Not true**: we never installed the navv7+ hooks on hardware; it was **static audit + a third party's experience**, not our own hardware incident | corrected publicly; the conclusion (local-only invalidation → must broadcast) stands, the fix is in navv7+, **never on hardware** |
+| 5 | "we hit an SMP I-cache incident in our own payload" | **Not true**: we never installed the navv7+ hooks on hardware; it was **static audit + a third party's experience**, not our own hardware incident | corrected publicly; the conclusion (local-only invalidation → must broadcast) stands, the fix is in navv7+; on 2026-12-11 navv18 really published on hardware (`smpbit=1 smpsync=6`), but "the other core's stale instructions are really gone" is still not directly verified |
 | 6 | "camera pages 0 / 9 closed the loop 16/16 end-to-end" | All 16 real firmware calls **abort before the handler returns** in unicorn; the test's `Fw.run()` swallowed `UcError` into a return value. With two MMIO pages mapped: 8/16 complete, 8/16 still abort; the 8 that complete all read back equal | **"16/16" retracted; "8 complete / 8 abort / 8 closure"**; navv14 makes aborts fatal |
 | 7 | "`0x7C` can already really write" | only the **readback** was fixed; the `sub=0` gate remains, SET still opens the camera's native UI, so it is not a commit row | corrected; `navsub` only proves offline that a synthetic sub table passes the gate; never on hardware |
 | 8 | "the LUT is not our requirement, we can skip it" | **Wrong**: NOVA's Looks / Film are built on the 3D LUT; without it the NOVA menu is incomplete | accepted; navv13 ships a real-time LUT (hooks a single `bl` call site, not a function entry) |
 | 9 | "`flags 0x05` is the root cause of their wrong colours; must use `0x07`" | bit1 is a real control bit (grade A), but "0x05 is chroma-only, 0x07 is complete" comes from upstream docs / third parties; upstream code itself writes `0x05`, and Muyky says `0x05` works fully on a GX9 — **we quoted his evidence backwards**; causality is unproven | corrected: `0x07` is a direction, not a proven root cause; run a pure-luma A/B before changing production flags |
+| 10 | "the identity-gate constant is `0x2DE9F041`" | The 4 bytes at `0x04270042` are `2D E9 F0 41`; read little-endian the constant must be **`0x41F0E92D`**. With the byte order reversed all three level-0 reads were never sent (`why=0x31`) — and worse, **the offline test's stub was reversed too, so the suite was green** | fixed; the criterion is now `item_after` + `level=1`, and stubs must take the constant from the firmware bytes. Hardware exposed it first |
+| 11 | "one card may enable three new features at once (`LUTHOOK` / `MUTEKEY` / `P9REAL`)" | Hardware crashed at install with no log. Switching to a minimal card with only `REAL=1` passed first try. **Experiment-design error**: changing several variables at once makes the failure unattributable | rule adopted: **one card changes one variable**; the navv19 minimal-write card is `P9REAL=0 LUTHOOK=0 MUTEKEY=0` |
+| 12 | "`back == requested` can be the criterion for every page-0 write path" | `back` is the field the firmware reads back: only a **stored** field (e.g. `0x0016` → `mirror+0x9C` / `eep+0x9C`) equals the request. `0x7C` / `0x07` / `0x36` used to be read back from **derived** fields (`mirror+0x38F2` is the `1→4 / 2→5` effective code, etc.), so today's write criterion holds for `0x0016` only | navv14 moved the readback to the stored fields; the 13 whitelist rows are judged by "this row's own bytes + side-write bytes restored". Same trap as #1 / #7, in a new form |
 
 > Full red-team reports: [`reports/redteam-navv11-2026-12-09.md`](reports/redteam-navv11-2026-12-09.md)
 > (navv11 P0/P1/P2) and [`reports/redteam-claims-2026-12-09.md`](reports/redteam-claims-2026-12-09.md)

@@ -1,6 +1,6 @@
 # 文档索引
 
-`reports/` 里现在有 **218 份 `.md`**（2026-12-10 凌晨）。这里按主题挑出**最值得先读的 57 份**，
+`reports/` 里现在有 **230 份 `.md`**（2026-12-11）。这里按主题挑出**最值得先读的 67 份**，
 一行一句说明，链接都相对本文件。全部报告见 [`reports/INDEX.md`](../reports/INDEX.md)
 （那份是 2026-12-06 的版本，只收到当时的 62 份）。
 
@@ -12,7 +12,7 @@
 
 | 你想知道 | 先读 |
 |---|---|
-| 现在到底做到哪、哪些没上机 | 根目录 [`README.md`](../README.md) 的「现在能做什么」+ [`CURRENT.md`](../CURRENT.md) |
+| 现在到底做到哪、哪些没上机 | 根目录 [`README.md`](../README.md) 的「[硬件验证里程碑](../README.md#硬件验证里程碑)」+ [`CURRENT.md`](../CURRENT.md) |
 | 我们怎么判断一条结论是真的 | [`docs/QUALITY.md`](QUALITY.md)（四层验证 / 结论时效 / 借鉴五步 / 思维三问） |
 | 红队推翻了什么、现在改成了什么 | [`README.md`](../README.md) 的「红队与自我纠错」→ [redteam-navv11](../reports/redteam-navv11-2026-12-09.md) + [redteam-claims](../reports/redteam-claims-2026-12-09.md) |
 | 固件里这个地址是干嘛的、证据多硬 | [firmware-map-2026-12-09.md](../reports/firmware-map-2026-12-09.md) |
@@ -91,6 +91,26 @@
 | [navv13-2026-12-09.md](../reports/navv13-2026-12-09.md) | 实时 3D LUT：钩 `0x0403F31E`、flags `0x07`、2916 B 表；493 条断言；packer 与 NOVA 逐字节对拍。 |
 | [navv14-2026-12-09.md](../reports/navv14-2026-12-09.md) | navv13 + 页 0 回读修复 + 红队 P0/P1：664 B 侧写审计、abort 变致命、像素守卫；702 条断言。 |
 | [navsub-2026-12-09.md](../reports/navsub-2026-12-09.md) | `sub==0` 实验：合成 24 B 值表让 `0x7C` 过 level-2 闸门；202 条断言；非产品链、未上机。 |
+
+## 载荷 navv15 → navv19
+
+| 文档 | 一句话 |
+|---|---|
+| [navv15-2026-12-09.md](../reports/navv15-2026-12-09.md) | 熔断 + 安全模式 + 身份闸门（IDGATE）：装前先核站点字；240,860 B / `ce622620…`。 |
+| [navv16-2026-12-09.md](../reports/navv16-2026-12-09.md) | 原子熔断（双槽 + 账本）：解决 navv15 单槽被写坏后永久拒绝；243,692 B / `95ff1a5f…`。 |
+| [navv17-2026-12-09.md](../reports/navv17-2026-12-09.md) | 熔断退役：这块 FAT 没有 fsync/rename，跨开机熔断不可靠；改为纯 RAM 迟到帧守卫 + 物理恢复；239,712 B / `a559b7df…`。 |
+| [navv18-2026-12-11.md](../reports/navv18-2026-12-11.md) | 白名单门控写：38 条写路径只开放 **13** 条（页 0 六 + 页 9 七；`WHITELIST_STRICT=1` 时 12），非白名单 0 次 dispatcher + 侧写双保险；243,332 B / `effaaf29…`；668 条既有断言。 |
+| [navv19-2026-12-11.md](../reports/navv19-2026-12-11.md) | 站点收养（上次留下的自己的钩子字不再 REFUSE，`cleaned=1`）+ 写日志加固（提交即落盘、每 200 帧重写 `when=final`、`Wrote OK`）；243,680 B / `c737e1bd…`；**921 条断言**；**未上机**。 |
+
+## 真机（2026-12-11）
+
+| 文档 | 一句话 |
+|---|---|
+| [hw-verified-2026-12-11.md](../reports/hw-verified-2026-12-11.md) | 第一次在真机上写成功：Color Space sRGB→AdobeRGB→sRGB，4/4 `ok=1 side=0`；10 项真机清单；页 0 模型 100% 对上；两个真机 bug；GX9 软开关事实。原始日志在 [`docs/hwlogs/`](hwlogs/)。 |
+| [sidebar-whitelist-2026-12-11.md](../reports/sidebar-whitelist-2026-12-11.md) | 38 条写路径逐条真调用实测：CLEAN 13 / SIDEBAR 3 / ABORT 22；黑名单 `0x000A`/`0x001A` 会静默改别的字段且写回撤不掉。 |
+| [abort8-2026-12-11.md](../reports/abort8-2026-12-11.md) | 22 条 ABORT 全部定性为模拟器侧（句柄 `0x06321F40` 的 payload 指针为 0 → `blx 0`；一条 NEON `vpush`），不是固件拒绝；`0x00020948` 是 RTOS 锁对象的所有者字，不是地址。 |
+| [recovery-proven-2026-12-11.md](../reports/recovery-proven-2026-12-11.md) | 另一条路线的实机事故 + 8 种软件手段失败 + 三键门冷启动救回（官方包改名 `MC282.upd`、拔电池 ≥2 分钟、`0x508`）；并说明我们的站点都在媒体任务之后、且不写 flash。 |
+| [redteam-fuse2-2026-12-09.md](../reports/redteam-fuse2-2026-12-09.md) | 熔断第二轮：navv16 的账本撕裂会**误锁**、记录撕裂会**清零计数**——"一次写坏只损失一飞"对账本不成立；这是 navv17 退役熔断的直接依据（101 条断言 / 84 次真实 `entry()`）。 |
 
 ## 设置通道与外部研究
 
