@@ -34,6 +34,8 @@ run "navv13 (实时LUT)" 0 sh port/gx9/navv13/build_navv13.sh
 run "navsub (sub表实验)" 0 sh port/gx9/navsub/build_navsub.sh
 run "navv14 (全功能+三行修复)" 0 sh port/gx9/navv14/build_navv14.sh
 run "navv15 (熔断+安全+身份闸门)" 0 sh port/gx9/navv15/build_navv15.sh
+run "navv16 (原子熔断)" 0 sh port/gx9/navv16/build_navv16.sh
+run "navv17 (取消熔断)" 0 sh port/gx9/navv17/build_navv17.sh
 echo "== 独立测试（与构建无关的复跑） =="
 run "slot 自愈" 0 python port/gx9/hookdraw/test_hookdraw_slotclean.py
 run "DISPHOLD 修复/尺子" 0 python port/gx9/hookdraw/test_hookdraw_repair.py
