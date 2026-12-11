@@ -221,7 +221,8 @@ def main() -> int:
         return call6(m, ic, (want_swap, want_mute2, want_uirecv, sp, mp, up))
 
     def seen(which):
-        return call1(m, syms["idgate_seen"]) if which == 0 else call2(m, syms["idgate_seen"], which, 0)
+        v = call1(m, syms["idgate_seen"]) if which == 0 else call2(m, syms["idgate_seen"], which, 0)
+        return v & 0xFFFFFFFF
 
     def sites(sw, m2, ui):
         plant(m, N.FUNNEL, sw)
@@ -304,8 +305,8 @@ def main() -> int:
        N.logtok(lg, "sitew"))
     ck(m2.u32(N.FUNNEL) == SWAP_PATCH, "F1b: the adopted site is still installed")
     ck("REFUSE" not in lg, "F1b: the log contains no REFUSE verdict")
-    ck(bytes(m2.rd(N.STUB_SLOT, N.STUB_SLOT_LEN)) == bytes(m2.rd(N.STUB_SLOT, N.STUB_SLOT_LEN)),
-       "F1b: the slot is readable after the adopt")
+    ck(bytes(m2.rd(N.STUB_SLOT, N.STUB_SLOT_LEN)) == stub,
+       "F1b: the stub was recycled in place (same bytes as the previous flight)")
     # release: the ANALYSED original goes back even though the install adopted our word
     T.write_key(m2, T.M_BACK)
     m2.wrapper()
@@ -364,9 +365,9 @@ def main() -> int:
         ck(mm._io(b"a:\\NAVW10.LOG", "write") == 1,
            "F2a' %s: the failure is persisted" % name)
 
-    print("\nF2b every p9_commit() return path saves the ring exactly once (22 page-9 paths)")
+    print("\nF2b every p9_commit() return path saves the ring exactly once (16 page-9 paths)")
     rows9 = [r for r in j["rows"] if r["page"] == 9 and r["category"] in ("CLEAN", "SIDEBAR", "ABORT")]
-    ck(len(rows9) == 22, "F2b: the measurement has 22 page-9 write paths", str(len(rows9)))
+    ck(len(rows9) == 16, "F2b: the measurement has 16 page-9 write paths", str(len(rows9)))
     ok9 = {(9, int(x, 16)) for x in j["summary"]["per_page"]["9"]["whitelist"]}
     p9_save = syms["p9_evt_save"]
     for rec in rows9:
@@ -432,7 +433,11 @@ def main() -> int:
        "F2d: SET->DOWN->SET commits page 0 item 0x0016", str(mu.disp))
     ck(toast(mu, syms) == "Wrote OK", "F2d: a verified commit shows 'Wrote OK'",
        repr(toast(mu, syms)))
-    ck(int(one(fields_of(mu), "toasts") or 0) >= 0, "F2d: the toast counter field is present")
+    T.write_key(mu, T.M_BACK)
+    mu.wrapper()
+    ck(int(one(fields_of(mu), "toasts") or 0) >= 1 and one(fields_of(mu), "p0wrok") == "1",
+       "F2d: the final log records the toast and the verified write",
+       "%s/%s" % (one(fields_of(mu), "toasts"), one(fields_of(mu), "p0wrok")))
     mf = N.boot(payload, cfg6, accept=False)          # the firmware's silent reject
     P.seq(mf, [T.M_SET, T.M_DOWN, T.M_SET])
     ck(toast(mf, syms) == "Not applied", "F2d: a rejected commit shows 'Not applied'",

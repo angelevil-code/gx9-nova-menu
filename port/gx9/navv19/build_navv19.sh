@@ -303,7 +303,7 @@ echo "build_navv19.sh: parent navv18 sealed ($now18) and raw ($raw18) are the so
   echo "raw_sha256=$(sha256sum "$OUT/navv19.bin" | cut -d' ' -f1)"
   echo "sealed_sha256=$(sha256sum "$OUT/navv19.sealed.bin" | cut -d' ' -f1)"
   echo "pack=$(wc -c < "$PACK_OUT" | tr -d ' ') pack_sha256=$(sha256sum "$PACK_OUT" | cut -d' ' -f1)"
-  echo "parent17_sealed=$PARENT18_SHA parent17_raw=$PARENT18_RAW_SHA"
+  echo "parent18_sealed=$PARENT18_SHA parent18_raw=$PARENT18_RAW_SHA"
   echo "items0_json_sha256=$(sha256sum "$NOVA/out/page0-map/items.json" | cut -d' ' -f1)"
   echo "items9_json_sha256=$(sha256sum "$NOVA/out/page-map-others/items.json" | cut -d' ' -f1)"
   echo "entry_symbol=0x$ENTRY_SYM at 0x00A13000+8"

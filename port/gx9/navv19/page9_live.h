@@ -112,7 +112,7 @@ void p9_note_row(int row);
 
 void p9_log_reset(void);
 int  p9_log_text(char *dst, int cap);
-void p9_evt_save(void);
+void p9_evt_save(void);                        /* p9_commit() calls it on EVERY return (navv19) */
 u32  p9_stat_rd(void);
 u32  p9_stat_map(void);
 u32  p9_stat_unk(void);

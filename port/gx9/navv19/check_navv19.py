@@ -244,9 +244,13 @@ def main() -> int:
        "C8: gate_eval() passes the three words computed by the modules")
     ck("static u32 nav_swap_patch(void)" in nav and "enc_bw(FUNNEL, STUB_SLOT, bw)" in nav,
        "C8: the swap word is the exact B.W install() writes at FUNNEL")
-    ck("else if (site == patch)" in nav and "st.patched = patch;" in nav,
-       "C8: install() still ADOPTS a site that already holds our own B.W")
-    ck("st.cleaned = 1u;" in nav, "C8: the recycled stub still records cleaned=1")
+    i_adopt = nav.index("} else if (site == patch) {")
+    i_else = nav.index("} else {", i_adopt)
+    ck("else if (site == patch)" in nav and "st.patched = patch;" in nav
+       and "return" not in nav[i_adopt:i_else],
+       "C8: a site holding our own B.W takes the ADOPT branch and does NOT REFUSE")
+    ck("st.cleaned = 1u;" in nav and 'sb_s(&s, " cleaned=")' in nav,
+       "C8: cleaned=1 is recorded in the log when the old stub is recycled")
     ck("u32 mute_key2_patch(void)" in mute2 and "enc_bw(MUTE2_SITE, MUTE2_THUNK, bw)" in mute2,
        "C8: mute_key2_patch() is the exact B.W mute_key2_install() writes")
     ck("g.sitew = p_peek32(MUTE2_SITE);" in mute2 and "g.orig = MUTE2_ORIG;" in mute2,

@@ -37,6 +37,7 @@ run "navv15 (熔断+安全+身份闸门)" 0 sh port/gx9/navv15/build_navv15.sh
 run "navv16 (原子熔断)" 0 sh port/gx9/navv16/build_navv16.sh
 run "navv17 (取消熔断)" 0 sh port/gx9/navv17/build_navv17.sh
 run "navv18 (白名单门控写)" 0 sh port/gx9/navv18/build_navv18.sh
+run "navv19 (收养+日志加固)" 0 sh port/gx9/navv19/build_navv19.sh
 echo "== 独立测试（与构建无关的复跑） =="
 run "slot 自愈" 0 python port/gx9/hookdraw/test_hookdraw_slotclean.py
 run "DISPHOLD 修复/尺子" 0 python port/gx9/hookdraw/test_hookdraw_repair.py
