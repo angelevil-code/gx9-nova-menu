@@ -248,15 +248,32 @@ def main() -> int:
     ck(call(m3, syms["lut3d_strength_sets"]) == 0, "2: reading it back needs no rebuild")
     ck(row_value(m3, syms, 2) == 3, "2: the Looks page shows 75% (the row follows the engine)")
     ck(call(m3, syms["nav_page_row_preview"], 6, 2) == 0, "2: the row is still real")
-    # and confirming it again (unchanged) reproduces the same table
+    # an unchanged confirm must not switch the LUT on by itself; the saved rung is what the first
+    # real write uses once the operator turns the LUT on and picks the card table
     P.press(m3, 0x1000)
     P.press(m3, 0x1000)
-    ck(nodes(m3, 1, 0) == want, "2: an unchanged confirm rewrites the same 75% table")
+    ck(row_value(m3, syms, 0) == 0, "2: an unchanged confirm leaves LUT On/Off alone (still OFF)")
+    ck(sec(m3, 1, 0)[4] == 0x00, "2: ... so the section is still disabled (flags 0), not switched on")
+    ck(b"LUTSTR=3" in bytes(m3.files.get(b"a:\\NOVAUI.CFG", b"")),
+       "2: the card still holds LUTSTR=3 after the unchanged confirm")
+    P.press(m3, 0x1000)                       # row 0 -> EDIT
+    P.press(m3, 0x08)                         # -> ON
+    P.press(m3, 0x1000)                       # confirm
+    P.press(m3, 0x10)                         # row 1
+    P.press(m3, 0x1000)                       # EDIT
+    P.press(m3, 0x08)                         # -> Card file
+    P.press(m3, 0x1000)                       # confirm
+    ck(row_value(m3, syms, 1) == 1, "2: the card table is selected again")
+    ck(nodes(m3, 1, 0) == want,
+       "2: the FIRST real write after the reboot uses the restored 75% rung")
+    ck(serial(m3, 1, 0) == ((0x5A5A1234 & 0x00FFFFFF) | 0x50000000),
+       "2: ... with the 75% signature")
 
     # ---------------------------------------------------------------- card 2: LUTHOOK=0
     print("\n3: LUTHOOK=0 -- preview")
-    m4 = boot(payload, syms, LUTHOOK=0, LUTPROBE=0, lut=card_file)
+    m4 = boot(payload, syms, sel=2, LUTHOOK=0, LUTPROBE=0, lut=card_file)
     ck(call(m4, syms["nav_page_row_preview"], 6, 2) == 1, "3: row 2 is marked preview ('*')")
+    ck(call(m4, syms["ui_selected_row"]) == 2, "3: the selection is on row 2")
     before = sec(m4, 1, 0)
     P.press(m4, 0x1000)                       # SET on row 2 -> EDIT
     P.press(m4, 0x08)                         # UP -> 3
@@ -269,7 +286,7 @@ def main() -> int:
 
     # ---------------------------------------------------------------- card 3: LUTPROBE=1
     print("\n4: LUTPROBE=1 -- observe only")
-    m5 = boot(payload, syms, LUTHOOK=0, LUTPROBE=1, lut=card_file)
+    m5 = boot(payload, syms, sel=2, LUTHOOK=0, LUTPROBE=1, lut=card_file)
     ck(call(m5, syms["nav_page_row_preview"], 6, 2) == 1, "4: row 2 is marked preview ('*')")
     before = sec(m5, 1, 0)
     P.press(m5, 0x1000)
@@ -277,7 +294,7 @@ def main() -> int:
     P.press(m5, 0x1000)
     ck(sec(m5, 1, 0) == before, "4: the probe card wrote no section byte")
     ck(call(m5, syms["lut3d_strength"]) == 4, "4: the rung is untouched")
-    m6 = boot(payload, syms, LUTHOOK=1, LUTPROBE=1, lut=card_file)
+    m6 = boot(payload, syms, sel=2, LUTHOOK=1, LUTPROBE=1, lut=card_file)
     ck(call(m6, syms["nav_page_row_preview"], 6, 2) == 1,
        "4: even with LUTHOOK=1, LUTPROBE=1 keeps the row a preview (it may not write)")
     before = sec(m6, 1, 0)
@@ -288,7 +305,7 @@ def main() -> int:
 
     # ---------------------------------------------------------------- card 4: no card LUT
     print("\n5: no a:\\NOVALUT.BIN")
-    m7 = boot(payload, syms, LUTHOOK=1, LUTPROBE=0, lut=None)
+    m7 = boot(payload, syms, sel=2, LUTHOOK=1, LUTPROBE=0, lut=None)
     ck(call(m7, syms["lut3d_card_ok"]) == 0, "5: the engine reports no card table")
     ck(call(m7, syms["nav_page_row_preview"], 6, 2) == 0,
        "5: the row is still real (the '*' is not a card detector)")
@@ -311,9 +328,11 @@ def main() -> int:
     P.press(m8, 0x08)
     P.press(m8, 0x1000)
     ck(sec(m8, 1, 0)[4] == 0x07, "6: LUTHOOK=0 still writes the section on a menu confirm (navv13)")
+    P.press(m8, 0x10)                         # row 1
     P.press(m8, 0x1000)
     P.press(m8, 0x08)
     P.press(m8, 0x1000)
+    ck(row_value(m8, syms, 1) == 1, "6: row 1 now selects the card table")
     ck(nodes(m8, 1, 0) == card_packed, "6: selecting 'Card file' still writes the card table")
 
     print(f"\nSUMMARY passes={len(PASSES)} fails={len(FAILS)}")

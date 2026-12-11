@@ -201,6 +201,8 @@ echo "build_navv21.sh: navv21's own suites -- the mix maths vs the ORIGINAL lutc
 "$PY" -B test_navv21_lut9.py
 "$PY" -B test_navv21_str.py
 "$PY" -B test_navv21_cfg.py
+echo "build_navv21.sh: the strength engine against the REAL firmware bytes, with navv20 as the reference"
+"$PY" -B test_navv21_strength.py
 
 echo "build_navv21.sh: static checks (check_navv21.py)"
 "$PY" -B check_navv21.py --elf "$OUT/navv21.elf" --bin "$OUT/navv21.bin" --sealed "$OUT/navv21.sealed.bin" --nm "$OUT/navanav.nm.txt"
@@ -210,9 +212,13 @@ echo "build_navv21.sh: navv21's LUT core (packer vs the ORIGINAL NOVA source) an
 "$PY" -B "$NOVA/port/gx9/navv20/test_navv20_lutlr.py" --elf "$OUT/navv21.elf" --nm "$OUT/navanav.nm.txt"
 echo "build_navv21.sh: navv21 vs navv19 with LUTHOOK=0 LUTPROBE=0: frames, log, stores, patch words"
 "$PY" -B test_navv21_equiv.py --bin "$OUT/navv21.sealed.bin" --parent "$PARENT20"
+echo "build_navv21.sh: the Looks page in the REAL payload -- the row's four card cases + the reboot"
+"$PY" -B test_navv21_menu.py --bin "$OUT/navv21.sealed.bin" --nm "$OUT/navanav.nm.txt"
+echo "build_navv21.sh: navv20's own probe suite, byte-unchanged, run against the navv21 BIN"
+"$PY" -B "$NOVA/port/gx9/navv20/test_navv20_probe.py" --bin "$OUT/navv21.sealed.bin" --nm "$OUT/navanav.nm.txt"
 echo "build_navv21.sh: navv19's 921 assertions, files UNCHANGED, re-run against the navv21 BIN"
 "$PY" -B "$NOVA/port/gx9/navv19/check_navv19.py" --elf "$OUT/navv21.elf" --bin "$OUT/navv21.bin" --sealed "$OUT/navv21.sealed.bin" --nm "$OUT/navanav.nm.txt"
-"$PY" -B "$NOVA/port/gx9/navv19/test_navv19_whitelist.py" --bin "$OUT/navv21.sealed.bin"
+"$PY" -B "$NOVA/port/gx9/navv19/test_navv19_whitelist.py" --bin "$OUT/navv21.sealed.bin" --nm "$OUT/navanav.nm.txt"
 "$PY" -B "$NOVA/port/gx9/navv19/test_navv19_fixes.py" --bin "$OUT/navv21.sealed.bin" --nm "$OUT/navanav.nm.txt"
 "$PY" -B "$NOVA/port/gx9/navv19/test_navv19_evidence.py"
 "$PY" -B "$NOVA/port/gx9/navv19/test_navv19_equiv.py" --bin "$OUT/navv21.sealed.bin" --parent "$NOVA/out/GX9LDR_NAVV18.BIN"
@@ -245,12 +251,12 @@ if [ "$GUARD_AFTER" != "$GUARD_BEFORE" ]; then
   echo "  after  $GUARD_AFTER" >&2
   exit 1
 fi
-echo "build_navv21.sh: 9 released BINs + navv11..navv19 sha256 identical before and after; protected tree unchanged"
-now18=$(sha256sum "$PARENT20" | cut -d' ' -f1)
-raw18=$(sha256sum "$NOVA/port/gx9/navv18/out/navv18.bin" | cut -d' ' -f1)
-[ "$now18" = "$PARENT20_SHA" ] || { echo "build_navv21.sh: navv19 sealed BIN changed" >&2; exit 1; }
-[ "$raw18" = "$PARENT20_RAW_SHA" ] || { echo "build_navv21.sh: navv19 raw BIN changed" >&2; exit 1; }
-echo "build_navv21.sh: parent navv19 sealed ($now18) and raw ($raw18) are the sources this build was derived from"
+echo "build_navv21.sh: 9 released BINs + navv11..navv20 sha256 identical before and after; protected tree unchanged"
+now20=$(sha256sum "$PARENT20" | cut -d' ' -f1)
+raw20=$(sha256sum "$NOVA/port/gx9/navv20/out/navv20.bin" | cut -d' ' -f1)
+[ "$now20" = "$PARENT20_SHA" ] || { echo "build_navv21.sh: navv20 sealed BIN changed" >&2; exit 1; }
+[ "$raw20" = "$PARENT20_RAW_SHA" ] || { echo "build_navv21.sh: navv20 raw BIN changed" >&2; exit 1; }
+echo "build_navv21.sh: parent navv20 sealed ($now20) and raw ($raw20) are the sources this build was derived from"
 
 {
   echo "build_navv21.sh: build-info"

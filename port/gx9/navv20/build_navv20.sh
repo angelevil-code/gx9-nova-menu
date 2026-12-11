@@ -262,6 +262,8 @@ echo "build_navv20.sh: static checks (check_navv20.py)"
 echo "build_navv20.sh: navv20's LUT core (packer vs the ORIGINAL NOVA source) and the LR-dispatch suite"
 "$PY" -B test_lut3d_pack.py
 "$PY" -B test_navv20_lutlr.py --elf "$OUT/navv20.elf" --nm "$OUT/navanav.nm.txt"
+echo "build_navv20.sh: the REAL payload -- probe card (observe-only), engine card, inert card"
+"$PY" -B test_navv20_probe.py --bin "$OUT/navv20.sealed.bin" --nm "$OUT/navanav.nm.txt"
 echo "build_navv20.sh: navv20 vs navv19 with LUTHOOK=0 LUTPROBE=0: frames, log, stores, patch words"
 "$PY" -B test_navv20_equiv.py --bin "$OUT/navv20.sealed.bin" --parent "$PARENT19"
 echo "build_navv20.sh: navv19's 921 assertions, files UNCHANGED, re-run against the navv20 BIN"
@@ -332,7 +334,7 @@ echo "build_navv20.sh: parent navv19 sealed ($now18) and raw ($raw18) are the so
   echo "lut_lr=dispatcher LR 0x0403F322 -> flags 7/value 0/mode 7/nodes/sig; fixed image LR 0x0403E07A -> flags 0/value 0/mode 0 + dcache_clean(sec,0xC20), sec+0 never written"
   echo "lut_relay=zero stack, no locals, no bl (lut_relay.S); lutf=/lutr=/apbl=/apfix=; LUTPROBE adds lutlrn=/lutlr="
   echo "lut_probe=LUTPROBE=1 installs the observe-only relay (writes no section); LUTHOOK=0 LUTPROBE=0 is inert"
-echo "tests=check_navv20 + test_navv20_lutlr + test_navv20_equiv + navv19's 921 assertions (check 128 + fixes 209 + whitelist 392 + evidence 117 + equiv 75) on this BIN + navv18 suites unchanged + test_lut3d_pack + navv12/navv11 release guards"
+echo "tests=check_navv20 + test_navv20_lutlr + test_navv20_probe + test_navv20_equiv + navv19's 921 assertions (check 128 + fixes 209 + whitelist 392 + evidence 117 + equiv 75) on this BIN + navv18 suites unchanged + test_lut3d_pack + navv12/navv11 release guards"
   cat "$OUT/navanav.size.txt"
 } > "$OUT/build-info.txt"
 
