@@ -40,6 +40,8 @@ run "navv18 (白名单门控写)" 0 sh port/gx9/navv18/build_navv18.sh
 run "navv19 (收养+日志加固)" 0 sh port/gx9/navv19/build_navv19.sh
 run "navv20 (LUT 双路径分流)" 0 sh port/gx9/navv20/build_navv20.sh
 run "navv21 (LUT 强度)" 0 sh port/gx9/navv21/build_navv21.sh
+run "navv22 (退出/回到标准状态)" 0 sh port/gx9/navv22/build_navv22.sh
+run "navv23 (提交护栏)" 0 sh port/gx9/navv23/build_navv23.sh
 run "navv24 (RAM 失败计数)" 0 sh port/gx9/navv24/build_navv24.sh
 echo "== 独立测试（与构建无关的复跑） =="
 run "slot 自愈" 0 python port/gx9/hookdraw/test_hookdraw_slotclean.py

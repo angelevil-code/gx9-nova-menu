@@ -21,8 +21,8 @@ navv23 只加一件事：**给每一次页 0 / 页 9 的二级提交包一层护
 | 4 | 判定 diff ⊆ 本行 mask；超范围 → 4a 用快照写回、4b 第三次快照确认、4c 本行字段用原值提交回去 | `sg_end()` + `p?_commit_core()` |
 | 5 | 日志 `guard=ok|rollback|cap`、`side=<超范围字节>`、`地址:旧:新`（≤8 条） | `p0wr/p9wr` + `p0gd/p9gd` |
 
-真机未跑；离线证据来自**真固件字节 + 真 dispatcher（0x04270042）+ unicorn**，
-以及 388 + 86 + 61 条 navv23 断言与 navv19 的 392 + 209 + 117 + 75 条继承断言（全部通过）。
+真机未跑；离线证据来自**真固件字节 + 真 dispatcher（0x04270042）+ unicorn**：
+388 + 86 + 61 条 navv23 断言 + navv19 的 392 + 209 + 117 + 75 条继承断言，构建时 1458 条全部 PASS。
 
 ---
 
@@ -182,7 +182,7 @@ navv2..navv19 / novahold / novanav / hookdraw / repo 做前后 manifest 校验�
 
 | 产物 | 说明 |
 |---|---|
-| `out/GX9LDR_NAVV23.BIN` | 封尾版（raw 252,208 B + 40 B GX9S），entry `0x00A13008` |
+| `out/GX9LDR_NAVV23.BIN` | 封尾版 252,500 B（raw 252,460 + 40 B GX9S），entry `0x00A13008` |
 | `out/NOVALANG_NAVV23.BIN` | navv19 语言包逐字节副本（navv23 不新增界面串） |
 | 桌面 `GX9卡-navv23-护栏写` | `REAL=1 SUBMIT_GUARD=1`（P9REAL=1、OSDOFF=1、SAFE=1、IDGATE=1…） |
 | 桌面 `GX9卡-navv23-测量` | `REAL=1 SUBMIT_GUARD=1 GUARD_MEASURE=1`（会真的改设置，实验台专用） |

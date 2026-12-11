@@ -1475,7 +1475,7 @@ static u32 mute_mask_effective(void)
 /* ===========================================================================
  * navv22: THE ONE RELEASE PATH (see the navv22 block at the top of the file)
  *
- * nova_release_run(reason, persist, notice, hold):
+ * nova_release_run(reason, notice, hold):
  *   1. restores the key publisher, the OSD applier + plane, the LUT hook + sections and the UI
  *      recv site, then the funnel -- but the funnel is deferred by `hold` ms so the notice stays up;
  *   2. reads every tracked site back (4 bytes), plus the OSD plane bit and the LUT mode, and sets
@@ -2508,6 +2508,8 @@ static void nova_uninstall(void)
     u8 bl[4];
     u32 lut_patch = 0u;
     rep_n = 0;
+    rep_osd_tracked = 0u;
+    rep_lut_tracked = 0u;
     st.rbad = 0;
     st.exit_reason = 0u;
 

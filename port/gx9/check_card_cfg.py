@@ -62,6 +62,8 @@ RANGES = {
     #   RAMFUSE=0/1 默认 0；1 = 崩溃熔断计数放在 RAM（loader_status.user[0]/[1]），零文件 IO；
     #                  0 = 与 navv19 逐字节等价（那两个 user 字不读也不写）
     "RAMFUSE": (0, 1),
+    "EXITWATCH": (0, 1), "UNINSTALL": (0, 1),
+    "SUBMIT_GUARD": (0, 1), "GUARD_WIN": (0, 1), "GUARD_MEASURE": (0, 1),
     # navsub 新增（port/gx9/navsub/navsub.c 的 cfg_num() 一一对应）
     #   SUB0=0/1   默认 0；1 = 合成 sub 值表实验（会写相机 RAM）
     #   SUBVAL=0/1 默认 0；0 = 表值 0（净变化 0），1 = 表值 3（eep+0x88 bit9 客观回读）

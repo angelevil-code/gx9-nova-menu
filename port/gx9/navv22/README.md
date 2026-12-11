@@ -136,7 +136,7 @@ Fn2 路径同样保持 navv19 的最终日志；只有回读**失败**时才追�
 
 | 产物 | 说明 |
 |---|---|
-| `out/GX9LDR_NAVV22.BIN` | 封尾版（raw 249,640 B + 40 B GX9S），sha256 `1ad3a56a…093d7751`，entry 0x00A13008 |
+| `out/GX9LDR_NAVV22.BIN` | 封尾版（raw 249,672 B + 40 B GX9S），sha256 `42e97f27…846142`，entry 0x00A13008 |
 | `out/NOVALANG_NAVV22.BIN` | navv19 语言包逐字节副本（75,008 B） |
 | `port/gx9/navv22/out/` | elf/disasm/nm/size、sealed/raw、build-info |
 | 桌面 `GX9卡-navv22-写-最小` | REAL=1 OSDOFF=1 + `EXITWATCH=1`（四个出口） |
@@ -163,7 +163,24 @@ sh port/gx9/navv22/build_navv22.sh     # 编译 + 123 静态 + 1151 断言 + 三
 
 ---
 
-## 7. 未证 / 边界（明说）
+## 7. 回到标准状态的三种方法（用户可读）
+
+1. **菜单里 Exit NOVA**：最后一页最后一行 → SET。出现
+   `NOVA removed. Camera restored.` / `Restored: OK`；约 2 秒后相机自己刷帧。
+   看到 OK 就可以关机或继续拍；之后按 Fn2/SET/BACK 都不会回到 NOVA。
+   出现 `Restored: CHECK (n)` 时看 `a:\NOVAHOLD.LOG` 的 `site=` 行，并按第 2/3 条兜底。
+2. **拔卡（自卸载）**：直接拔出 SD 卡；看门狗约 2 秒后还原全部站点并停止接管屏幕。
+   卡真的拔掉时没有可写介质，`cardgone=1` 的证据在屏幕与 RAM；下次插卡是另一趟飞行。
+3. **拔电池 ≥2 分钟（物理清除，兜底）**：所有站点都在 RAM，断电 2 分钟后 100% 回原厂。
+   不需要载荷配合，也是唯一对"野值/别的固件写坏"同样有效的办法。不确定时的最终答案。
+
+**判据**：屏幕 `Restored: OK`；日志 `exit=… released=1 restore=ok rbad=0` 且每行
+`site=<addr>:<want>/<got>` 的 want==got、`osd=1/1`、`lutrb=…/…`、`rel=0`；退出后交换是相机
+自己的，再按 Fn2/SET 不会回到 NOVA；兜底是拔电池 2 分钟。
+
+---
+
+## 8. 未证 / 边界（明说）
 
 - **真机未跑**：四个触发点、2 秒提示帧、`acre_tsk` 看门狗、`UNINSTALL=1` 都是离线验证
   （unicorn 跑真 BIN + 真固件字节）。真机日志为准。
