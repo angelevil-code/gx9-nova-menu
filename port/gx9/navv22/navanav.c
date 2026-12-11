@@ -512,7 +512,7 @@ typedef struct {
      * hard_since tick BACK+AFAE were first seen held together (0 = not held)                    */
     u32 exit_req, exit_req_t, exiting, released, exit_reason, exit_due;
     u32 rn, rbad, rok, cardgone, wdfail, wdtask, wdreq, wdnext, wdruns;
-    u32 hard_since;
+    u32 hard_since, hardheld;   /* the combo latch; 0 ms was a valid tick, so a flag */
     u32 lutinst;                 /* 1 = this flight installed the LUT hook (report scope)       */
     u32 last_hook;               /* p_ticks() of the last hook_swap entry (watchdog grace)      */
 } hstate;
@@ -1707,12 +1707,13 @@ __attribute__((noinline, used)) void nova_wd_tick(void)
     if (cfg.keyaddr && cfg.key_back && cfg.key_afae && !st.exiting) {
         u32 kw = p_peek32(cfg.keyaddr);
         if ((kw & cfg.key_back) && (kw & cfg.key_afae)) {
-            if (!st.hard_since) st.hard_since = now;
+            if (!st.hardheld) { st.hardheld = 1u; st.hard_since = now; }
             else if ((int)(now - st.hard_since) >= (int)EXIT_HARD_MS && !st.exit_req) {
                 st.exit_req = EXIT_HARD;
                 st.exit_req_t = now;
             }
         } else {
+            st.hardheld = 0u;
             st.hard_since = 0u;
         }
     }
@@ -1845,11 +1846,12 @@ u32 hook_swap(u32 surface, u32 *idxp)
         if (cfg.key_back && cfg.key_afae &&
             (kw & cfg.key_back) && (kw & cfg.key_afae)) {
             hard = 1u;
-            if (!st.hard_since) st.hard_since = p_ticks();
+            if (!st.hardheld) { st.hardheld = 1u; st.hard_since = p_ticks(); }
             if ((int)(p_ticks() - st.hard_since) >= (int)EXIT_HARD_MS) {
                 st.exit_req = EXIT_HARD;
             }
         } else {
+            st.hardheld = 0u;
             st.hard_since = 0u;
         }
 
@@ -2197,7 +2199,7 @@ static void log_emit(u32 mode)
         sb_s(&s, " rsite="); sb_d(&s, st.rn);
         sb_s(&s, " rbad="); sb_d(&s, st.rbad);
         sb_s(&s, " osd="); sb_d(&s, rep_osd_got); sb_s(&s, "/"); sb_d(&s, rep_osd_want);
-        sb_s(&s, " lutmode="); sb_d(&s, rep_lut_got); sb_s(&s, "/"); sb_d(&s, rep_lut_want);
+        sb_s(&s, " lutrb="); sb_d(&s, rep_lut_got); sb_s(&s, "/"); sb_d(&s, rep_lut_want);
         for (i = 0; i < st.rn && i < EXIT_REP_MAX; i++) {
             sb_s(&s, "\nsite=0x"); sb_x8(&s, rep[i].addr);
             sb_s(&s, ":"); sb_x8(&s, rep[i].want); sb_s(&s, "/"); sb_x8(&s, rep[i].got);
@@ -2583,7 +2585,7 @@ static void log_uninstall(void)
     sb_s(&s, " rsite="); sb_d(&s, st.rn);
     sb_s(&s, " rbad="); sb_d(&s, st.rbad);
     sb_s(&s, " osd="); sb_d(&s, rep_osd_got); sb_s(&s, "/"); sb_d(&s, rep_osd_want);
-    sb_s(&s, " lutmode="); sb_d(&s, rep_lut_got); sb_s(&s, "/"); sb_d(&s, rep_lut_want);
+    sb_s(&s, " lutrb="); sb_d(&s, rep_lut_got); sb_s(&s, "/"); sb_d(&s, rep_lut_want);
     for (i = 0; i < rep_n; i++) {
         sb_s(&s, "\nsite=0x"); sb_x8(&s, rep[i].addr);
         sb_s(&s, ":"); sb_x8(&s, rep[i].want); sb_s(&s, "/"); sb_x8(&s, rep[i].got);

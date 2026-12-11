@@ -319,7 +319,7 @@ echo "tests=check_navv22(128) + test_navv22_fixes + test_navv22_whitelist(392) +
   cat "$OUT/navanav.size.txt"
 } > "$OUT/build-info.txt"
 
-echo "build_navv22.sh: building the two desktop cards (the fuse is cancelled, so no fuse-test card)"
+echo "build_navv22.sh: building the three desktop cards (write-min / uninstall / zero-write)"
 "$PY" -B mk_cards_navv22.py --force
 
 echo
@@ -327,6 +327,9 @@ echo "build_navv22.sh: PASS"
 echo "  artefact : $FINAL ($(wc -c < "$FINAL" | tr -d ' ') B)"
 echo "  raw      : $OUT/navv22.bin ($(wc -c < "$OUT/navv22.bin" | tr -d ' ') B)"
 echo "  pack     : $PACK_OUT ($(wc -c < "$PACK_OUT" | tr -d ' ') B, navv19's)"
+echo "  exit     : Exit NOVA row / pull-card watchdog / BACK+AFAE 2 s / Fn2; one release path"
+echo "  report   : restore=ok|FAIL rbad= site=0x<addr>:<want>/<got> osd= lutrb=; cardgone=1"
+echo "  uninstall: UNINSTALL=1 card restores 5 sites + OSD plane + LUT; no hook, no paint"
 echo "  gates    : FUSE retired; SAFE=1 IDGATE=1 by default; REAL=0 == navv19 (test_navv22_equiv.py)"
 echo "  whitelist: 13 rows (strict=0) / 12 (strict=1); the other 25 measured write paths stay preview-only"
 echo "  log      : wl= wl0= wl9= strict= bl= wb= unproven=; p0wr/p9wr carry class=/side="

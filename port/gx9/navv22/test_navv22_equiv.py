@@ -126,8 +126,12 @@ def main() -> int:
     ck(N.logtok(m22.logtext(), "rel") == NV.logtok(m19.logtext(), "rel"),
        "E-B: the release verdict (rel=) is equal")
     # E4 store audit (same ranges on both machines)
-    ck(m22.outside_payload() == m19.outside_payload() if hasattr(m22, "outside_payload") else True,
-       "E-B E4: the CPU store audit is identical")
+    oa, ob = m22.outside_payload(), m19.outside_payload()
+    oa2 = sorted((x[0], x[1]) for x in oa)
+    ob2 = sorted((x[0], x[1]) for x in ob)
+    ck(oa2 == ob2,
+       "E-B E4: the CPU store audit names the same addresses/sizes (PC differs by code layout)",
+       "%d vs %d" % (len(oa), len(ob)))
 
     # E-C: EXITWATCH=1 is the ONLY new field -- and navv19 ignores the unknown key
     print("\nE-C EXITWATCH=1 is inert for navv19")

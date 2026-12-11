@@ -220,9 +220,10 @@ def main() -> int:
             print(f"    {f.name:16s} {f.stat().st_size:>8,} B  sha256={hashlib.sha256(f.read_bytes()).hexdigest()[:16]}")
 
         # ---- validation 1: the boot config
+        env = dict(os.environ, PYTHONIOENCODING="utf-8")
         cfgcheck = subprocess.run([sys.executable, "-B", str(ROOT / "port" / "gx9" / "check_card_cfg.py"),
                                    str(d / "NOVAHOLD.CFG")],
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
         okcfg = cfgcheck.returncode == 0
         print(f"    check_card_cfg.py: {'PASS' if okcfg else 'FAIL'}")
         bad += 0 if okcfg else 1
@@ -274,18 +275,19 @@ def verify_card(blob: bytes, cfg: bytes, novaui: bytes, lut_file: bytes, *, luth
 
     ck(N.logtok(log, "verdict") == "HOOKED" and N.logtok(log, "refuse") == "-",
        "verdict=HOOKED refuse=-")
-    ck(f.get("lutstr") == [str(CARD_RUNG)], "the rung was read from NOVAUI.CFG (lutstr=%d)" % CARD_RUNG)
-    ck(f.get("lutstrsrc") == ["1"], "lutstrsrc=1 (from the card, not the built-in default)")
-    ck(f.get("lutstrp") == [str(CARD_RUNG * 25)], "lutstrp=%d" % (CARD_RUNG * 25))
-    ck(f.get("lutlive") == (["1"] if (luthook and not lutprobe) else ["0"]),
+    # log_fields() returns the LAST spelling of each token as a string
+    ck(f.get("lutstr") == str(CARD_RUNG), "the rung was read from NOVAUI.CFG (lutstr=%d)" % CARD_RUNG)
+    ck(f.get("lutstrsrc") == "1", "lutstrsrc=1 (from the card, not the built-in default)")
+    ck(f.get("lutstrp") == str(CARD_RUNG * 25), "lutstrp=%d" % (CARD_RUNG * 25))
+    ck(f.get("lutlive") == ("1" if (luthook and not lutprobe) else "0"),
        "lutlive=%d for this card" % (1 if (luthook and not lutprobe) else 0))
     if lutprobe:
-        ck(f.get("lutprobe") == ["1"] and f.get("lutobs") == ["1"],
+        ck(f.get("lutprobe") == "1" and f.get("lutobs") == "1",
            "the probe card is observe-only (lutprobe=1 lutobs=1)")
-        ck(f.get("luthook") == ["0"], "luthook=0")
+        ck(f.get("luthook") == "0", "luthook=0")
     else:
-        ck(f.get("luthook") == ["1"], "luthook=1")
-        ck(f.get("lutstrset") in (None, ["0"]), "no rebuild happened before the menu was used")
+        ck(f.get("luthook") == "1", "luthook=1")
+        ck(f.get("lutstrset") in (None, "0"), "no rebuild happened before the menu was used")
     # the menu row state, from the payload itself
     return ok
 
