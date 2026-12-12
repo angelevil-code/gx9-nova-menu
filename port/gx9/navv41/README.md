@@ -18,9 +18,9 @@
 | `lutf=926 lutr=0` 怎么解释？ | relay 每次 apply 都进（`g_lut3d_frames++` 在最前面），但写 section 的三道门是 `probe_only / ready / on`；`on==0` → 直接 `bx` 到固件 apply，不写、不计数。 |
 | 15 秒被踢出？ | `held_ms=15455` = `DEF_HOLD_MS(15000)` + 轮询粒度。预算**只在 AWAY=0 时生效** —— 同一个截断的第二个后果。释放后 funnel 4 字节被还原，载荷整体卸载，所以“再按 Fn2 进不去”是**释放**的必然结果（见 §3.2 的说明与断言）。 |
 | 为什么 navv36 好、navv40 坏？ | navv36 的卡 **CFG 小于 512 B**，键没被截断，AWAY=1 读到了，`apbl=4213`。navv40 的卡多了 `LUTSEL`/`AUTOBACK`/`LUTPRE`/`OSDMENU`/`KEYPOLL` 等键，涨到 616 B —— 同一份代码，卡先越过了缓冲区。 |
-| 这版改了什么？ | ① CFG 缓冲 **512 → 2048**，越界时日志打 `cfgtrunc=1`（不再静默）；② 开机点亮**不再只靠 AWAY**：`AWAY || LUTARM`，而且**表不是前提**（`NOVALU<n>` → `NOVALUT` → 恒等表三档，记 `awaylutsrc=2/1/0`），`LUTHOOK=1` 的飞行不可能再“装上却关着”；③ `HOLDMAX=`（默认 1800000 = 30 分钟）取代硬上限 60 s，并修好 `HOLDMAX` 被 `HOLD` 前缀吃掉的解析次序；④ 新增**活性断言**：用真卡跑一趟，`apbl>0`、`luton=1`、section 的 729 节点逐字节等于所选 `NOVALU<n>.BIN`。 |
+| 这版改了什么？ | ① CFG 缓冲 **512 → 2048**；**截断不再等于“半张卡照跑”**：超长时 `cfgtrunc=1` + `cfglen=/cfgmax=` + **拒绝安装**（`why=0x29 cfgclip`）。② 开机点亮**不再只靠 AWAY**：`AWAY \|\| LUTARM`，而且**表不是前提**（`NOVALU<n>` → `NOVALUT` → 恒等表三档，记 `awaylutsrc=2/1/0`），`LUTHOOK=1` 的飞行不可能再“装上却关着”。③ `HOLDMAX=`（默认 1800000 = 30 分钟）取代硬上限 60 s，并修好 `HOLDMAX` 被 `HOLD` 前缀吃掉的解析次序。④ **`awaycfg=0/1` 无条件打印**（navv40 只在 AWAY 块里打 `away=`，被截断时整行消失，日志看起来和 AWAY=0 的卡一模一样）。⑤ 卡**瘦身到 310 B / 15 键**（只拼非默认值），对 1023 B 的卡策略留 3 倍余量。⑥ 新增**活性断言**：用真卡跑一趟，`apbl>0`、`luton=1`、section 的 729 节点逐字节等于所选 `NOVALU<n>.BIN`。 |
 | AWAY=0 还是 navv40 吗？ | **是，逐字节**：`test_navv41_equiv.py` 用同样 14 个场景对**已发布 navv40 BIN** 比对（帧 / 整空间 store 审计 / 日志 / 固件补丁字 / 卡文件 / IO 计数），**182/182 通过**。所有新日志字段都挂在“这张卡没拼的键”或 AWAY 上。 |
-| BIN | `out/GX9LDR_NAVV41.BIN`（**280 532 B** sealed，raw 280 492 + 40 B GX9S，sha256 `baa90daa…2a734e2a`）；两次独立链接 + 两次封装逐字节相同。 |
+| BIN | `out/GX9LDR_NAVV41.BIN`（**280 720 B** sealed，raw 280 680 + 40 B GX9S，sha256 `533624b6…3d426f6f`）；两次独立链接 + 两次封装逐字节相同。 |
 | 断言多少条？ | **1 104 条**：静态 **84** + 卡自检 **57** + AWAY=0 等价 **182** + 胶片页 **315** + 合并 **227** + **活性 113** + 采样器 **126**。一条命令全跑完，任一条失败不出 BIN。 |
 
 ---
@@ -32,7 +32,7 @@
 | 文件 | 内容 |
 |---|---|
 | `GX9LDR.BIN` | `out/GX9LDR_NAVV41.BIN`（sealed） |
-| `NOVAHOLD.CFG` | **604 B / 45 键**，关键键**排在最前**：`AWAY=1 LUTHOOK=1 LUTARM=1 LUTSTR=4 LUTPRE=1 HOLD=1800000 HOLDMAX=1800000 OSDMENU=1 AUTOBACK=1 SAFE=1 IDGATE=1 KEYPOLL=5` + 实测键掩码；`OSDOFF=0` |
+| `NOVAHOLD.CFG` | **310 B / 15 键**，只拼**与载荷默认值不同**的键：`AWAY=1 LUTHOOK=1 LUTARM=1 LUTSTR=4 LUTPRE=1 FRAMES=6000 HOLD=1800000 HOLDMAX=1800000 REAL=0 P9REAL=0 AWAYLOG=0 AWAYDOT=1 KEY_BACK=0x480 KEY_PREV=0x40 KEY_NEXT=0x20`。3 倍余量（1023 B 卡策略 / 2047 B 读缓冲） |
 | `NOVAUI.CFG` | `LUTSTR=4` / `LUTSEL=4`（青橙 = 第 4 格；开机高亮它，**也是开机点亮的依据**） |
 | `NOVALANG.BIN` | 语言包（80 736 B，与 navv39/navv40 **逐字节相同**：本版不新增字符串） |
 | `NOVALUT.BIN` | 青橙表（与 `NOVALU4.BIN` 逐字节相同） |
@@ -103,7 +103,9 @@ navv36 的卡 CFG 小于 512 B（键少：没有 `LUTSEL/LUTPRE/OSDMENU/AUTOBACK
 ### 3.1 P0 让 LUT 开起来
 
 1. **缓冲区**：`cfgbuf[512] → cfgbuf[2048]`；`cfg_take()` 在 `n >= 2047` 时置 `cfg.trunc`，
-   日志打 **`cfgtrunc=1`**。同类事故从此不可能静默（navv40 一个字都没说）。
+   日志打 **`cfgtrunc=1` + `cfglen=` + `cfgmax=`**，并且 **`gate_eval()` 直接拒绝**
+   （`verdict=REFUSE refuse=cfgclip why=0x29`）—— 半张卡不是配置，静默按默认值跑正是 2026-12-12
+   丢了 926 次 LUT 的原因。卡侧另设 1023 B 策略上限（`port/gx9/check_card_cfg.py`，原 512 B）。
 2. **点亮不再以 `AWAY` 为唯一条件**：`if ((cfg.away || cfg.lutarm) && !cfg.lutprobe && st.lutinst)`。
    `LUTARM=1` 是 navv41 新增键（默认 0，所以 AWAY=0 的等价性一分不差），交付卡上拼了它 ——
    **双点火**：AWAY 再丢一次，LUT 仍然亮。
@@ -118,6 +120,8 @@ navv36 的卡 CFG 小于 512 B（键少：没有 `LUTSEL/LUTPRE/OSDMENU/AUTOBACK
    **契约**：`LUTHOOK=1` 的飞行不可能“装上了却关着”。`luton=0` 只会出现在两种合法情况：
    `LUTPROBE=1`（观察模式，本来就不许写）或钩子没装上（`lutst=0x6x`）。
 4. 日志新增 `awaylutsrc=`：**“这张画面来自哪个文件”**从此可直接回答（navv40 答不出）。
+5. 日志新增 **`awaycfg=`（无条件）**：`cfg.away` 的真值每趟都打。navv40 只在 AWAY 块里打 `away=`，
+   被截断时那个块整块消失，日志与“一张 AWAY=0 的卡”无法区分 —— 这正是这次事故最误导人的地方。
 
 ### 3.2 P1 把“自动踢出”改掉
 
@@ -167,8 +171,8 @@ cd port/gx9/navv41 && sh build_navv41.sh
 ```
 
 顺序：静态字段检查 → 编排 35 个对象 → 链接（两次逐字节比对）→ 封装 GX9S → 语言包（钉 sha256）
-→ 发布 BIN → 写桌面卡（19 文件全覆盖校验）→ **卡自检 57** → 烘表自检 → **静态 84** →
-**AWAY=0 等价 182** → **胶片页 315** → **合并 227** → **活性 113** → **采样器 126** →
+→ 发布 BIN → 写桌面卡（19 文件全覆盖校验）→ **卡自检 63** → 烘表自检 → **静态 89** →
+**AWAY=0 等价 196** → **胶片页 315** → **合并 227** → **活性 119** → **采样器 126** →
 受保护树/44 个 BIN 前后 sha256 复核。
 
 任一条失败不出 BIN。
@@ -179,13 +183,14 @@ cd port/gx9/navv41 && sh build_navv41.sh
 
 | 组 | 条数 | 量的是什么 |
 |---|---|---|
-| S8（`check_navv41.py`） | 15 | CFG 解析链 vs 交付卡：无前缀遮蔽、45 键逐个识别、2048 缓冲、`cfgtrunc`、`DEF_HOLDMAX_MS/HOLD_CEIL_MS`、arm 门 `(AWAY \|\| LUTARM)`、三档表；`HOLD=` 按 `HOLD_CEIL_MS` 解析 |
-| L（`test_navv41_live.py`） | **113** | 真卡整卡读入（`cfg=45`）/ 引擎点亮（`luton=1`、`awaylutsrc=2`、section==`NOVALU4.BIN`）/ **relay 真写**（`apbl` 0→1→6，错误 LR 不涨 `apbl`）/ 操作员 SET 路径 / 三档表 / **20 分钟不释放** / 菜单反复进出 / 释放的终局 / **navv40 A/B 复现** / 超长 CFG 的 `cfgtrunc=1` / 等价性负向（AWAY=0+LUTARM=0 不点亮） |
+| S8（`check_navv41.py`） | 20 | CFG 解析链 vs 交付卡：无前缀遮蔽、15 键逐个识别、2048 缓冲、`cfgtrunc/cfglen/cfgmax`、`WHY_CFGCLIP` 拒绝门、`awaycfg=` 无条件、`DEF_HOLDMAX_MS/HOLD_CEIL_MS`、arm 门 `(AWAY \|\| LUTARM)`、三档表 |
+| L（`test_navv41_live.py`） | **119** | 真卡整卡读入（`cfg=15`、`awaycfg=1`）/ 引擎点亮（`luton=1`、`awaylutsrc=2`、section==`NOVALU4.BIN`）/ **relay 真写**（`apbl` 0→1→6，错误 LR 不涨 `apbl`）/ 操作员 SET 路径 / 三档表 / **20 分钟不释放** / 菜单反复进出 / 释放的终局 / **navv40 A/B 复现** / 超长 CFG **拒绝安装**（`cfgclip`）/ 等价性负向（AWAY=0+LUTARM=0 不点亮） |
 | R4（`test_navv41_merge.py`） | 3 | “没有可读表”不再等于“没有 LUT”：`awaylut=1`、`awaylutsrc=0`、`awaylutw=0` |
 | B（`test_navv41_merge.py`） | 2 | navv41 与 navv40 的镜像不同，且差距 < 8 KiB（是修复不是重写） |
 
-继承的套件全部照跑并全绿：静态 69 + 新增 S8 15 = **84**；卡自检 **57**；等价 **182**（对 **navv40**）；
-胶片页 **315**；合并 **227**；采样器 **126**；活性 **113**。**合计 1 104 条**。
+继承的套件全部照跑并全绿：静态 69 + 新增 S8 20 = **89**；卡自检 **63**；等价 **196**（对 **navv40**，
+含 14 条“只多 `awaycfg=` 这一个 token”的定向断言）；胶片页 **315**；合并 **227**；采样器 **126**；
+活性 **119**。**合计 1 135 条**。
 
 ### 5.1 逐条对应验收要求
 
@@ -196,6 +201,9 @@ cd port/gx9/navv41 && sh build_navv41.sh
 | 3. 没有 `NOVAUI.CFG` 时默认 `on=1` 且用 `NOVALUT.BIN` | L5 第 1 段（`awaylutsrc=1`、section==`NOVALUT.BIN`、`apbl>0`） |
 | 4. `NOVAUI.CFG` 有 `LUTSEL=4` 时选第 4 张 | L2/L4（`awaylutsrc=2`、section==`NOVALU4.BIN`）、胶片页 G5b 的 0/6/11 三例 |
 | 5. 挂菜单 20 分钟不自动释放 | L6（20×60 s 假时钟；`released` 缺席、`awaystate=menu`、`held_ms=1200000`、LUT 仍亮） |
+| 5b. 卡上 CFG ≤ 1023 B（越短越好） | 交付卡 **310 B / 15 键**（C 组 3 条 + S8 2 条 + 卡自检 2 条） |
+| 5c. CFG 超限必须**报错并拒绝安装**，不能静默截断 | L9（2713 B 卡 → `cfgtrunc=1`、`cfglen=2047 cfgmax=2047`、`REFUSE why=0x29 refuse=cfgclip`、funnel 未补、section 未写） |
+| 5d. 日志里能看出 `awaycfg` 的真值 | L1（`awaycfg=1`）、L10（`awaycfg=0` 且没有 away 块） |
 | 6. 胶片页几何/换表/持久化不回归 | `test_navv41_grid.py` 315/315 |
 
 ---
@@ -257,5 +265,7 @@ cd port/gx9/navv41 && sh build_navv41.sh
 | `navv41_harness.py` / `navv41_osd_harness.py` / `quick_build.sh` | 改名（内容仅身份） |
 | `README.md` / `cardconf/*.cfg` | 本文；`navv40-card.cfg` = 真机那张 616 B 卡（A/B 固件） |
 
-**未改**：`navv40` 及更早的所有目录、`repo/`、`_todo.json`、`CURRENT.md`、其他卡包、`verify_all.sh`、
-`port/gx9/check_card_cfg.py`（构建对它们做前后 sha256 复核，任一变化即拒绝发布）。
+| `port/gx9/check_card_cfg.py`（共享） | 卡策略上限 **512 → 1023 B**（按 lead 复核要求；只放宽、不收紧，其他卡包的卡不受影响），报错文案改成“载荷读缓冲 2048 B / navv41 超限会拒绝安装并打 cfgtrunc” |
+
+**未改**：`navv40` 及更早的所有目录、`repo/`、`_todo.json`、`CURRENT.md`、其他卡包、`verify_all.sh`
+（构建对它们做前后 sha256 复核，任一变化即拒绝发布）。

@@ -151,11 +151,23 @@ def tick(m, syms):
     H.call(m, syms, "nova_wd_tick")
 
 
+MSYMS = {}
+
+
 def tap(m, word=FN2):
+    """one Fn2 tap, as the OPERATOR makes it -- plus the one 10 ms watchdog tick that runs between the
+    tap and the first page on hardware.  navv42's two-phase open (defects B/C) paints the first frame
+    only after the plane is verified off, so a test that models the operator must let that tick run;
+    the alternative would be to assert that the page appears with the camera's focus box on it, which
+    is the defect.  The fix suite proves the ordering itself (test_navv42_fix.py O1..O5)."""
     T.write_key(m, word)
     m.wrapper()
     T.write_key(m, 0)
     m.wrapper()
+    if "nova_wd_tick" in MSYMS:
+        H.call(m, MSYMS, "nova_wd_tick")
+        m.clock += 10
+        m.wrapper()
 
 
 def press(m, word):
@@ -236,6 +248,7 @@ def main() -> int:
     a = ap.parse_args()
     blob = Path(a.bin).read_bytes()
     syms = H.load_syms(a.nm)
+    MSYMS.update(syms)
     dis = parse_disasm(Path(a.disasm))
     lutbin = (ROOT / "out" / "lut-jpeg-test" / "NOVALUT.BIN").read_bytes()
     ck(len(lutbin) == 2948, "the inverted NOVALUT.BIN test table is present", len(lutbin))
@@ -442,19 +455,29 @@ def main() -> int:
     T.write_key(mo, FN2)
     mo.wrapper()
     live(mo, syms)
-    ck(tok(mo, "awaystate") == "menu", "O2: the tap opened the menu (the film page)", tok(mo, "awaystate"))
+    # navv42 (defects B/C): THE TWO-PHASE OPEN.  The tap raises the request and paints NOTHING; the
+    # page appears on the exchange after the watchdog's pass, so the frame that draws it is already
+    # clean.  navv40 asserted "menu" right here -- i.e. it asserted the very frame that carried the
+    # camera's focus box.  The fix suite (test_navv42_fix.py O1..O5) measures the ordering itself.
+    ck(tok(mo, "awaystate") == "pass",
+       "O2: the tap queued the transition and painted NOTHING yet (two-phase open)",
+       tok(mo, "awaystate"))
     ck(hits["n"] == 0, "O2: the SWAP HOOK entered the visibility applier ZERO times", hits["n"])
     ck(osd0(mo) & 1, "O2: and the plane is still ON until the task runs", hex(osd0(mo)))
     T.write_key(mo, 0)
     for _ in range(3):
         mo.wrapper()
     ck(hits["n"] == 0, "O2: 4 exchanges later it still has not been entered", hits["n"])
-
-    h0 = hits["n"]
     tick(mo, syms)
     live(mo, syms)
-    ck(hits["n"] == h0 + 1, "O3: the watchdog drove exactly ONE builder/applier pass",
-       hits["n"] - h0)
+    mo.wrapper()
+    live(mo, syms)
+    ck(tok(mo, "awaystate") == "menu",
+       "O2: after the tick the page is up -- and the plane was already off before it was painted",
+       tok(mo, "awaystate"))
+
+    h0 = hits["n"]
+    ck(h0 == 1, "O3: the watchdog drove exactly ONE builder/applier pass (from the tick above)", h0)
     ck(osd0(mo) & 1 == 0, "O3: v[8] +0x1CC bit0 is 0 -- OSD plane A is off", hex(osd0(mo)))
     ck(osd1(mo) & 1 == 0, "O3: v[9] +0x20C bit0 is 0 too -- OSD plane B is off", hex(osd1(mo)))
     ck(O.block_word(mo, O.REG_UI) == ui0, "O3: the UI plane that scans OUR page did not move",
@@ -565,8 +588,14 @@ def main() -> int:
     ck(tok(x3, "awaystate") == "pass", "X3: the WATCHDOG closed the menu without one swap",
        tok(x3, "awaystate"))
     ck(tok(x3, "awaywdc") == "1", "X3: awaywdc=1", tok(x3, "awaywdc"))
-    ck(tok(x3, "osdon") == "0" and osd0(x3) & 1 == 1,
-       "X3: and the planes came back on the same tick", hex(osd0(x3)))
+    # navv42: the watchdog's own close DISARMS at once (a payload store, no firmware call) and queues
+    # the forcing pass; because the OSD block is the tick's FIRST statement, that pass runs on the
+    # NEXT tick -- so the planes are back one 10 ms tick later, and the camera's own next visibility
+    # pass would already have restored them from the disarm alone.
+    ck(tok(x3, "osdon") == "0", "X3: the watchdog's close cleared osdon at once", tok(x3, "osdon"))
+    tick(x3, syms)
+    live(x3, syms)
+    ck(osd0(x3) & 1 == 1, "X3: and the planes came back on the next tick (10 ms)", hex(osd0(x3)))
     x4 = oboot(blob, hw_cfg(AWAY=1, LUTHOOK=1, LUTSTR=4), {LUT_PATH: lutbin})
     tap(x4)
     live(x4, syms)
