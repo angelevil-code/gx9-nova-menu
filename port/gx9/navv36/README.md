@@ -1,11 +1,13 @@
 # navv36 — navv34（按键 / Fn2）+ navv35（LUT 签名 nonce）+ **修好"采样任务没建起来"**
 
 > 2026-12-12 · 交付目录 `port/gx9/navv36/` · 发布物 `out/GX9LDR_NAVV36.BIN`
+> （**272 976 B**，sha256 `8004795d62a5ebc15cd9439ce896cb06870f06f0ba82eae6bd74cb5423e72bc6`；
+> 两次独立链接 + 两次封装均逐字节相同）
 > 基线：**navv34**（`out/GX9LDR_NAVV34.BIN`，sha256 `ac918b7d…fa6320`）**整目录复制**；再把
 > **navv35 的五个 LUT 模块**（`lut_hook.c/.h`、`lut3d_lite.c/.h`、`lut_relay.S`）**原样并入**，
 > 并在 `navanav.c` 里做两件事：**nonce 武装**（navv35 F1/F3）与**看门狗兜底采样**（本版新增）。
 > navv2..navv35、`repo/`、`_todo.json`、`CURRENT.md`、`verify_all.sh`、其他卡包**一个字节都没改**
-> （构建对受保护树 + 37 个已发布 BIN 做前后 sha256 校验）。
+> （构建对受保护树 + 39 个已发布 BIN 做前后 sha256 校验）。
 > **真机未跑**：结论来自真固件字节（A）、已发布 navv34 BIN 的 unicorn 等价（A）、代码（A）；
 > 未证项见 §7 与 `reports/navv36-2026-12-12.md` §8。
 
@@ -20,7 +22,7 @@
 | 兜底怎么做？ | **不再问返回值，改成无条件采样 + 自己量活。**① **看门狗任务每个 tick 都采一次**（`if (kwwok && st.away && !st.released) away_kp_note(kww, AWAY_KP_SRC_WD);`），**不再**用 `!st.away_kptask` 门控 —— 那个任务是我们**已经证明在跑**的（它写 `a:\NAWAY…` 信标、做拔卡探测、做硬退兜底）；② AWAY=1 时看门狗 tick 从 **250 ms 降到 10 ms**（`EXIT_WD_TICK_MS_AWAY`），拔卡探测/宽限/信标各自仍有自己的节流，**唯一变化是键字被读得更勤**；AWAY=0 仍是 **250 ms**（这是 AWAY=0 逐字节等价的一部分）；③ **一个 tick 只读一次键字**（新读的那个字同时供硬退检查用，`kww = p_peek32(...)` 只出现一次）；④ 采样本身**只做** `p_peek32(cfg.keyaddr)` + 按下沿闩锁，**零文件 I/O、零像素、零合成、零 EGL、零释放**；⑤ 任务仍按 5 ms 建（`KEYPOLL=5`），但**两路共用一个电平**，所以一次按下**只有一个沿**、只出一个 tap；⑥ 新增 **`awayktcb=`（对 TCB 逐字段核对：`'THRD'` 魔术 / 函数入口 / 优先级）、`awayktlive=`（心跳是否在 250 ms 内出现）、`awayktask=`、`awaywdpoll=`、`awaywdfed=`**，下次上机就能一眼看出"任务真的在跑 / 是幽灵 id / 内核直接拒绝"。 |
 | navv35 的 nonce 进来了吗？ | **原样并入，逐字节**（`check_navv36.py` B/G 段：五个 LUT 模块与 `navv35/` 的 sha256 相同）。`entry()` 在 `lut3d_init()` 之前调 `lut3d_set_nonce(cfg.away ? 1u : 0u)`：AWAY=1 ⇒ 读两个 unit 的影子、把卡表 serial 的低 24 bit 换成**本趟 nonce**、撞影子就 `+1`，**强制首帧重传**；AWAY=0 ⇒ **不读影子、nonce=0、serial 与 navv34 完全相同**。 |
 | AWAY=0 还是 navv34 吗？ | **是，逐字节**（帧 / 整空间 store 审计 / 日志 / 固件补丁字 / 卡文件 / I/O 计数）。`test_navv36_equiv.py` 对**已发布 navv34 BIN** 跑 14 场景 **182 条**。新增的日志字段、boot beacon、LUT 真值字段**全部 AWAY 门控**，AWAY=0 一个字符都不多。 |
-| 断言多少条？ | 本版自有 **1044 条**：静态 **337** + AWAY=0 等价 **182** + AWAY **145** + Fn2 **41** + 采样器 **126** + **兜底 93（新增）** + LUT 开机 **80** + navv31↔navv36 对照 **40**；外加两张卡的自检（`mk_cards_navv36.py`）与父套件（`run_parents.sh`，navv19..navv26 原文件未改）。 |
+| 断言多少条？ | 本版自有 **1 048 条**：静态 **337** + AWAY=0 等价 **182** + AWAY **145** + Fn2 **41** + 采样器 **126** + **兜底 93（新增）** + LUT 开机 **84** + navv31↔navv36 对照 **40**；外加两张卡的自检（`mk_cards_navv36.py`）与父套件（`run_parents.sh`，navv19..navv26 原文件未改，**2 527 条**）。 |
 | 上机一句话？ | 插桌面 `GX9卡-navv36-反相`：**第一次开机**取景整幅反相、右上角一个 2×2 品红点；**点一下 Fn2 进菜单、再点回取景**（短按也抓得到，兜底那一路保证）、**按住 2 秒 → `Restored: OK` 并还原**；卡上 `NOVAHOLD.LOG` 看 `awaywdpoll/awayktcb/awayktlive` 三个字段就能判定采样到底走通了没有。 |
 
 ---
@@ -156,9 +158,9 @@ away_kp_task():                                   ├─ awayktlive = 心跳是�
 | `test_navv36_lutboot.py` | **80** | **门闸仿真**（真固件 `0x0403E87E` 的指令流）：修复前"影子=签名→不传"、修复后"签名不同→上传"（unit 0/1、比较器字段规则、影子命中 `+1`、连续开机、nonce 公式复算）；F3 真值/字段/LR/beacon；AWAY=0 不打 nonce/真值字段（等价性要求）；`t_install_ms=` |
 | `test_navv36_rootcause.py` | **40** | 已发布 navv31 与本 BIN 的对照：navv31 没有采样器字段、navv36 有；两者都每帧读键（否证"直通不轮询"） |
 | `mk_cards_navv36.py` | 两张卡自检 | 卡上 CFG、LUT 武装、F1/F3 字段、`AWAYDOT` 点、Fn2、长按、还原 |
-| `run_parents.sh` | ≈2 677 | navv19..navv26 的 15 个父套件，**原文件未改**跑在本 BIN 上 |
+| `run_parents.sh` | **2 527** | navv19..navv26 的 15 个父套件，**原文件未改**跑在本 BIN 上 |
 
-**合计本版自有 1044 条**（要求 ≥400）。
+**合计本版自有 1 048 条**（要求 ≥400）。
 
 ---
 
