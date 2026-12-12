@@ -136,8 +136,14 @@ void ps_init(u32 set, u32 restore, u32 pub, u32 style, u32 var, u32 real, u32 gu
     ps_log_rc = 0u;
     ps_log[0] = 0;
     ps_line_buf[0] = 0;
-    ps.orig_style = p_peek8(PS_EEP_STYLE);
-    ps.orig_var = p_peek8(PS_EEP_VAR);
+    /* PSTYLE_SET=0 and PSTYLE_RESTORE=0: do not even READ the block.  A navv27 flight that never
+     * asked for the Photo Style control makes the same firmware accesses as navv26. */
+    ps.orig_style = 0u;
+    ps.orig_var = 0u;
+    if (ps.set_req || ps.rest_req) {
+        ps.orig_style = p_peek8(PS_EEP_STYLE);
+        ps.orig_var = p_peek8(PS_EEP_VAR);
+    }
     ps.req_style = ps.orig_style;
     ps.req_var = ps.orig_var;
     if (style < PS_CODES) ps.req_style = ps_codes[style];

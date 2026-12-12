@@ -17,7 +17,10 @@
 
 _nova_tools=$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)
 export NOVA_TOOLS="$_nova_tools"
-export NOVA_LLVM="$_nova_tools/llvm"
+# NOVA_LLVM 可外部覆盖：仓库不发布 736 MB 的 llvm-mingw，干净克隆请自己装一份
+# （clang + ld.lld + llvm-objcopy，需 ARM 后端），并 export NOVA_LLVM=/path/to/llvm
+if [ -z "${NOVA_LLVM:-}" ]; then NOVA_LLVM="$_nova_tools/llvm"; fi
+export NOVA_LLVM
 
 case ":$PATH:" in
   *":$NOVA_LLVM/bin:"*) ;;

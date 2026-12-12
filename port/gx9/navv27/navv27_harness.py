@@ -1,29 +1,36 @@
 #!/usr/bin/env python3
-"""navv26_harness.py -- the ONE unicorn machine every navv26 suite boots.
+"""navv27_harness.py -- the ONE unicorn machine every navv27 suite boots.
 
-It is navv23_harness.GuardMachine (navv19_harness.GateMachine + the submit guard's REAL-dispatcher
-switch, its GXRM planting and its fault injectors) plus the three things navv26's merged flight
-needs and none of the parents' machines had together:
+It is navv26_harness.Machine (navv23's GuardMachine + acre_tsk + the LUT slots + the UI transport
+stubs) plus the two things the Photo Style control needs and no parent machine had:
 
-  acre_tsk mock (0x03FC2820)      navv22's card-gone watchdog creates a kernel task in entry();
-                                  unicorn has no kernel, so the call is answered here (T_CTSK is
-                                  recorded verbatim, a fake id is returned).  acre_ret=-1 is the
-                                  "the kernel refused" case (the log then says wd=0).
-  0x07380000 mapped               the two 3D-LUT image slots (navv13..navv21's hook writes the
-                                  sections; navv23/25's machine never needed them mapped because
-                                  the guard's rows live in 0x0613xxxx).
-  msg_send / msg_recv stubs       navv12's UI task transport (0x0421ACF4 / 0x0421AE16): UIHOOK=1
-                                  flights call them from the relay.
+  plant_guard_ram=True by default
+      0x03EAF000 is the EEP copy of the 664 B settings block.  In the firmware FILE that address
+      is zero-filled .bss; on the camera it holds the live block.  Every navv27 verdict is about
+      that block, so the default machine plants the whole GXRM dump (which is exactly what
+      navv23's plant_guard_ram option already did for the guard suites).
 
-Nothing else is added: the guard's injectors (poison / poison_bulk / ctr_write / sabotage) and the
-REAL dispatcher switch come straight from navv23_harness, so a navv26 test is written exactly like a
-navv23/navv25 one.
+  the publisher mock at 0x0401E03E
+      The REAL publisher cannot be used for the behavioural suites: in unicorn it enters the
+      firmware's ARM-mode IRQ lock/restore helpers, reads the hardware register 0x10000000 and
+      finally jumps through RAM-resident state the dump does not carry -- see
+      test_navv27_set.py "P" and reports/navv27-2026-12-12.md 3.  The mock is a faithful model of
+      the CONTRACT the payload relies on:
+          RAM  [0x0613B518..+0x664) = EEP [0x03EAF000..+0x664)   (the publisher's first memcpy)
+          RAM  +2/+3 = EEP +2/+3,  mirror+0x47C/+0x47D = EEP +2/+3
+      and it can be made to violate exactly one clause, which is how the guard is falsified:
+          pub_eff=0xNN      write a WRONG style to mirror+0x47C (the "eff not in sync" case)
+          pub_skip_mir=1    do not touch mirror+0x47C/D at all
+          pub_eep=(off,val) corrupt one EEP byte the payload never wrote (out-of-mask case)
+          pub_ram=(off,val) corrupt one RAM byte after the copy (out-of-mask case)
+          pub_no_copy=1     skip the EEP->RAM memcpy (the RAM mask must notice)
+          pub_calls         the list of (style, variant) pairs the mock was asked to publish
+      pub_mock=False turns the hook off, so the real 0x0401E03E runs (the UNPROVEN test).
 
-usage: imported by test_navv26_*.py / mk_cards_navv26.py / run_inherited.py
+usage: imported by test_navv27_*.py / mk_cards_navv27.py
 """
 from __future__ import annotations
 
-import re
 import struct
 import sys
 from pathlib import Path
@@ -31,77 +38,87 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.dont_write_bytecode = True
-for _p in ("navv26", "navv23", "navv22", "navv19", "novanav"):
-    _d = HERE if _p == "navv26" else HERE.parent / _p
+for _p in ("navv27", "navv26", "navv23", "navv22", "navv19", "novanav"):
+    _d = HERE if _p == "navv27" else HERE.parent / _p
     if str(_d) not in sys.path:
         sys.path.insert(0, str(_d))
 
-import navv23_harness as G                                 # noqa: E402
+import navv26_harness as G                                 # noqa: E402
+import navv23_harness as G23                               # noqa: E402
 import navv19_harness as N                                 # noqa: E402
 import test_novanav_keys as T                              # noqa: E402
-from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_LR, UC_ARM_REG_PC,   # noqa: E402
-                               UC_ARM_REG_SP)
+from unicorn import UC_HOOK_CODE                           # noqa: E402
+from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0)  # noqa: E402
 
 H = T.H
-ACRE_TSK = 0x03FC2820           # gx9.h / repo/developer/src/fw.c:609
-MSG_SEND = 0x0421ACF4
-MSG_RECV = 0x0421AE16
-LUT_IMG_BASE = 0x07380000       # both 3D-LUT image slots (LUT_IMG0_BASE/LUT_IMG1_BASE live here)
-LUT_IMG_LEN = 0x00040000
 
-# the payload's own windows, repeated here so a test can judge what the flight touched
-PAYLOAD_WIN = N.PAYLOAD_WIN
+# the measure points (reports/ps-u1-2026-12-12.md 2.1/2.2) -- repeated here so a test judges the
+# bytes the payload wrote instead of trusting the payload's own constants
+PS_EEP, PS_EEP_LEN = 0x03EAF000, 0x664
+PS_RAM, PS_RAM_LEN = 0x0613B518, 0x664
+PS_MIR = 0x06137C90
+PS_EFF = (PS_MIR + 0x47C, PS_MIR + 0x47D)
+PS_CTR, PS_CTR_LEN = 0x03E9F100, 0x20
+PUB = 0x0401E03E
+PS_ORIG = b"a:\\NAVPS27.ORIG"
+PS_LOG = b"a:\\NAVPS27.LOG"
 
 
 class Machine(G.GuardMachine):
-    """navv23's guard machine + acre_tsk + the LUT slots + the UI transport stubs."""
+    """navv26's machine + the GXRM EEP block by default + the publisher mock/contract."""
 
-    def __init__(self, payload, cfg, acre_ret=7, lut_slots=True, ui_task=True, **kw):
-        self.acre_ret = acre_ret
-        self.acre = []
+    def __init__(self, payload, cfg, pub_mock=True, pub_eff=None, pub_skip_mir=False,
+                 pub_eep=None, pub_ram=None, pub_no_copy=False, **kw):
+        self.pub_mock = bool(pub_mock)
+        self.pub_eff = pub_eff
+        self.pub_skip_mir = bool(pub_skip_mir)
+        self.pub_eep = pub_eep
+        self.pub_ram = pub_ram
+        self.pub_no_copy = bool(pub_no_copy)
+        self.pub_calls = []
+        self.pub_stub_hits = 0
+        kw.setdefault("plant_guard_ram", True)
         super().__init__(payload, cfg, **kw)
-        uc = self.uc
-        if lut_slots:
-            try:
-                uc.mem_map(LUT_IMG_BASE, LUT_IMG_LEN)
-                uc.mem_write(LUT_IMG_BASE, bytes(LUT_IMG_LEN))
-            except Exception:                                  # noqa: BLE001 -- already mapped
-                pass
-        if ui_task:
-            from unicorn import UC_HOOK_CODE
-            uc.hook_add(UC_HOOK_CODE, self._ret0, begin=MSG_SEND, end=MSG_SEND)
-            uc.hook_add(UC_HOOK_CODE, self._retm1, begin=MSG_RECV, end=MSG_RECV)
+        if self.pub_mock:
+            self.uc.hook_add(UC_HOOK_CODE, self._on_pub, begin=PUB, end=PUB + 3)
 
-    # ---- the kernel task-create call ---------------------------------------------------------
-    def _on_code(self, uc, address, size, user):
-        if (address & ~1) == ACRE_TSK:
-            pk = uc.reg_read(UC_ARM_REG_R0)
-            try:
-                words = struct.unpack("<6I", bytes(uc.mem_read(pk, 24)))
-            except Exception:                                  # noqa: BLE001
-                words = ()
-            self.acre.append({"pk": pk, "words": words})
-            uc.reg_write(UC_ARM_REG_R0, self.acre_ret & 0xFFFFFFFF)
-            uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
-            return
-        return super()._on_code(uc, address, size, user)
-
-    def _ret0(self, uc, address, size, user):
+    # ---- the publisher contract -----------------------------------------------------------------
+    def _on_pub(self, uc, address, size, user):
+        self.pub_stub_hits += 1
+        eep = bytes(uc.mem_read(PS_EEP, PS_EEP_LEN))
+        style, var = eep[2], eep[3]
+        self.pub_calls.append((style, var))
+        if not self.pub_no_copy:
+            uc.mem_write(PS_RAM, eep)
+        uc.mem_write(PS_RAM + 2, bytes([style, var]))
+        if not self.pub_skip_mir:
+            eff_style = style if self.pub_eff is None else (self.pub_eff & 0xFF)
+            uc.mem_write(PS_MIR + 0x47C, bytes([eff_style, var]))
+        if self.pub_eep is not None:
+            off, val = self.pub_eep
+            uc.mem_write(PS_EEP + off, bytes([val & 0xFF]))
+        if self.pub_ram is not None:
+            off, val = self.pub_ram
+            uc.mem_write(PS_RAM + off, bytes([val & 0xFF]))
         uc.reg_write(UC_ARM_REG_R0, 0)
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 
-    def _retm1(self, uc, address, size, user):
-        uc.reg_write(UC_ARM_REG_R0, 0xFFFFFFFF)
-        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+    # ---- inspection -----------------------------------------------------------------------------
+    def eep_word(self):
+        return bytes(self.uc.mem_read(PS_EEP + 2, 2))
+
+    def ram_word(self):
+        return bytes(self.uc.mem_read(PS_RAM + 2, 2))
+
+    def eff_word(self):
+        return bytes(self.uc.mem_read(PS_EFF[0], 2))
 
 
-def boot(payload, cfg, files=None, acre_ret=7, audit=False, **kw) -> Machine:
+def boot(payload, cfg, files=None, pub_mock=True, **kw) -> Machine:
     """one flight: build the machine, plant the card files, idle the key word, run entry()."""
-    m = Machine(payload, cfg, acre_ret=acre_ret, **kw)
+    m = Machine(payload, cfg, pub_mock=pub_mock, **kw)
     for path, data in (files or {}).items():
         m.files[path] = bytearray(data)
-    if audit:
-        m.start_audit()
     T.write_key(m, 0)
     m.entry()
     if m.error:
@@ -109,83 +126,46 @@ def boot(payload, cfg, files=None, acre_ret=7, audit=False, **kw) -> Machine:
     return m
 
 
-def load_syms(nm_path) -> dict:
-    out = {}
-    for line in Path(nm_path).read_text(encoding="utf-8", errors="replace").splitlines():
-        parts = line.split()
-        if len(parts) == 3 and parts[1] in "TtBbDdRr":
-            out[parts[2]] = int(parts[0], 16)
-    return out
-
-
-def call(m, syms, name, *args):
-    """call a payload function (statics included) and return r0."""
-    uc = m.uc
-    uc.reg_write(UC_ARM_REG_SP, H.STACK_TOP)
-    uc.reg_write(UC_ARM_REG_LR, H.STOP_ADDR | 1)
-    for i, a in enumerate(list(args)[:4]):
-        uc.reg_write(UC_ARM_REG_R0 + i, a & 0xFFFFFFFF)
-    try:
-        uc.emu_start(syms[name] | 1, H.STOP_ADDR, count=40_000_000)
-    except Exception as exc:                                   # noqa: BLE001
-        m.error = "%s: %s" % (type(exc).__name__, exc)
-    return uc.reg_read(UC_ARM_REG_R0)
+def step(m, n=1, word=0):
+    """run n suppressed exchanges without a new key edge (the frame count advances)."""
+    T.write_key(m, word)
+    for _ in range(n):
+        if m.error:
+            raise SystemExit("flight faulted: %s" % m.error)
+        m.wrapper()
+    return m
 
 
 def press(m, word):
     T.write_key(m, word)
     m.wrapper()
-
-
-def release_key(m):
     T.write_key(m, 0)
     m.wrapper()
+    return m
 
 
 def tok(m, key):
     return N.logtok(m.logtext(), key)
 
 
-SITE_LINE = re.compile(r"site=([0-9A-Fa-f]{8}):([0-9A-Fa-f]{8})/([0-9A-Fa-f]{8})$")
+def line_with(m, prefix):
+    for ln in m.logtext().replace("\r", "").splitlines():
+        if ln.strip().startswith(prefix):
+            return ln.strip()
+    return ""
 
 
-def site_report(m):
-    out = {}
-    for ln in m.logtext().splitlines():
-        mm = SITE_LINE.match(ln.strip())
-        if mm:
-            out[int(mm.group(1), 16)] = (int(mm.group(2), 16), int(mm.group(3), 16))
-    return out
+def orig_file(m):
+    return bytes(m.files.get(PS_ORIG, b""))
 
 
-def diff_px(a, b):
-    n = 0
-    for i in range(0, min(len(a), len(b)), 4):
-        if a[i:i + 4] != b[i:i + 4]:
-            n += 1
-    return n
+def ps_log(m):
+    return bytes(m.files.get(PS_LOG, b""))
 
 
-# the site constants a release test needs, straight from the parent harnesses
-FUNNEL = N.FUNNEL
-FUNNEL_ORIG = N.FUNNEL_ORIG
-MUTE2_SITE = N.MUTE2_SITE
-UI_SITE = N.UI_SITE
-OSDOFF_SITE = N.OSDOFF_SITE
-LUT_SITE = N.LUT_SITE
-STUB_SLOT = N.STUB_SLOT
+load_syms = G.load_syms
+call = G.call
+cfgtxt = T.cfgtxt
+keyed_cfg = T.keyed_cfg
 LOG_PATH = N.LOG_PATH
 CFG_PATH = b"a:\\NOVAHOLD.CFG"
-
-keyed_cfg = T.keyed_cfg
-cfgtxt = T.cfgtxt
-
-if __name__ == "__main__":                                     # a smoke test, not a suite
-    import argparse
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--bin", required=True)
-    a = ap.parse_args()
-    m = boot(Path(a.bin).read_bytes(), keyed_cfg(FRAMES=20, HOLD=0, PROBE=0, REAL=0,
-                                                 P9REAL=0, P23L1=0, FUSE=0, SAFE=0, IDGATE=0))
-    print("verdict", tok(m, "verdict"), "acre", len(m.acre))
-    print(m.logtext().splitlines()[0][:110])
