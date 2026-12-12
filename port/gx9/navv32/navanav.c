@@ -673,6 +673,15 @@ typedef struct {
      * navv21's rule (NOVAUI.CFG, default 4) and a LUTHOOK=0 card touches nothing at all. */
     u32 lutstr;
     u32 lutstr_set;
+    /* navv32: LUTSLOT=0..7 picks which LUT file this flight opens; LUTNAME0..LUTNAME7 rename the
+     * eight slots (8.3, from a:\NOVAHOLD.CFG).  lutslot_set/lutname_set say the card SPELLED a key,
+     * so a card that says neither keeps navv28's exact path (fixed a:\NOVALUT.BIN, header serial, no
+     * extra log field, no fallback).  An unusable LUTNAME is ignored (the slot keeps its default).
+     * The defaults are the module's: slot 0 NOVALUT.BIN, slots 1..7 NOVALU0..NOVALU6.BIN. */
+    u32 lutslot;
+    u32 lutslot_set;
+    u32 lutname_set;
+    char lutname[8][12];
     /* navv17: FUSE is RETIRED (reports/navv17-decision.md).  The key is still parsed so an old
      * navv15/navv16 card does not look unknown, but 0 is the default and 1 only adds
      * "fuse=retired" to the log: this payload never opens, reads, writes or removes a fuse file.
@@ -1293,13 +1302,26 @@ static int v21_lut_live(void)
 }
 
 /* navv21: the Looks page must show the rung the engine is USING (it may come from the card), not
- * whatever index the page happened to be seeded with.  Called when the page is entered and after a
- * page flip; ui_value_set() addresses the page that is live, so it cannot be done at boot. */
+ * whatever index the page happened to be seeded with.  navv32: same for the slot row.  Called when
+ * the page is entered and after a page flip; ui_value_set() addresses the page that is live, so it
+ * cannot be done at boot. */
 static void v21_looks_sync(void)
 {
     if (ui_page_index() != V13_LOOKS_PAGE) return;
-    if (ui_row_count() < 3) return;
+    if (ui_row_count() < 4) return;
+    /* navv32: a MULTI-LUT card also shows the engine's real On/Card state.  An AWAY card arms the
+     * LUT directly at install (lut3d_menu_apply(1,1)) without going through these two rows, so on a
+     * slot card the page would otherwise claim "OFF / Identity" while the picture is graded.  The
+     * sync is gated on the slot: a card that spells no LUTSLOT/LUTNAME keeps navv28's exact screen
+     * (and navv28's byte for byte comparison). */
+    if (lut3d_slot_cfg()) {
+        u32 lon, lsel;
+        lut3d_menu_state(&lon, &lsel);
+        (void)ui_value_set(0, (int)lon);
+        (void)ui_value_set(1, (int)lsel);
+    }
     (void)ui_value_set(2, (int)lut3d_strength());
+    (void)ui_value_set(3, (int)lut3d_slot());
 }
 
 /* navv21: the strength row's confirm.  Returns 1 = the row keeps the new value. */
@@ -1335,12 +1357,49 @@ static int v21_looks_strength(void)
     return 1;
 }
 
+/* navv32: the "LUT slot" row's confirm.  This is the whole multi-LUT feature in the menu: reload the
+ * chosen file, rebuild the strength rung on top of it, then publish it through the EXISTING apply
+ * path -- no reboot, no new hook, no new firmware address.  The order matters: the file is read and
+ * validated BEFORE a section byte is written, so a missing/invalid file costs nothing and the
+ * previous look stays on screen (the row is put back and a toast says why).  A fallback to
+ * a:\NOVALUT.BIN is a SUCCESS (the operator still gets a LUT) and only says so. */
+static int v32_looks_slot(void)
+{
+    u32 slot = (u32)ui_value_get(3);
+    u32 rc;
+    if (!v21_lut_live()) {
+        /* LUTHOOK=0 cannot keep a table applied; LUTPROBE=1 must not write one.  Say which. */
+        nav_toast_show(cfg.lutprobe ? "Probe: display only" : "Preview only");
+        return 1;
+    }
+    rc = lut3d_slot_set(slot);
+    if (rc != LUT_OK) {
+        ui_value_set(3, (int)lut3d_slot());          /* the slot in force did not change */
+        nav_toast_show(rc == LUT_WHY_SLOTNUM ? "Bad slot" : "No LUT file");
+        return 0;
+    }
+    /* immediate effect: the table the section must carry now.  The engine's own On/Card state is
+     * the authority (an AWAY card arms it directly), and with the LUT OFF there is no picture to
+     * update -- switching a slot must not switch the LUT on. */
+    {
+        u32 lon, lsel;
+        lut3d_menu_state(&lon, &lsel);
+        if (lon) {
+            rc = lut3d_menu_apply(lon, lsel);
+            if (rc != LUT_OK) { nav_toast_show("LUT not applied"); return 0; }
+        }
+    }
+    if (lut3d_slot_fallback()) nav_toast_show("Missing slot: NOVALUT");
+    return 1;
+}
+
 static int v13_looks_commit(int r)
 {
     int on, sel;
     u32 rc;
-    if (r < 0 || r > 2) return 1;
+    if (r < 0 || r > 3) return 1;
     if (r == 2) return v21_looks_strength();
+    if (r == 3) return v32_looks_slot();
     on = ui_value_get(0);
     sel = ui_value_get(1);
     rc = lut3d_menu_apply((u32)on, (u32)sel);
@@ -2748,6 +2807,16 @@ static void log_emit(u32 mode)
         sb_s(&s, " lutstrset="); sb_d(&s, lut3d_strength_sets());
         sb_s(&s, " lutcfgw="); sb_d(&s, lut_cfg_stats[2]);
         sb_s(&s, " lutlive="); sb_d(&s, (u32)v21_lut_live());
+        /* navv32: the multi-LUT fields.  Printed ONLY when the card configured a slot (or the menu
+         * switched one), so a card that spells neither LUTSLOT nor LUTNAME keeps navv28's exact log
+         * line -- that is the byte-equivalence test, not a promise.  lutfile= is the file ACTUALLY
+         * loaded: after a fallback it is NOVALUT.BIN while lutslot= stays the slot that was asked
+         * for. */
+        if (lut3d_slot_cfg()) {
+            sb_s(&s, " lutslot="); sb_d(&s, lut3d_slot());
+            sb_s(&s, " lutfile="); sb_s(&s, lut3d_slot_file());
+            sb_s(&s, " lutfallback="); sb_d(&s, lut3d_slot_fallback());
+        }
         if (cfg.lutprobe) {
             u32 li, ln = lut3d_lr_count();
             sb_s(&s, " lutlrn="); sb_d(&s, ln);
@@ -3200,6 +3269,14 @@ static void cfg_default(void)
      * was spelled; with LUTSTR absent the rung is navv21's (a:\NOVAUI.CFG, default 100%). */
     cfg.lutstr = 0u;
     cfg.lutstr_set = 0u;
+    /* navv32: no LUTSLOT and no LUTNAME = a navv28 card; slot 0 is the default either way. */
+    cfg.lutslot = 0u;
+    cfg.lutslot_set = 0u;
+    cfg.lutname_set = 0u;
+    {
+        u32 i;
+        for (i = 0; i < 8u; i++) cfg.lutname[i][0] = 0;
+    }
     /* navv17: FUSE is RETIRED and defaults to 0.  SAFE and IDGATE stay ON: both are pure reads
      * that cannot create the state they test, so a card that spells nothing still gets them. */
     cfg.fuse = 0u;
@@ -3230,6 +3307,39 @@ static u32 cfg_num(const char *buf, u32 i, u32 k, u32 lo, u32 hi, u32 *out)
     v = parse_u32(buf, j, &ok);
     if (!ok || v < lo || v > hi) return 0;
     *out = v;
+    return 1;
+}
+
+/* navv32: LUTNAME<n>=<8.3 name>.  `k` is the offset of the '=' (the key already consumed the digit).
+ * Accepts A-Z/a-z/0-9/_/- with 1..8 base chars, one '.', 1..3 extension chars; upper-cases into
+ * `out` (12 B).  Anything else returns 0 and the caller ignores the line -- the payload never
+ * builds a card path out of a name it has not validated. */
+static u32 cfg_name(const char *buf, u32 i, u32 k, char out[12])
+{
+    u32 j = i + k, n = 0, base = 0, ext = 0, dot = 0;
+    char c;
+    while (buf[j] == ' ') j++;
+    if (buf[j] == '=') j++;
+    while (buf[j] == ' ') j++;
+    for (;; j++) {
+        c = buf[j];
+        if (c == 0 || c == ' ' || c == '\t' || c == '\r' || c == '\n') break;
+        if (c == '.') {
+            if (dot) return 0;
+            dot = 1u;
+        } else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                   (c >= '0' && c <= '9') || c == '_' || c == '-') {
+            if (!dot) { if (++base > 8u) return 0; }
+            else      { if (++ext  > 3u) return 0; }
+            c = (c >= 'a' && c <= 'z') ? (char)(c - 32) : c;
+        } else {
+            return 0;
+        }
+        if (n + 1u >= 12u) return 0;
+        out[n++] = c;
+    }
+    if (base < 1u || !dot || ext < 1u) return 0;
+    out[n] = 0;
     return 1;
 }
 
@@ -3345,6 +3455,17 @@ static int cfg_parse(int n)
             if (cfg_num(cfgbuf, i, k, 0u, 1u, &cfg.luthook)) { cfg.keys++; got = 1; }
         } else if ((k = key_match(cfgbuf, i, "LUTSTR")) != 0) {
             if (cfg_num(cfgbuf, i, k, 0u, 4u, &cfg.lutstr)) { cfg.keys++; got = 1; cfg.lutstr_set = 1u; }
+        } else if ((k = key_match(cfgbuf, i, "LUTSLOT")) != 0) {
+            if (cfg_num(cfgbuf, i, k, 0u, 7u, &cfg.lutslot)) {
+                cfg.keys++; got = 1; cfg.lutslot_set = 1u;
+            }
+        } else if ((k = key_match(cfgbuf, i, "LUTNAME")) != 0) {
+            /* LUTNAME0..LUTNAME7: one digit, then the 8.3 name.  A bad name is ignored on purpose
+             * (fail closed: the slot keeps its default), so the rest of the card still works. */
+            u32 d = (u32)((u8)cfgbuf[i + k]) - (u32)'0';
+            if (d < 8u && cfg_name(cfgbuf, i, k + 1u, cfg.lutname[d])) {
+                cfg.keys++; got = 1; cfg.lutname_set = 1u;
+            }
         } else if ((k = key_match(cfgbuf, i, "AWAYKEY")) != 0) {
             /* navv28: the Fn2 toggle mask.  0 = derive it from the key masks (key_back without the
              * AF/AE bit); the range equals the other masks' so a card can spell any word.  AWAYKEY
@@ -3537,6 +3658,16 @@ int entry(u32 status)
     /* navv21: the strength row is a real control only when the engine may write the section. */
     nav_page_set_lut_live(v21_lut_live());
     if (cfg.lutprobe || cfg.luthook) {
+        /* navv32: the eight slot names and the slot to open are given to the module BEFORE it reads
+         * anything, so the boot file is the one the card names (and the fallback is a boot decision,
+         * not a menu one).  A card that spells neither key takes navv28's path inside the module. */
+        if (cfg.lutname_set) {
+            u32 ls;
+            for (ls = 0; ls < 8u; ls++)
+                if (cfg.lutname[ls][0]) lut3d_slot_name(ls, cfg.lutname[ls]);
+        }
+        if (cfg.lutslot_set || cfg.lutname_set)
+            lut3d_slot_config(cfg.lutslot_set ? cfg.lutslot : 0u);
         lut3d_init();
         /* navv26: the card's LUTSTR wins over a:\\NOVAUI.CFG (the operator's stored rung) because
          * a bench card states the table it wants; absent the key nothing is overridden. */
@@ -3757,6 +3888,10 @@ int entry(u32 status)
         if (cfg.away && !cfg.lutprobe && st.lutinst && lut3d_card_ok()) {
             st.away_lutw = lut3d_menu_apply(1u, 1u);
             st.away_lut = (st.away_lutw == LUT_OK) ? 1u : 0u;
+            /* navv32: a slot card's Looks page must show the armed state from the moment the menu
+             * opens (the composition happens on the tap), so the rows are latched here -- after the
+             * arm and before anything is drawn.  Gated on the slot for navv28 equivalence. */
+            if (lut3d_slot_cfg()) v21_looks_sync();
         }
     }
 

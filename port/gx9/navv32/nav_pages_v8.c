@@ -341,16 +341,23 @@ static const char *const V_LUT_SEL[] = { "Identity", "Card file" };
 /* navv21: FIVE rungs, ascending, because the row is now a real control (README says why the
  * upstream 0..100 continuous parameter was cut down to these five). */
 static const char *const V_LUT_STR[] = { "0%", "25%", "50%", "75%", "100%" };
+/* navv32: the eight LUT slots.  The value is the slot NUMBER (the same number the CFG key and the
+ * log use), spelled "Slot n" so the preview card cannot be mistaken for a strength percentage. */
+static const char *const V_LUT_SLOT[] = { "Slot 0", "Slot 1", "Slot 2", "Slot 3",
+                                          "Slot 4", "Slot 5", "Slot 6", "Slot 7" };
 /* navv21: 1 = the strength row has a real effect (LUTHOOK=1 and LUTPROBE=0).  navanav latches it
  * from the card config before the page is built; the default (0) keeps the row a preview, which is
- * the safe answer for a build that never calls the setter. */
+ * the safe answer for a build that never calls the setter.  navv32 reuses the same latch for the
+ * slot row: with no engine there is nothing a switch could change on screen. */
 static int g_lut_str_live;
 
-/* page 6: Looks -- navv13 replaces navv6's seven display-only rows with the real LUT controls. */
+/* page 6: Looks -- navv13 replaces navv6's seven display-only rows with the real LUT controls;
+ * navv32 appends the multi-LUT slot row. */
 static const nav_row R_LOOKS[] = {
     { "LUT On/Off",   0, NA(V_LUT_ONOFF), 0, V_LUT_ONOFF },
     { "LUT select",   0, NA(V_LUT_SEL),   0, V_LUT_SEL },
     { "LUT strength", HELP_PREVIEW, NA(V_LUT_STR), 4, V_LUT_STR },   /* navv21: real when live */
+    { "LUT slot",     0, NA(V_LUT_SLOT), 0, V_LUT_SLOT },            /* navv32 */
 };
 
 /* page 7: the camera's Custom > Operation sub-tab (natmenu_table.inc:749, rows 83..89).  Five of
@@ -410,7 +417,7 @@ static const nav_page_t PAGES[] = {
 /* same order as PAGES[]; test_nav_pages.c checks that rows match */
 static const nav_page_info INFO[] = {
     { "Interface", 4 }, { "Image Quality", 6 }, { "Exposure", 5 }, { "Focus", 6 },
-    { "Video", 8 }, { "Overlays", 3 }, { "Looks", 3 }, { "Operation", 5 }, { "Audio", 3 },
+    { "Video", 8 }, { "Overlays", 3 }, { "Looks", 4 }, { "Operation", 5 }, { "Audio", 3 },
 };
 
 #define NPAGES ((int)(sizeof PAGES / sizeof PAGES[0]))
@@ -490,8 +497,9 @@ int nav_page_row_preview(int page, int row)
     /* navv13: the Looks page is mixed -- LUT On/Off and LUT select are real, LUT strength was the
      * one preview row.  navv21 makes row 2 real too, but ONLY when the engine may write the section
      * (LUTHOOK=1 and LUTPROBE=0): LUTHOOK=0 cannot keep a table applied and LUTPROBE=1 must not
-     * write one, so both keep the " *".  One exception, in one place. */
-    if (page == 6) return (row == 2) ? (g_lut_str_live ? 0 : 1) : 0;
+     * write one, so both keep the " *".  One exception, in one place.  navv32's slot row is judged
+     * by the same fact: without an engine a slot switch changes no pixel. */
+    if (page == 6) return (row == 2 || row == 3) ? (g_lut_str_live ? 0 : 1) : 0;
     return pg->preview;
 }
 

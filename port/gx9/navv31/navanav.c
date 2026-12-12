@@ -306,15 +306,34 @@ static void (* const dc_clean_inv)(void *, u32) = (void (*)(void *, u32))FW_DCAC
  *     questions this delivery exists to answer on hardware.
  *
  * THE MENU.  A pass-through card must still be able to show its menu.  Fn2 (AWAYKEY) is a TAP
- * TOGGLE, handled by a small state machine that reads the same key word the menu always read:
- *   pass --tap--> menu : ONE record read + ONE composition; from then on the flight is navv26's
- *                        (suppress + freeze + our page).
- *   menu --tap--> pass : nothing but a state latch; the next exchange is let through and the
- *                        camera paints again.
- *   either state, key held >= EXIT_HARD_MS : EXIT_HARD, i.e. the ONE release path.  A tap and a
- *                        hold are therefore never ambiguous: the action happens on RELEASE.
- * The toggle is a state change, not per-frame work: no site is rewritten on a switch, and the
- * counters (awaysw=/awayent=/awayex=) say how many switches happened.
+ * TOGGLE handled by a small state machine that reads the same key word the menu always read.
+ *
+ * NAVV31 -- WHY THE TAP HAD TO BE REBUILT.  navv28 decided the toggle on the RELEASE sample: the
+ * menu entry needed TWO samples (one with the toggle bit set, one with it clear) and nothing at all
+ * happened on the press.  On the card that made Fn2 look dead, for two independent reasons, both
+ * reproduced against the RELEASED navv28 BIN by test_navv31_rootcause.py:
+ *   1. the composition that IS the menu entry called the INSTALL-TIME pixel heuristic
+ *      (front_looks_like_pixels(), written for pix_guard() to refuse a blank scan-out before the
+ *      first paint).  In pass-through the buffer the panel scans is the camera's LIVE FRAME and the
+ *      heuristic can refuse it -> away_try_menu() returned 0 -> the tap was swallowed without a
+ *      trace.  It is now MEASURED (awaypix=) and never obeyed: rec_load() already validated the
+ *      pointer pair, and the operator asked for the screen with a key press.
+ *   2. the action needed the RELEASE sample, so a tap whose release sample was missed did nothing,
+ *      and if the press was seen while the release was missed, away_hold stayed latched and the
+ *      NEXT press was read as a 2 s hold -- navv28's first-version bug (release on the tap).
+ * The detector is therefore built on the PRESS EDGE and on the MASKED BIT:
+ *   pass --press-->  menu : one record read + the composition (BOTH scan-out buffers, AWAYBOTH=1)
+ *   menu --press-->  pass : a state latch; the next exchange is let through and the camera paints
+ *   either state, bit held >= EXIT_HARD_MS : EXIT_HARD, the ONE release path, with navv22's
+ *                          "Restored: OK" notice (the pass state takes the screen for it first)
+ * The bit is judged as a BIT (kw & away_key), never as a whole-word compare; the release only
+ * re-arms the detector, so no release sample is needed to switch.  AWAYDB= adds samples to the
+ * debounce on cards whose key word bounces (default 0: the first sample decides, because a press
+ * that must be seen twice is exactly the fragility being removed).  A tap is a state change, not
+ * per-frame work: no site is rewritten on a switch.
+ * In PASS the summary is now rewritten every LOG_PERIOD_FRAMES exchanges (AWAYLOG=1) and every
+ * state change leaves a one-line a:\\NAVAWAY.LOG beacon -- navv28 wrote nothing here, which is why
+ * "Fn2 did nothing" and "the hook never ran" produced the same when=install card.
  *
  * WHAT DOES NOT CHANGE.  With AWAY=0 (the default) not one branch below is taken: the log, the
  * framebuffer, the firmware patch words, the CPU stores and the card files are navv26's, and
@@ -325,10 +344,20 @@ static void (* const dc_clean_inv)(void *, u32) = (void (*)(void *, u32))FW_DCAC
  * seconds.
  * ========================================================================= */
 #define AWAY_ACT_NONE      0u
-#define AWAY_ACT_MENU_ON   1u
-#define AWAY_ACT_MENU_OFF  2u
-#define AWAY_ACT_EXIT      3u
+#define AWAY_ACT_TAP       1u      /* navv31: a confirmed PRESS edge -- the menu toggles      */
+#define AWAY_ACT_EXIT      3u      /* navv31: the press reached EXIT_HARD_MS -- the release  */
 #define AWAY_DOT_WORD      0xFF00FFFFu   /* magenta, opaque: OSD word 0xRRGGBBAA, alpha low byte */
+
+/* navv31: how many EXTRA agreeing samples a level needs before the detector believes it.  0 -- the
+ * default -- means the FIRST sample decides: a press must never need a second sample, which is the
+ * property navv28's two-sample protocol lacked.  AWAYDB=1..8 is the debounce a bouncing card can
+ * ask for.  AWAY_MENU_MS bounds a refused composition's retry (per exchange, never a sleep).
+ * AWAYBOTH paints BOTH scan-out buffers (which one the panel scans is not readable from here).
+ * AWAYLOG=1 keeps the pass-mode summary and the a:\\NAVAWAY.LOG beacon (the watchdog writes it). */
+#define AWAY_DB_MAX     8u
+#define AWAY_MENU_MS    3000u
+#define AWAY_BCN_PATH   "a:\\NAVAWAY.LOG"
+#define AWAY_BCN_LEN    192u
 
 #define V_UNINSTALL 3u
 
@@ -584,10 +613,26 @@ typedef struct {
      *           install (the section is written then), and the LUT_OK / 0x6x verdict.  A card
      *           without a validated a:\\NOVALUT.BIN leaves both 0 and writes no section byte.
      * away_dotn the AWAYDOT marker paints (2x2 pixels in the buffer the next swap scans).        */
-    u32 away, away_menu, away_key, away_hold, away_held, away_idle;
-    u32 away_sw, away_pass, away_supp, away_ent, away_ex, away_bad;
-    u32 away_lut, away_lutw, away_dotn, osdskip;
-    u32 away_want, away_want_n;  /* a tap asked for the menu; retried per exchange, never slept */
+    /* navv31: the detector's state, deliberately separated from the release path.
+     * away_raw   the MASKED level of the last sample (0/1): the only thing compared, bit-wise
+     * away_cnt   consecutive samples that agree with away_raw (the debounce counter)
+     * away_lvl   the debounced level; it flips only after away_cnt reaches st.away_db
+     * away_arm   1 = the next press edge is an event (cleared by the press, set by the release)
+     * away_hold  1 = a press is down and its hold timer runs (the hold/exit decision lives here)
+     * away_press_t  p_ticks() of the press that opened the window
+     * away_fn2ms    the last press's measured duration (log awayfn2=)
+     * away_tap/away_seen  taps decoded / press edges seen.  A press seen while away_arm==0 is
+     *            counted in away_seen and never acted on -- that is "held at install".
+     * away_pix   the pixel heuristic's verdict on the tap's buffer (0 = it would have passed).
+     *            MEASURED, never obeyed: see away_try_menu().
+     * away_db    AWAYDB latched at install;  away_bcn 1 = a beacon line is pending
+     * away_both  taps that painted BOTH scan-out buffers (AWAYBOTH=1)
+     * away_pass/away_supp  frames let through / frames the MENU suppressed (apass=/asupp=) */
+    u32 away, away_menu, away_key;
+    u32 away_raw, away_cnt, away_lvl, away_arm, away_hold, away_press_t, away_fn2ms;
+    u32 away_sw, away_pass, away_supp, away_ent, away_ex, away_bad, away_tap, away_seen;
+    u32 away_lut, away_lutw, away_dotn, osdskip, away_pix, away_db, away_bcn, away_both;
+    u32 away_want, away_due;       /* a tap asked for the menu; retried per exchange, never slept */
 } hstate;
 
 typedef struct {
@@ -699,6 +744,10 @@ typedef struct {
     u32 away;
     u32 awaykey;
     u32 awaydot;
+    /* navv31: AWAYDB=0..8 extra confirming samples (0 = the first sample decides), AWAYBOTH=1
+     * paints the menu into BOTH scan-out buffers, AWAYLOG=1 keeps the pass-mode summary and the
+     * a:\NAVAWAY.LOG beacon.  All three are inert unless AWAY=1. */
+    u32 awaydb, awayboth, awaylog;
 } cfg_t;
 
 static hstate st;
@@ -1297,9 +1346,19 @@ static int v21_lut_live(void)
  * page flip; ui_value_set() addresses the page that is live, so it cannot be done at boot. */
 static void v21_looks_sync(void)
 {
+    u32 mode;
     if (ui_page_index() != V13_LOOKS_PAGE) return;
     if (ui_row_count() < 3) return;
     (void)ui_value_set(2, (int)lut3d_strength());
+    /* navv31: rows 0/1 follow the ENGINE, not the page table's seed.  An AWAY card arms the section
+     * at install without touching the page model, so the page used to say OFF / Identity while the
+     * section was flags=0x07 / mode=7 -- and the first strength confirm would then send (0,0) and
+     * switch the look OFF exactly when the operator tried to adjust it.  mode 7 = our custom card
+     * table (On + Card file); mode 0 = untouched (OFF).  Any other mode is a state the engine wrote
+     * on its own, and the row keeps its own value. */
+    mode = lut3d_section_mode(1u);
+    if (mode == 7u) { (void)ui_value_set(0, 1); (void)ui_value_set(1, 1); }
+    else if (mode == 0u) { (void)ui_value_set(0, 0); }
 }
 
 /* navv21: the strength row's confirm.  Returns 1 = the row keeps the new value. */
@@ -1841,7 +1900,7 @@ static u32 nova_exit_service(void)
  * constant 0 -- that is what keeps a navv26 card's code path untouched. */
 static u32 away_pass_state(void)
 {
-    return (cfg.away && st.away && !st.away_menu) ? 1u : 0u;
+    return (cfg.away && st.away && !st.away_menu && !st.released) ? 1u : 0u;
 }
 
 /* The mask the Fn2 tap has to set.  Derived from the two measured masks so the default card needs
@@ -1858,65 +1917,105 @@ static u32 away_toggle_mask(void)
 
 /* ONE key word in, one action out.  It never loads the key word itself (the callers keep the
  * "exactly one p_peek32 per exchange" invariant) and never patches a site: the only state it can
- * change is away_menu and, through EXIT_HARD, the one release request.
+ * change is away_menu (through the caller) and, through AWAY_ACT_EXIT, the one release request.
  *
- * The action happens on RELEASE, which is what makes "tap = toggle" and "hold = exit" unambiguous:
- *   press            -> start the timer (and count the decoded event, once)
- *   release < 2 s    -> a tap: pass -> menu (one composition), menu -> pass (state latch only)
- *   held >= 2 s      -> EXIT_HARD: the ONE release path, in whichever state it happened
- * A key that was already held when the payload installed is not an event: away_idle stays 0 until
- * the word is seen idle once. */
+ * NAVV31: THE PRESS IS THE EVENT, AND IT IS JUDGED ON THE BIT.
+ *   on = (kw & st.away_key) != 0                      a BIT test, never a whole-word compare
+ *   a CHANGE of `on` restarts the debounce; the level flips only after AWAYDB agreeing samples
+ *   0 -> 1 (debounced) : the event, when the detector is armed  (AWAY_ACT_TAP)
+ *   1 -> 0 (debounced) : nothing but "re-arm" -- the release can never be a trigger
+ *   held >= EXIT_HARD_MS : EXIT, decided on the LEVEL, so a missed sample cannot lose it and a
+ *                          release cannot cause it (AWAY_ACT_EXIT)
+ * navv28 acted on the release and needed both samples; that is what made Fn2 dead on the card
+ * (reports/navv31-2026-12-12.md 2).  A key that was already down when the payload installed is
+ * still not an event: away_arm starts 0 and the first release arms it. */
 static u32 away_key_act(u32 kw)
 {
     u32 now = p_ticks();
     u32 on = ((kw & st.away_key) != 0u) ? 1u : 0u;
-    if (!on) {
-        st.away_idle = 1u;
-        if (!st.away_hold) return AWAY_ACT_NONE;
-        st.away_hold = 0u;
-        if ((int)(now - st.away_held) >= (int)EXIT_HARD_MS) {
-            if (!st.exit_req) st.exit_req = EXIT_HARD;
-            return AWAY_ACT_EXIT;
+    if (on != st.away_raw) {              /* the level changed: the debounce restarts */
+        st.away_raw = on;
+        st.away_cnt = 0u;
+    } else if (st.away_cnt < st.away_db) {
+        st.away_cnt++;
+    }
+    /* the debounced level flips only when the samples agree long enough (AWAYDB=0: immediately) */
+    if (st.away_lvl != st.away_raw && st.away_cnt >= st.away_db) {
+        st.away_lvl = st.away_raw;
+        if (st.away_lvl) {
+            st.away_seen++;
+            if (st.away_arm) {
+                st.away_arm = 0u;
+                st.away_hold = 1u;
+                st.away_press_t = now;
+                st.away_tap++;
+                return AWAY_ACT_TAP;
+            }
+        } else {
+            st.away_hold = 0u;            /* the hold window closes */
+            st.away_arm = 1u;             /* the NEXT press is a new event */
+            st.away_fn2ms = (u32)(now - st.away_press_t);
         }
-        st.away_sw++;
-        if (!st.away_menu) return AWAY_ACT_MENU_ON;
-        return AWAY_ACT_MENU_OFF;
     }
-    if (!st.away_idle) return AWAY_ACT_NONE;          /* held from before install: no event   */
-    if (!st.away_hold) {
-        st.away_hold = 1u;
-        st.away_held = now;
-        st.keyev++;
-        return AWAY_ACT_NONE;
-    }
-    if ((int)(now - st.away_held) >= (int)EXIT_HARD_MS) {
-        st.away_hold = 0u;                            /* act now instead of waiting for the   */
-        if (!st.exit_req) st.exit_req = EXIT_HARD;    /* release: the operator held it        */
+    /* the hold timer runs on the LEVEL, never on an edge: it cannot be lost by a missed sample,
+     * and a release cannot make the payload vanish (only a real 2 s hold can). */
+    if (st.away_hold && (int)(now - st.away_press_t) >= (int)EXIT_HARD_MS) {
+        st.away_fn2ms = (u32)(now - st.away_press_t);
+        st.away_hold = 0u;
+        st.away_arm = 0u;
         return AWAY_ACT_EXIT;
     }
     return AWAY_ACT_NONE;
 }
 
-/* Take the screen for the menu: ONE record read + ONE full composition, the same two calls the
- * install does -- but with a SINGLE pixel sample instead of pix_guard()'s retry loop.
- * THE HOOK MUST NOT BLOCK: pix_guard() sleeps up to 15 s, which is fine in entry() and fatal in
- * the display callback (the camera's whole pipeline would stall).  So a failed sample only means
- * "not this exchange": the want flag keeps the request alive and the next exchange retries, up to
- * AWAY_MENU_TRIES of them, after which the flight stays in pass-through and awaybad= counts it.
- * Returns 1 when the frame is ours. */
-#define AWAY_MENU_TRIES 30u
+/* Take the screen for the menu: ONE record read + ONE full composition of every band (two when
+ * AWAYBOTH=1).  THE HOOK MUST NOT BLOCK: no pix_guard() (it sleeps up to 15 s -- fatal in the
+ * display callback), so a failed record read only means "not this exchange"; the want flag keeps
+ * the request alive and the next exchange retries until AWAY_MENU_MS has passed.
+ *
+ * NAVV31: the install-time pixel heuristic is RECORDED, NOT OBEYED.  front_looks_like_pixels()
+ * answers "is this a sane target at INSTALL time?" -- pix_guard() uses it to refuse a blank or
+ * garbage scan-out before the first paint, and it accepts only buffers whose alpha byte is
+ * 0x00/0xFF at 90 % of its samples.  In PASS-THROUGH the buffer the panel scans is the camera's
+ * LIVE FRAME, so the heuristic can refuse the one buffer the menu must be painted into -- and
+ * navv28 then swallowed the tap in silence (awaybad=).  The operator asked for the screen with a
+ * key press, and rec_load() has already validated the pair (FB_A/FB_B, in range, exact stride), so
+ * the composition is memory-safe whatever the sample says.  The verdict stays in away_pix=.
+ *
+ * AWAYBOTH=1 (default): paint BOTH buffers of the pair.  Which one the panel scans is the one
+ * thing this code cannot read, and one page per TAP (not per frame) is cheap next to a menu that
+ * does not appear.  Returns 1 when the frame is ours. */
 static u32 away_try_menu(void)
 {
     rec_t r;
     u32 why;
     why = rec_load(RO_SCR_LCD, &r);
-    if (why) return 0u;
-    if (front_looks_like_pixels(r.front, r.stride)) return 0u;
+    if (why) { st.away_pix = why; return 0u; }
+    st.away_pix = front_looks_like_pixels(r.front, r.stride);    /* measured, not obeyed */
     st.rec = r.rec; st.surf = r.surf; st.idx = r.idx; st.stride = r.stride;
     st.w = r.w; st.h = r.h; st.front = r.front; st.back = r.back;
     st.h_exp = compose(r.front, r.stride);
+    if (cfg.awayboth && r.back && r.back != r.front) {
+        st.away_both++;
+        (void)compose(r.back, r.stride);   /* the other buffer of the pair: same page, same bytes */
+        st.front = r.front;                /* the record's front stays the one we report */
+    }
     st.composed = 1u;
     st.rr = cfg.rerender;
+    return 1u;
+}
+
+/* navv31: EXIT_HARD must paint navv22's notice, so it needs a frame to paint into.  In the MENU the
+ * frame is already ours; in PASS the panel is showing the camera's live frame, so take it once
+ * (one composition) and let nova_exit_service() run the SAME release with the notice and the
+ * EXIT_HOLD_MS hold.  Returns 0 when the record cannot be read -- the caller then releases without
+ * a notice, exactly navv28's behaviour, which is the safe fallback. */
+static u32 away_take_for_exit(void)
+{
+    if (st.away_menu) return 1u;
+    if (!away_try_menu()) return 0u;
+    st.away_menu = 1u;
+    st.away_ent++;
     return 1u;
 }
 
@@ -1970,6 +2069,7 @@ static u32 nova_card_present(void)
     return 0u;
 }
 
+static void away_beacon_write(void);
 __attribute__((noinline, used)) void nova_wd_tick(void)
 {
     u32 now = p_ticks();
@@ -2004,6 +2104,14 @@ __attribute__((noinline, used)) void nova_wd_tick(void)
             st.hardheld = 0u;
             st.hard_since = 0u;
         }
+    }
+    /* navv31: the AWAY beacon.  The hook only raises away_bcn (it runs in the display callback and
+     * must not do file I/O); THIS task writes the one-line a:\\NAVAWAY.LOG, truncating it, so the
+     * card always holds the LAST AWAY event even if the operator pulls the card right after the
+     * key press.  AWAYLOG=0 turns it off (no open, no write, no key). */
+    if (st.away_bcn && cfg.away && cfg.awaylog && !st.released) {
+        st.away_bcn = 0u;
+        away_beacon_write();
     }
     /* (c) stalled-hook grace: no exchange for > 1 s means the notice can never advance and the
      * funnel would stay patched for ever.  Finish the release from here -- no notice (there is no
@@ -2071,7 +2179,7 @@ u32 hook_swap(u32 surface, u32 *idxp)
      * frame to paint into, and the camera already has the screen. */
     if (away_pass_state()) {
         if (st.released) return 0u;
-        if (st.exit_req) {
+        if (st.exit_req) {                        /* a request made elsewhere (watchdog/card) */
             u32 rq = st.exit_req;
             st.exit_req = 0u;
             st.exit_req_t = 0u;
@@ -2086,36 +2194,61 @@ u32 hook_swap(u32 surface, u32 *idxp)
             st.keyreads++;
             st.keyword = kw;
             act = away_key_act(kw);
-            if (act == AWAY_ACT_MENU_ON) {
-                st.away_want = 1u;                   /* one composition, retried per exchange */
-                st.away_want_n = 0u;
+            /* navv31: THE PRESS IS THE EVENT.  A tap asks for the menu on the press sample; a 2 s
+             * hold asks for the one release path (with navv22's notice, which needs the screen
+             * first).  Neither needs the release sample, so a missed release can neither lose the
+             * tap nor turn the next press into an exit. */
+            if (act == AWAY_ACT_TAP) {
+                st.away_want = 1u;               /* one composition, retried per exchange */
+                st.away_due = p_ticks() + AWAY_MENU_MS;
+                st.away_bcn = 1u;                /* the beacon records the press itself */
             }
-            if (st.away_want) {                      /* the tap's composition, ONE try per exchange */
+            if (st.away_want) {                  /* the tap's composition, ONE try per exchange */
                 if (away_try_menu()) {
                     st.away_want = 0u;
                     st.away_menu = 1u;
                     st.away_ent++;
-                    return nova_suppress(idxp);      /* THIS exchange is the one the menu holds */
+                    st.away_sw++;                /* navv31: the screen changed hands */
+                    st.away_bcn = 1u;
+                    return nova_suppress(idxp);  /* THIS exchange is the one the menu holds */
                 }
-                if (++st.away_want_n >= AWAY_MENU_TRIES) {
-                    st.away_want = 0u;               /* the record/pixel guard never settled */
-                    st.away_want_n = 0u;
-                    st.away_bad++;                   /* the flight stays in pass-through */
+                if ((int)(p_ticks() - st.away_due) >= 0) {
+                    st.away_want = 0u;           /* the record never settled: stay in pass */
+                    st.away_bad++;
+                    st.away_bcn = 1u;
                 }
             }
             if (act == AWAY_ACT_EXIT) {
-                u32 rq = st.exit_req;
-                st.exit_req = 0u;
-                st.exit_req_t = 0u;
-                nav_persist();
-                nova_release_run(rq, 0u, 0u);
-                log_final();
-                return 0u;
+                if (!st.exit_req) st.exit_req = EXIT_HARD;
+                st.away_bcn = 1u;
+                if (!away_take_for_exit()) {
+                    /* no frame to paint the notice into: navv28's no-notice release, the safe path */
+                    u32 rq = st.exit_req;
+                    st.exit_req = 0u;
+                    st.exit_req_t = 0u;
+                    nav_persist();
+                    nova_release_run(rq, 0u, 0u);
+                    log_final();
+                    return 0u;
+                }
+            }
+            if (st.exit_req) {                   /* the notice is up (or starting): hold it */
+                u32 svc2 = nova_exit_service();
+                if (svc2 == 1u) return nova_suppress(idxp);
+                if (svc2 == 2u) return 0u;
             }
         }
         if (cfg.awaydot) away_dot_paint();
         st.away_pass++;
         st.frames++;
+        /* navv31: the PASS branch is the only place a flight can sit for minutes, and navv28 never
+         * wrote a log here (log_periodic() is below this return), so "Fn2 did nothing" and "the
+         * hook never ran" produced the same when=install card.  AWAYLOG=1 (default) rewrites the
+         * summary every LOG_PERIOD_FRAMES exchanges -- the same throttle the menu already uses. */
+        if (cfg.awaylog && --st.logper == 0u) {
+            st.logper = LOG_PERIOD_FRAMES;
+            log_periodic();
+        }
         return 0u;
     }
     {
@@ -2222,13 +2355,23 @@ u32 hook_swap(u32 surface, u32 *idxp)
          * bits cleared. */
         if (cfg.away) {
             u32 act = away_key_act(kw);
-            if (act == AWAY_ACT_MENU_OFF) {
+            /* navv31: the same press-edge detector.  In the MENU a tap goes back to pass-through
+             * (a state latch -- nothing is recomposed and nothing is restored: the LUT hook and its
+             * section are untouched, which is exactly what "the menu is temporary" means), and a
+             * 2 s hold asks for the one release path. */
+            if (act == AWAY_ACT_TAP) {
                 st.away_menu = 0u;
                 st.away_ex++;
+                st.away_sw++;                    /* navv31: the screen changed hands */
                 st.away_pass++;                  /* frames++ already happened above this block */
+                st.away_bcn = 1u;
                 return 0u;                       /* the camera gets the screen back on THIS one */
             }
-            if (act == AWAY_ACT_EXIT && st.exit_req) {
+            if (act == AWAY_ACT_EXIT) {
+                if (!st.exit_req) st.exit_req = EXIT_HARD;
+                st.away_bcn = 1u;
+            }
+            if (st.exit_req) {
                 u32 svc = nova_exit_service();
                 if (svc == 1u) return nova_suppress(idxp);
                 if (svc == 2u) return 0u;
@@ -2533,6 +2676,35 @@ static void sb_x2(sbuf *s, u32 v)
 }
 
 /* 0 or 0x4x: the release verdict spelling the card log and the tests quote. */
+/* navv31: the AWAY beacon -- one line, written by the WATCHDOG task (never by the display
+ * callback), truncating a:\\NAVAWAY.LOG so the card always carries the LAST thing the flight did.
+ * This is the answer to "the tap did nothing and the log only said when=install": tap/seen/ent/ex/
+ * bad/fn2ms/pix are the detector's whole story for one press. */
+static void away_beacon_write(void)
+{
+    char b[AWAY_BCN_LEN];
+    sbuf t;
+    u32 n;
+    t.p = b; t.n = (u32)sizeof b - 1u;
+    sb_s(&t, "NAVV31 away=1 state=");
+    if (!st.away) sb_s(&t, "off");
+    else sb_s(&t, st.away_menu ? "menu" : "pass");
+    sb_s(&t, " tap="); sb_d(&t, st.away_tap);
+    sb_s(&t, " seen="); sb_d(&t, st.away_seen);
+    sb_s(&t, " ent="); sb_d(&t, st.away_ent);
+    sb_s(&t, " ex="); sb_d(&t, st.away_ex);
+    sb_s(&t, " bad="); sb_d(&t, st.away_bad);
+    sb_s(&t, " fn2ms="); sb_d(&t, st.away_fn2ms);
+    sb_s(&t, " pix=0x"); sb_x2(&t, st.away_pix);
+    sb_s(&t, " db="); sb_d(&t, st.away_db);
+    sb_s(&t, " keyreads="); sb_d(&t, st.keyreads);
+    sb_s(&t, " apass="); sb_d(&t, st.away_pass);
+    sb_s(&t, " asupp="); sb_d(&t, st.away_supp);
+    sb_s(&t, " awaykey=0x"); sb_x8(&t, st.away_key);
+    sb_s(&t, "\n");
+    n = (u32)((sizeof b - 1u) - t.n);
+    (void)p_file_write(AWAY_BCN_PATH, b, n);      /* swallow: PAYLOAD-RULES 5 */
+}
 static void sb_rel(sbuf *s, u32 v)
 {
     static const char hx[] = "0123456789ABCDEF";
@@ -2791,6 +2963,18 @@ static void log_emit(u32 mode)
         sb_s(&s, " awaydot="); sb_d(&s, cfg.awaydot);
         sb_s(&s, " awaydots="); sb_d(&s, st.away_dotn);
         sb_s(&s, " awaykey=0x"); sb_x8(&s, st.away_key);
+        /* navv31: the detector's evidence.  awaytap= presses that became a tap, awayseen= press
+         * edges seen (tap + ignored-while-not-armed), awayfn2= the last press's duration in ms,
+         * awaypix= the pixel heuristic's verdict on the tap's buffer (0 = it would have passed;
+         * nonzero = it would have refused, and navv31 painted anyway), awaydb=/awayboth=/awaylog=
+         * the three navv31 keys as latched. */
+        sb_s(&s, " awaytap="); sb_d(&s, st.away_tap);
+        sb_s(&s, " awayseen="); sb_d(&s, st.away_seen);
+        sb_s(&s, " awayfn2="); sb_d(&s, st.away_fn2ms);
+        sb_s(&s, " awaypix=0x"); sb_x2(&s, st.away_pix);
+        sb_s(&s, " awaydb="); sb_d(&s, st.away_db);
+        sb_s(&s, " awayboth="); sb_d(&s, cfg.awayboth);
+        sb_s(&s, " awaylog="); sb_d(&s, cfg.awaylog);
         sb_s(&s, " osdskip="); sb_d(&s, st.osdskip);
     }
     /* navv7 MUTEKEY=2: the effective mask and the filter's live counters (absent from the log when
@@ -3217,6 +3401,16 @@ static void cfg_default(void)
     cfg.away = 0u;
     cfg.awaykey = 0u;
     cfg.awaydot = 0u;
+    /* navv31: the detector's defaults, all inert on an AWAY=0 card.
+     * AWAYDB=0  the first sample that shows the press is the event (navv28 needed two samples)
+     * AWAYBOTH=1  paint both scan-out buffers: which one the panel scans cannot be read from the
+     *             display callback, and one extra page per TAP (not per frame) is cheap next to a
+     *             menu that does not appear.
+     * AWAYLOG=1  a pass-mode summary every LOG_PERIOD_FRAMES exchanges plus a one-line beacon on
+     *             every state change (a:\NAVAWAY.LOG, written by the watchdog task). */
+    cfg.awaydb = 0u;
+    cfg.awayboth = 1u;
+    cfg.awaylog = 1u;
 }
 
 static u32 cfg_num(const char *buf, u32 i, u32 k, u32 lo, u32 hi, u32 *out)
@@ -3345,7 +3539,16 @@ static int cfg_parse(int n)
             if (cfg_num(cfgbuf, i, k, 0u, 1u, &cfg.luthook)) { cfg.keys++; got = 1; }
         } else if ((k = key_match(cfgbuf, i, "LUTSTR")) != 0) {
             if (cfg_num(cfgbuf, i, k, 0u, 4u, &cfg.lutstr)) { cfg.keys++; got = 1; cfg.lutstr_set = 1u; }
-        } else if ((k = key_match(cfgbuf, i, "AWAYKEY")) != 0) {
+        } else if ((k = key_match(cfgbuf, i, "AWAYDB")) != 0) {
+            /* navv31: extra agreeing samples for the debounce.  0 = the first sample decides. */
+            if (cfg_num(cfgbuf, i, k, 0u, AWAY_DB_MAX, &cfg.awaydb)) { cfg.keys++; got = 1; }
+        } else if ((k = key_match(cfgbuf, i, "AWAYBOTH")) != 0) {
+            /* navv31: 1 (default) = compose the menu into BOTH buffers of the FB pair. */
+            if (cfg_num(cfgbuf, i, k, 0u, 1u, &cfg.awayboth)) { cfg.keys++; got = 1; }
+        } else if ((k = key_match(cfgbuf, i, "AWAYLOG")) != 0) {
+            /* navv31: 1 (default) = pass-mode summary + a:\NAVAWAY.LOG beacon. */
+            if (cfg_num(cfgbuf, i, k, 0u, 1u, &cfg.awaylog)) { cfg.keys++; got = 1; }
+        } else if ((k = key_match(cfgbuf, i, "AWAYKEY")) != 0) {
             /* navv28: the Fn2 toggle mask.  0 = derive it from the key masks (key_back without the
              * AF/AE bit); the range equals the other masks' so a card can spell any word.  AWAYKEY
              * is tested BEFORE AWAY on purpose: key_match() is a prefix test, so "AWAY" would
@@ -3676,7 +3879,15 @@ int entry(u32 status)
         st.away = 1u;
         st.away_menu = 0u;
         st.away_key = away_toggle_mask();
-        st.away_idle = (cfg.keyaddr && !(st.keyword & st.away_key)) ? 1u : 0u;
+        /* navv31: seed the detector from the word key_setup() latched.  A toggle key that is
+         * ALREADY held at install is not an event (away_arm starts 0; the first release arms it);
+         * an idle word arms it at once, so the very next press is a tap.  AWAYDB is latched here so
+         * a card cannot change the debounce mid-flight. */
+        st.away_db = cfg.awaydb;
+        st.away_raw = ((cfg.keyaddr && (st.keyword & st.away_key)) != 0u) ? 1u : 0u;
+        st.away_lvl = st.away_raw;
+        st.away_cnt = st.away_db;
+        st.away_arm = st.away_lvl ? 0u : 1u;
     }
 
     /* navv12: the camera UI task's recv hook.  Installed only after the display hook is safely armed:
@@ -3756,6 +3967,7 @@ int entry(u32 status)
          * one, i.e. a write that cannot change a pixel, so it is not made and awaylut=0 says so. */
         if (cfg.away && !cfg.lutprobe && st.lutinst && lut3d_card_ok()) {
             st.away_lutw = lut3d_menu_apply(1u, 1u);
+            v21_looks_sync();                 /* navv31: rows 0/1 show the armed section */
             st.away_lut = (st.away_lutw == LUT_OK) ? 1u : 0u;
         }
     }

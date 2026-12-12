@@ -68,6 +68,48 @@
 #define LUT_FILE_LEN        (32u + 2916u)
 #define LUT_FILE_HDR        32u
 
+/* ---- navv32: LUTSLOT -- ONE card, several LUT files, switchable without a reboot ------------------
+ * Every payload up to navv28 read exactly one fixed file name (a:\NOVALUT.BIN): "one look = one
+ * card".  navv32 keeps that path when the card says nothing, and adds a SLOT on top of it:
+ *
+ *   LUTSLOT=0..7      which slot this flight opens.  LUTNAME0..LUTNAME7 rename the eight slots
+ *                     (8.3 file names, upper-cased).  Both keys live in a:\NOVAHOLD.CFG, so the
+ *                     slot is chosen before lut3d_init() opens anything.
+ *   default names     slot 0 = NOVALUT.BIN, slots 1..7 = NOVALU0.BIN .. NOVALU6.BIN
+ *   fallback          a slot whose file is absent/invalid falls back to a:\NOVALUT.BIN and says so
+ *                     (lutfallback=1 in the log); with neither file there is no table (lutcard=0)
+ *   signature         in slot mode the serial is the CONTENT hash (the CRC-32 the format already
+ *                     carries over the 2916 node bytes), not the header's stored serial -- that is
+ *                     what makes the firmware re-upload a different table after a slot switch.
+ *                     A card that spells neither LUTSLOT nor LUTNAME keeps navv28's exact path
+ *                     (header serial, no extra log field, no fallback), which is why navv28's own
+ *                     suites still pass byte for byte on a card that does not use slots.
+ *
+ * lut3d_slot_set() reloads immediately: it reads the new file, rebuilds the strength rung and leaves
+ * the section write to the caller (lut3d_menu_apply()), the same path a strength change uses.  It
+ * does not touch the strength rung, so "LUTSTR + a slot switch" keeps the operator's mix.
+ * Everything here is called from the menu task only; the frame path (the relay) reads only the two
+ * prepared tables and a serial that is written before they are published, exactly as in navv21.
+ */
+#define LUT_SLOTS       8u
+#define LUT_SLOT_NAME   12u     /* 8.3 file name + NUL                                  */
+
+/* The card's eight slot names (call BEFORE lut3d_init(); an empty/unusable name keeps the
+ * default). */
+void lut3d_slot_name(u32 slot, const char *name);
+/* This card is a multi-LUT card: open `slot` at boot (before lut3d_init()). */
+void lut3d_slot_config(u32 slot);
+u32  lut3d_slot(void);                 /* the slot in force (0..7)                             */
+u32  lut3d_slot_cfg(void);             /* 1 = LUTSLOT/LUTNAME was configured (or the menu used it) */
+u32  lut3d_slot_fallback(void);        /* 1 = the table in force came from NOVALUT.BIN because the
+                                          requested slot file failed                          */
+const char *lut3d_slot_file(void);     /* the 8.3 name actually read (no "a:\")                */
+u32  lut3d_slot_serial(void);          /* the serial the table in force is signed with         */
+/* Reload `slot` now.  LUT_OK, LUT_WHY_SLOTNUM (outside 0..7), LUT_WHY_INIT, or the file's own
+ * LUT_WHY_FILE/SIZE/TABLE when neither the slot nor the fallback could be read.  A total failure
+ * leaves the previous table, the previous slot and every section byte untouched. */
+u32  lut3d_slot_set(u32 slot);
+
 /* return codes -- distinct from navanav's WHY_* (0x2x) and mute's (0x4x) on purpose */
 #define LUT_OK              0u
 #define LUT_WHY_INIT        0x60u
@@ -83,6 +125,7 @@
 #define LUT_WHY_NOCARD      0x6Au    /* menu asked for the card table and there is none            */
 #define LUT_WHY_SITE2       0x6Bu    /* the second (fixed-image) apply site is not what we analysed */
 #define LUT_WHY_RUNG        0x6Cu    /* navv21: a strength rung outside 0..4                        */
+#define LUT_WHY_SLOTNUM     0x6Du    /* navv32: a LUT slot outside 0..7                             */
 #define LUT_REL_OK          0x00u
 #define LUT_REL_READBK      0x71u
 #define LUT_REL_NOTOURS     0x72u

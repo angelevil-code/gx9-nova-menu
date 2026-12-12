@@ -58,7 +58,8 @@ const char *nav_page_row_help(int page, int row);   /* 0 when upstream has no En
  * when ui_page_index() == 0.  It is a page-level flag today because that gate is page-level. */
 int nav_page_row_preview(int page, int row);
 /* navv21: 1 = the Looks page's "LUT strength" row has a real effect (LUTHOOK=1 and LUTPROBE=0).
- * Latched once from the card config; the default (never called) keeps the row a preview. */
+ * navv32: the "LUT slot" row follows the same latch (no engine = nothing a switch could change).
+ * Latched once from the card config; the default (never called) keeps the rows a preview. */
 void nav_page_set_lut_live(int live);
 
 /* ---- additive helpers: not part of the fixed 8-call contract above ------------------------- */

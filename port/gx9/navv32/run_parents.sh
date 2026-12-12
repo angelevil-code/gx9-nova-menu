@@ -1,7 +1,8 @@
 #!/bin/sh
-# run_parents.sh -- every PARENT suite, unmodified, against the navv28 BIN.
+# run_parents.sh -- every PARENT suite, unmodified, against the navv32 BIN.
 #
-# navv28 = navv26 + AWAY, and AWAY is a new mode, not a change to any released behaviour.  The
+# navv32 = navv28 + LUTSLOT.  The slot loader is additive: a card that does not spell LUTSLOT
+# must fly navv28, so the navv19..navv28 suites are the strongest regression statement available.  The
 # strongest regression statement available is therefore: the suites that were written for
 # navv19..navv26 -- 15 suites, 2000+ assertions, none of them edited -- still pass on this image.
 #
@@ -12,12 +13,12 @@
 #   * suites that are source/byte level and never boot the payload -> run directly.
 # navv28's own ELF is passed to the one suite that decodes symbols from it (navv20's LR split).
 #
-# usage: sh run_parents.sh [BIN] [NM]      (defaults: out/navv28.sealed.bin, out/navanav.nm.txt)
+# usage: sh run_parents.sh [BIN] [NM]      (defaults: out/navv32.sealed.bin, out/navanav.nm.txt)
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 NOVA=$(cd "$HERE/../../.." && pwd)
 PY=${PY:-python}
-BIN=${1:-$HERE/out/navv28.sealed.bin}
+BIN=${1:-$HERE/out/navv32.sealed.bin}
 NM=${2:-$HERE/out/navanav.nm.txt}
 R="$PY -B $HERE/run_inherited.py"
 FAIL=0
@@ -37,7 +38,7 @@ run "navv19 fixes (209)"                $R "$NOVA/port/gx9/navv19/test_navv19_fi
 run "navv19 whitelist (392)"            $R "$NOVA/port/gx9/navv19/test_navv19_whitelist.py" --bin "$BIN" --nm "$NM"
 run "navv19 evidence (117)"             $R "$NOVA/port/gx9/navv19/test_navv19_evidence.py"
 run "navv19 equiv vs navv18 (75)"       $R "$NOVA/port/gx9/navv19/test_navv19_equiv.py" --bin "$BIN" --parent "$NOVA/out/GX9LDR_NAVV18.BIN"
-run "navv20 LUT LR split (157)"         $R "$NOVA/port/gx9/navv20/test_navv20_lutlr.py" --elf "$HERE/out/navv28.elf" --nm "$NM"
+run "navv20 LUT LR split (157)"         $R "$NOVA/port/gx9/navv20/test_navv20_lutlr.py" --elf "$HERE/out/navv32.elf" --nm "$NM"
 run "navv20 probe card (73)"            $R "$NOVA/port/gx9/navv20/test_navv20_probe.py" --bin "$BIN" --nm "$NM"
 run "navv21 lut9 vs upstream (129)"     "$PY" -B "$NOVA/port/gx9/navv21/test_navv21_lut9.py"
 run "navv21 rung rule (44)"             "$PY" -B "$NOVA/port/gx9/navv21/test_navv21_str.py"
@@ -49,6 +50,9 @@ run "navv23 guard (388)"                $R "$NOVA/port/gx9/navv23/test_navv23_gu
 run "navv23 equiv vs navv19 (86)"       $R "$NOVA/port/gx9/navv23/test_navv23_equiv.py" --bin "$BIN" --parent "$NOVA/out/GX9LDR_NAVV19.BIN"
 run "navv25 probe (144)"                $R "$NOVA/port/gx9/navv25/test_navv25_probe.py" --bin "$BIN" --nm "$NM"
 run "navv25 equiv vs navv23 (117)"      $R "$NOVA/port/gx9/navv25/test_navv25_equiv.py" --bin "$BIN" --parent "$NOVA/out/GX9LDR_NAVV23.BIN"
+# the DIRECT parent: navv28's two suites, unmodified, on this BIN
+run "navv28 away (132)"                  "$PY" -B "$NOVA/port/gx9/navv28/test_navv28_away.py" --bin "$BIN" --nm "$NM"
+run "navv28 equiv vs navv26 (45)"        "$PY" -B "$NOVA/port/gx9/navv28/test_navv28_equiv.py" --bin "$BIN" --parent "$NOVA/out/GX9LDR_NAVV26.BIN"
 
 # the DIRECT parent: navv26's four suites, also unmodified.  Their own harness already answers
 # acre_tsk, and they boot navv28 exactly like any other payload.

@@ -66,6 +66,21 @@ static u8  g_lut3d_str = LUT_STR_DEFAULT;      /* rung; 4 = 100% = navv20's beha
 static u8  g_lut3d_str_src;                    /* 0 = default, 1 = read from a:\NOVAUI.CFG      */
 static u32 g_lut3d_str_sets;                   /* how many times set() rebuilt the table         */
 
+/* navv32: the multi-LUT slots.  The names are the CARD's (LUTNAME0..7); an empty entry means the
+ * slot keeps its built-in default below.  g_lutfile points at either a g_names entry or a string
+ * literal, so it is never freed and never points into a buffer that gets reused. */
+static const char *const g_defname[LUT_SLOTS] = {
+    "NOVALUT.BIN",   /* slot 0: the fixed name every earlier payload read                   */
+    "NOVALU0.BIN", "NOVALU1.BIN", "NOVALU2.BIN", "NOVALU3.BIN",
+    "NOVALU4.BIN", "NOVALU5.BIN", "NOVALU6.BIN"
+};
+static char g_names[LUT_SLOTS][LUT_SLOT_NAME];
+static const char *g_lutfile;              /* 0 until init() names the default */
+static u32 g_lutslot;                          /* the slot in force                     */
+static u8  g_lutslot_cfg;                      /* 1 = this card is a multi-LUT card     */
+static u8  g_lutfell;                          /* 1 = the table came from the fallback  */
+static char g_path[3 + LUT_SLOT_NAME];         /* "a:\" + name + NUL                    */
+
 static void lut3d_str_refresh(void);
 
 typedef struct { u32 unit, flags, value, mode; u8 sig[8]; } lut_orig_t;
@@ -275,10 +290,55 @@ static void lut3d_str_refresh(void)
                   g_lut3d_pack[1], &g_lut3d_serial[1]);
 }
 
-static u32 parse_card(void)
+/* --------------------------------------------------------------------------- navv32: slots */
+/* 8.3 file name: 1..8 base chars, '.', 1..3 extension chars, A-Z/a-z/0-9/_/-.  The payload must
+ * never build a path from anything else: a name with a '\' or a ':' would escape the card root. */
+static u32 name_ok(const char *n)
+{
+    u32 i = 0, base = 0, ext = 0, dot = 0;
+    for (; n[i]; i++) {
+        char c = n[i];
+        if (c == '.') { if (dot) return 0; dot = 1u; continue; }
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '-')) return 0;
+        if (!dot) { if (++base > 8u) return 0; }
+        else      { if (++ext  > 3u) return 0; }
+    }
+    return (base >= 1u && dot && ext >= 1u) ? 1u : 0u;
+}
+
+static const char *slot_name(u32 slot)
+{
+    return g_names[slot][0] ? g_names[slot] : g_defname[slot];
+}
+
+/* "a:\" + name; the returned buffer is static (p_file_read is called immediately, and this module
+ * is documented as menu-task-only, i.e. not reentrant). */
+static const char *path_of(const char *name)
+{
+    u32 i = 0;
+    g_path[0] = 'a'; g_path[1] = ':'; g_path[2] = '\\';
+    while (name[i] && i + 3u < (u32)sizeof g_path - 1u) { g_path[3u + i] = name[i]; i++; }
+    g_path[3u + i] = 0;
+    return g_path;
+}
+
+static u32 name_is(const char *a, const char *b)
+{
+    u32 i = 0;
+    while (a[i] && a[i] == b[i]) i++;
+    return (a[i] == 0 && b[i] == 0) ? 1u : 0u;
+}
+
+/* Read and validate ONE card file.  `hash_serial` = 1 signs the table with the CONTENT hash (the
+ * CRC-32 over the 2916 node bytes, which the format already stores and this function recomputes and
+ * compares); 0 keeps the header's serial (the navv28 path).  Nothing is published on failure. */
+static u32 parse_card_at(const char *name, u32 hash_serial)
 {
     u32 i, nodes, crc, want;
-    if (p_file_read(LUT_FILE_PATH, g_file, (u32)sizeof g_file) != (int)LUT_FILE_LEN) return LUT_WHY_FILE;
+    if (!name_ok(name)) return LUT_WHY_FILE;                 /* unusable name: nothing to open */
+    if (p_file_read(path_of(name), g_file, (u32)sizeof g_file) != (int)LUT_FILE_LEN)
+        return LUT_WHY_FILE;
     if (g_file[0] != 'N' || g_file[1] != 'V' || g_file[2] != 'L' || g_file[3] != 'U' ||
         g_file[4] != 'T' || g_file[5] != 'B' || g_file[6] != 'I' || g_file[7] != 'N') return LUT_WHY_SIZE;
     if (ro_u16(g_file + 8) != 1u) return LUT_WHY_SIZE;                 /* version */
@@ -293,7 +353,62 @@ static u32 parse_card(void)
     for (i = 0; i < LUT3D_PACKED_U16; i++)
         g_lut3d_card_pack[i] = ro_u16(g_file + LUT_FILE_HDR + 2u * i);
     if (!lut3d_packed_valid(g_lut3d_card_pack)) return LUT_WHY_TABLE;
-    g_lut3d_card_serial = ro_u32(g_file + 24);
+    g_lut3d_card_serial = hash_serial ? want : ro_u32(g_file + 24);
+    g_lutfile = name;
+    return LUT_OK;
+}
+
+/* The boot/switch loader: the requested slot first, then a:\NOVALUT.BIN.  g_lutfell says which one
+ * the table in force came from; a slot that already IS NOVALUT.BIN has nothing to fall back to. */
+static u32 load_slot(u32 slot)
+{
+    const char *nm = slot_name(slot);
+    u32 why = parse_card_at(nm, 1u);
+    if (why == LUT_OK) { g_lutfell = 0u; return LUT_OK; }
+    if (name_is(nm, "NOVALUT.BIN")) return why;
+    why = parse_card_at("NOVALUT.BIN", 1u);
+    if (why == LUT_OK) { g_lutfell = 1u; return LUT_OK; }
+    return why;
+}
+
+void lut3d_slot_name(u32 slot, const char *name)
+{
+    u32 i = 0;
+    if (slot >= LUT_SLOTS) return;
+    if (!name || !name_ok(name)) return;                    /* keep the default */
+    while (name[i] && i + 1u < LUT_SLOT_NAME) {
+        char c = name[i];
+        g_names[slot][i] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : c;
+        i++;
+    }
+    g_names[slot][i] = 0;
+}
+
+void lut3d_slot_config(u32 slot)
+{
+    g_lutslot_cfg = 1u;
+    g_lutslot = (slot < LUT_SLOTS) ? slot : 0u;
+}
+
+u32 lut3d_slot(void) { return g_lutslot; }
+u32 lut3d_slot_cfg(void) { return g_lutslot_cfg ? 1u : 0u; }
+u32 lut3d_slot_fallback(void) { return g_lutfell ? 1u : 0u; }
+const char *lut3d_slot_file(void) { return g_lutfile; }
+u32 lut3d_slot_serial(void) { return g_lut3d_card_serial; }
+
+u32 lut3d_slot_set(u32 slot)
+{
+    u32 why;
+    if (slot >= LUT_SLOTS) return LUT_WHY_SLOTNUM;
+    if (!g_lut3d_ready) lut3d_init();
+    if (!g_lut3d_ready) return LUT_WHY_INIT;
+    g_lutslot_cfg = 1u;                    /* from here on this IS a multi-LUT flight */
+    why = load_slot(slot);
+    if (why != LUT_OK) return why;         /* previous table, slot and sections untouched */
+    g_lutslot = slot;
+    g_lut3d_card_ok = 1u;
+    g_lut3d_card_why = LUT_OK;
+    lut3d_str_refresh();                   /* the rung in force applies to the NEW table  */
     return LUT_OK;
 }
 
@@ -303,7 +418,16 @@ void lut3d_init(void)
     lut3d_identity_lut(g_id_lut);
     lut3d_pack(g_lut3d_pack[0], g_id_lut);
     g_lut3d_serial[0] = 0x4E564C31u;
-    g_lut3d_card_why = (u8)parse_card();
+    g_lutfile = "NOVALUT.BIN";             /* the name every earlier payload read */
+    if (g_lutslot_cfg) {
+        /* navv32: the slot the card asked for, with the NOVALUT.BIN fallback. */
+        g_lut3d_card_why = (u8)load_slot(g_lutslot);
+    } else {
+        /* navv28's exact path: one fixed name, the header's serial, no fallback, no extra log. */
+        g_lutslot = 0u;
+        g_lutfell = 0u;
+        g_lut3d_card_why = (u8)parse_card_at("NOVALUT.BIN", 0u);
+    }
     g_lut3d_card_ok = (g_lut3d_card_why == LUT_OK) ? 1u : 0u;
     g_lut3d_str = LUT_STR_DEFAULT;
     g_lut3d_str_src = 0u;
