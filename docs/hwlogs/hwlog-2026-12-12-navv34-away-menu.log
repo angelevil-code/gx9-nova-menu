@@ -1,0 +1,9 @@
+NOVA-GX9 NOVANAV-EDIT v1 gxld=0x000421C0 seal=0 refuse=- when=final verdict=HOOKED why=0x00000000 cfg=38 cfgfile=1 site=0x0480A442 slot=0x03E9F098 stub=48 cleaned=0 rel=0 sitew=0xB5704A40
+rec=0x07F98198 surf=0x0977A200 idx=1 idxflips=0 w=1280 h=720 stride=5120 front=0x09DB0800 back=0x09A2C800 mfb=0x09DB0800/0x09A2C800
+frames=401 suppressed=133 passed=268 skip=0 eglw=133 rerenders=0 intact=17/17 repairs=0 rep_bands=0 composed=1 panelw=864 waited=0 held_ms=16600 band0=0x183B5E01
+ui=Interface rows=4 sel=0 tw=1527
+nav keyaddr=0x062191A8 keybad=0 keys=1 sel=0 fullsel=0 fullval=0 page=0 pages=9 fullpage=0 pagesw=0 pageblocked=0 scrolls=0 osdreq=1 osdoff=0 osdarm=0 osdst=0 osd0=0x00000000 osdsite=0x00000000 osdrel=0 mutereq=0 mute=0 mutest=0x00000000 muteq=0 mutel=0
+lutprobe=0 luthook=1 lutst=1 luton=1 lutsel=1 lutcard=1 lutw=2 lutf=995 lutr=995 apbl=995 apfix=0 lutobs=0 lutrel=0 lutflags=0x07 lutmode=7 lutstr=4 lutstrp=100 lutstrsrc=0 lutstrset=1 lutcfgw=0 lutlive=1
+away=1 awaystate=menu awaysw=1 apass=267 asupp=133 awayent=1 awayex=0 awaybad=0 awaylut=1 awaylutw=0 awaydot=0 awaydots=0 awaykey=0x00000080 awaytap=1 awayseen=1 awayfn2=214 awaypix=0x16 awaydb=0 awayboth=1 awaylog=1 awaykp=5 awaykptask=1 awaypoll=0 awayhit=0 awayedge=0 awayfed=0 awaykwn=0 osdskip=1 smpcfg=1 actlr=0x00006040 smpbit=1 smpsync=5 smplock=5 smplocal=0 keyreads=400 redraws=0 navbands=0 mode=NAV val=0 edits=0 editbands=0 modebands=0 hintbands=0 toasts=0 m_up=0x00000008 m_down=0x00000010 m_set=0x00001000 m_back=0x00000480 m_afae=0x00000400 m_prev=0x00000040 m_next=0x00000020
+bands=10 h0=183B5E01 h1=84482AEA h2=17FDCF58 h3=CDC4AC3A h4=37F98753 h5=E1C4E7A3 h6=6D8EF81D h7=246D987E h8=1D04C8F5 h9=88DE760E
+probe=0

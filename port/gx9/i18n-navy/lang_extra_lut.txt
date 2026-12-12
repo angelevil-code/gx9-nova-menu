@@ -1,0 +1,64 @@
+# i18n-lut extra English catalogue -- the navv21..navv33 product strings that the 122-entry
+# navv19 zh pack does not translate yet.
+#
+# WHY THIS FILE EXISTS: mklang.py only packs a translation whose English key is in the catalogue
+# (port/gx9/cjk/lang/en.txt + navv9/lang_extra_v8.txt + i18n-navy/lang_extra_navy.txt).  The
+# strings below are new product copy (LUT slot, the release notice, the PS probe toasts), not
+# upstream copies, so they are listed here and mklang_lut.py appends this file to the catalogue
+# for THIS pack only.
+#
+# CONTRACT: every line is an English SOURCE string, byte-for-byte the C literal the renderer hands
+# to gfx.c -> tr().  It is an FNV-1a lookup key, not prose.  verify_lut.py asserts that every key
+# below is an exact literal in at least one of port/gx9/navv31|33|34|35/.
+#
+# WHICH VERSION DRAWS WHAT (verify_lut.py B4 checks the same table):
+#   navv31/34/35/36  (the navv31 lineage; navv34 is the target of this pack)
+#       Exit NOVA * SET: restore the camera and stop NOVA * NOVA removed. Camera restored.
+#       Restored: OK * The camera has the screen back... * Probe: display only
+#       PS probe: ok * PS probe: no effect * Strength not saved * Rollback failed * Rolled back
+#   navv33 only (navv32's multi-LUT slots, merged with navv31)
+#       LUT slot * Slot 0..7 * Bad slot * No LUT file * Missing slot: NOVALUT
+#   The navv33-only lines are carried on purpose: one pack serves both cards, and the brief names
+#   the LUT slot row.  On navv34 they are simply never looked up.
+#
+# WHAT IS *NOT* HERE, ON PURPOSE:
+#   * "Restored: CHECK" -- UNREACHABLE as a key: notice_paint() only chooses it when bad != 0 and
+#     then appends " (n)", so the drawn string is "Restored: CHECK (2)" (a dynamic buffer).  An
+#     exact-match table can never answer that; English is the correct fallback there.  The OK
+#     path ("Restored: OK", drawn as-is) IS translated below.
+#   * "NOVA 22" -- a build tag drawn at F_XS maxw 48 px on the release notice; it is a version
+#     label, not copy.  Nothing to translate.
+#   * CFG keys (LUTSLOT, LUTNAME0..7, AWAY..., KEYPOLL), card file names (NOVALUT.BIN,
+#     NOVALU0..7.BIN) and every log field (" lutsig=0x", " psran=0", ...): they must stay ASCII.
+#   * the 82 non-camera values of the menu model ("4:3", "AFS", "80%", "FHD 24p 100M", ...) and the
+#     camera row labels/values of pages 0/9/2/3: symbols, numbers and model names; reports/
+#     i18n-navy-2026-12-11.md §7 documents the glyph budget that keeps them English.
+
+# ---- the release notice, page 8/12's last row, and the exit row (navv22) ------------------------
+Exit NOVA
+SET: restore the camera and stop NOVA
+NOVA removed. Camera restored.
+Restored: OK
+The camera has the screen back. Power off, or keep shooting.
+
+# ---- LUT / probe toasts (navv21 strength, navv22 PS probe) --------------------------------------
+Probe: display only
+PS probe: ok
+PS probe: no effect
+Strength not saved
+Rollback failed
+Rolled back
+
+# ---- navv32/33 multi-LUT slots (the value list is "Slot n", the row is "LUT slot") ---------------
+LUT slot
+Slot 0
+Slot 1
+Slot 2
+Slot 3
+Slot 4
+Slot 5
+Slot 6
+Slot 7
+Bad slot
+No LUT file
+Missing slot: NOVALUT

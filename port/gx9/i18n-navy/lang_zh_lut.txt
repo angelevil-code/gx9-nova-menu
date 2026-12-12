@@ -1,0 +1,95 @@
+# navv21..navv33 中文条目（LUT 槽位 / 释放通知 / 探测 toast）-- mklang_lut.py 打包时并入 zh 条目。
+#
+# 键是英文原文（FNV-1a 查表键），必须与 C 源里的字符串字面量逐字节一致；译文按**实际绘制字号**
+# 分组（@font）。分组依据（port/gx9/navv34/ui.c + navv31/navanav.c）：
+#   释放通知标题   F_LG    ui.c ui_draw_exit_notice: g_textb_c(&F_LG, ...)   —— line1 原文直传
+#   释放通知第二行 F_MDB   ui.c ui_draw_exit_notice: g_textb_c(&F_MDB, ...)  —— i18n 让 F_MDB 借 F_MD 包
+#   释放通知第三行 F_SM    ui.c ui_draw_exit_notice: g_textb_c(&F_SM, ...)
+#   行标签         F_ROW   ui.c row(): g_textb(&F_ROW, ..., it->label)
+#                  F_XS    ui.c caption(): 同一个 label 串
+#   值             F_MD    ui.c row() 用 F_MDB → 借 F_MD 包
+#                  F_LG    预览卡大值 g_textb_c(&F_LG, ...)
+#                  F_SM    预览卡 5 项列表 g_textb_cfit(&F_SM, ...)
+#   帮助           F_SM    ui.c preview(): wrap_c(..., PV_W-28=188 px, 行高 22)
+#   提示 toast     F_SM    ui.c hints(): g_textb_cfit(..., SCR_W-96=624 px)
+#
+# 宽度约束（verify_lut.py D 段逐个 (串,字体) 断言，单位 px，用包内 adv16 实算）：
+#   toast      单行，cfit 上限 624 px（约 39 个汉字）
+#   help       预览卡内按空格折行，每行 188 px；有值列表的行只有 2 行，退出行有 6 行
+#   行标签     F_ROW 24 px；F_XS caption 200 px
+#   值         F_MD 卡 216 px / 列表 188 px；F_LG 208 px；F_SM 188 px
+#   通知标题   F_LG 居中，通知框 56..664 → 608 px 可用（g_textb_c 不截断，必须自己短）
+#   通知第二/三行 F_MDB / F_SM 同上 608 px
+#
+# 语义与既有译名的对齐（见 lang_zh_navy.txt）：Wrote OK=写入成功、Not applied=未生效、
+# Side write: rolled back=侧写已回滚、No card LUT=卡上无 LUT、Preview only=仅预览、LUT not applied=LUT 未生效。
+#
+# 不翻译（理由见 lang_extra_lut.txt 文件头）："Restored: CHECK"（只会以 "Restored: CHECK (n)"
+# 动态串出现，查表永远命中不了；英文兜底才是对的）、"NOVA 22"（版本标签）。
+
+# ---- 释放通知（navv22 sink，navv31+ 的"按住 2 s 释放"落在这里）：F_LG / F_MDB / F_SM ------------
+@font F_LG
+NOVA removed. Camera restored.
+= NOVA 已卸载 相机已恢复
+
+@font F_MD
+Restored: OK
+= 恢复成功
+
+@font F_SM
+The camera has the screen back. Power off, or keep shooting.
+= 相机已取回屏幕 可关机或继续拍摄
+
+# ---- 退出行（最后一页最后一行，"Exit NOVA" 是行标签，"SET:" 是帮助）：F_ROW+F_XS / F_SM --------
+@font F_ROW F_XS
+Exit NOVA
+= 退出 NOVA
+
+@font F_SM
+SET: restore the camera and stop NOVA
+= SET 恢复相机并退出 NOVA
+
+# ---- LUT / PS 探测 toast：F_SM（单行，624 px）---------------------------------------------------
+Probe: display only
+= 探测模式 仅显示
+PS probe: ok
+= PS 探测通过
+PS probe: no effect
+= PS 探测无效
+Strength not saved
+= 强度未保存
+Rollback failed
+= 回滚失败
+Rolled back
+= 已回滚
+
+# ---- navv32/33 多 LUT 槽位：行标签 F_ROW+F_XS，值 F_MD/F_LG/F_SM，toast F_SM ---------------------
+@font F_ROW F_XS
+LUT slot
+= LUT 槽位
+
+@font F_MD F_LG F_SM
+Slot 0
+= 槽位 0
+Slot 1
+= 槽位 1
+Slot 2
+= 槽位 2
+Slot 3
+= 槽位 3
+Slot 4
+= 槽位 4
+Slot 5
+= 槽位 5
+Slot 6
+= 槽位 6
+Slot 7
+= 槽位 7
+
+@font F_SM
+Bad slot
+= 槽位无效
+No LUT file
+= 无 LUT 文件
+Missing slot: NOVALUT
+= 槽位缺文件 NOVALUT

@@ -19,7 +19,8 @@
 | 按 SET 为什么能真的改相机 | [l2-commit-2026-12-09.md](../reports/l2-commit-2026-12-09.md) → [page0-map-2026-12-09.md](../reports/page0-map-2026-12-09.md) → [`port/gx9/navv10/README.md`](../port/gx9/navv10/README.md) |
 | 每一行到底能真读、真写吗 | [`docs/CAPABILITY-MATRIX.md`](CAPABILITY-MATRIX.md)（脚本生成） |
 | 第一次上机插哪张卡、看哪几行日志 | 根目录 [`README.md`](../README.md) 的「一次飞行能验证什么」 |
-| 实时 LUT 怎么用、怎么把自己的 `.cube` 变成卡表 | 根目录 [`README.md`](../README.md) 的「实时 LUT 怎么用」+「加你自己的 LUT」 |
+| **第一次上手**：怎么插卡、怎么进菜单、怎么换 look、怎么退出、出问题先查哪 | [`docs/USAGE.md`](USAGE.md)（一步一步、带预期现象、带故障排查表与证据出处） |
+| 实时 LUT 怎么用、怎么把自己的 `.cube` 变成卡表 | 先看 [`docs/USAGE.md`](USAGE.md)，再看根目录 [`README.md`](../README.md) 的「实时 LUT 怎么用」+「加你自己的 LUT」 |
 | 相机还能不能救回来、怎么卸载 | [recovery.md](../reports/recovery.md) + [uninstall-arch-2026-12-09.md](../reports/uninstall-arch-2026-12-09.md) |
 | 为什么页 2–9 只改显示、怎么修 | [ux-review-2026-12-09.md](../reports/ux-review-2026-12-09.md) |
 | 菜单注入为什么从 8 字节改成 2 字节 | [menu-draw-2026-12-09.md](../reports/menu-draw-2026-12-09.md) + [`port/gx9/navprobe3/README.md`](../port/gx9/navprobe3/README.md) |

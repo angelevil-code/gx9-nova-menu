@@ -60,85 +60,211 @@ verdict=HOOKED away=1 awaystate=pass awaylut=1 lutcard=1 lutstr=4 lutf=1 apbl=1
   的直通分支不重写日志，所以**运行期 apply 了多少次、拍照链具体在哪一步消费了这张 section、与
   `0x041C7E80` 的先后关系，都仍未查清**（红队 #13）。
 
+### 同一天傍晚：Fn2 与“2–3 秒上屏”也上了真机（navv34）
+
+早上那张 navv28 的 Fn2 是坏的，所以上面只证到“取景 + JPEG 带 LUT”。傍晚换成 **navv34**
+（`navv31` + 5 ms 快采样），直通模式下**点一下 Fn2 真的进了菜单**：
+
+```
+verdict=HOOKED ... when=final frames=401 suppressed=133 passed=268
+away=1 awaystate=menu awaytap=1 awayseen=1 awayfn2=214 awaykp=5 awaykptask=1
+lutcard=1 lutstr=4 lutstrp=100 lutf=995 apbl=995 apfix=0
+```
+
+| 字段 | 说明了什么 |
+|---|---|
+| `awaystate=menu` + `suppressed=133` | 我们的菜单真的占屏了 133 次交换（不是“画了又被固件盖掉”） |
+| `awaytap=1` `awayfn2=214` | 抓到一次 214 ms 的点按；`awayseen=1` = 看到按下沿 |
+| `lutf=995 apbl=995 apfix=0` | 这一趟走 dispatcher 路径，LUT 一直在被调用 |
+| `awaykp=5 awaykptask=1` | 5 ms 快采样任务建起来了 |
+
+**这一趟新增证明了什么**：直通下 Fn2 点按能进菜单；取景在 **2–3 秒**内带上 LUT（操作者记录，里程碑提交
+`aacb9d7`）；按住 2 秒能干净退出。**仍然没有证明**：12 条 look 的颜色、8 槽位切换、在菜单里改强度、RAW。
+
+日志原件是工作区的 `out/hwlog-2026-12-12-navv34-away-menu.log`（不在 git 里）；全文抄录在
+[`docs/USAGE.md`](docs/USAGE.md) 的「证据附录」。
+
 ## 现在能做什么
 
 | 能力 | 状态 |
 |---|---|
-| 插卡后取景画面带 LUT | ✅ 真机（navv28 + 反相表） |
-| 拍出的 JPEG 带 LUT | ✅ 真机（同上） |
+| 插卡后取景画面带 LUT | ✅ 真机（navv28 / navv34 + 反相表） |
+| 拍出的 JPEG 带 LUT | ✅ 真机（navv28，同一张反相表） |
 | `AWAY=1` 直通：钩子装着、界面不占屏、相机实时取景上屏 | ✅ 真机（`awaystate=pass`） |
 | `.cube → NOVALUT.BIN` 转换器（2..65 点、DOMAIN、`--gamut`） | ✅ 离线可复算：自检 35 条；逐字节复现恒等表与已上机的反相表（用 `--serial` 复刻旧 serial） |
 | 12 条胶片 look（`out/luts/`：`.cube` + `NOVALUT.BIN` + 预览） | 🧪 离线（工作区构建产物，不在 git 里） |
-| 一张卡最多 8 个 LUT 槽位，菜单里当场切换 | 🧪 离线（navv32/navv33） |
-| 强度 `LUTSTR=0..4`（0/25/50/75/100%，4 = 卡表原样） | 🧪 离线（navv21；真机未验） |
-| Fn2 点按进菜单 / 长按 2 秒 `Restored: OK` | 🧪 离线（navv31/navv33） |
+| 一张卡最多 8 个 LUT 槽位，菜单里当场切换 | 🧪 离线（navv32/navv33；**真机未验**） |
+| 强度 `LUTSTR=0..4`（0/25/50/75/100%，4 = 卡表原样） | 🧪 离线（navv21；**在菜单里改强度真机未验**，卡上 `LUTSTR` 已随 navv28/navv34 上机） |
+| 直通下点一下 Fn2 进菜单 / 再点回取景 | ✅ 真机 2026-12-12（navv34；日志 `awaystate=menu awaytap=1 awayfn2=214`） |
+| 按住 Fn2 约 2 秒 → `Restored: OK` 回原厂 | ✅ 真机（同一次飞行干净退出；navv22/navv33 另有 145 条离线断言托底） |
 | 回放不二次上色（按调用者 LR 分流） | 🧪 离线（navv20） |
+| 冷启动（装/换电池后）第一次开机 | ⚠️ **载荷可能不加载** —— 二次开机或热插卡即可，见「已知限制」 |
 | 不写 flash | ✅ 设计：载荷没有 flash 写入路径 |
 
-**一张卡、一个载荷。** 当前总卡是 **navv33**（= `navv32` 的 8 槽位 + `navv31` 的 Fn2 修复 + `navv28` 直通），
-sealed **271,920 B** / sha256 `9d098472…`。它把上面这些装进一张卡；除了“取景 + JPEG 带 LUT”本身，
-其余都还停在离线验证。
+**一张卡、一个载荷。** 三条并行的线，别混用：
+
+| 载荷 | sealed | 一句话 | 上机？ |
+|---|---:|---|---|
+| **`navv34`** | 270,824 B / `ac918b7d…` | `navv31` + Fn2 5 ms 快采样；直通 LUT | ✅ 2026-12-12（取景反相、Fn2 进菜单、干净退出） |
+| `navv35` | 271,364 B / `7856a7c0…` | `navv31` + 每趟开机换签名（治“第一次开机不生效”） | 🧪 离线，**未上机** |
+| `navv33` | 271,920 B / `9d098472…` | `navv32` 的 8 槽位 + `navv31` 的 Fn2 + `navv28` 直通 | 🧪 离线，**未上机** |
+
+真机 LUT 结论来自两张卡：**navv28**（取景 + JPEG 双端）与 **navv34**（Fn2 进菜单、2–3 秒上屏、干净退出）。
 
 ## 实时 LUT 怎么用
 
+> **先记这一条，能省掉大半“卡坏了吧”的怀疑：冷启动第一次开机可能不生效。**
+> GX9 开机早期的 loader 在文件系统完全就绪前读卡；这一趟读不利索（短读/坏块）时，载荷的 `GX9S`
+> 自检会**静默返回** —— 卡上一个字节日志都没有，画面也不变（2026-12-12 早上 navv28 首次插卡就是
+> 这一例，[`reports/away-install-bug-2026-12-12.md`](reports/away-install-bug-2026-12-12.md) §1.1）。
+> **再开一次机一般就生效**（同机两次实测）；更省事的是**热插卡**（下面第 0 节）。
+>
+> 逐步操作、每个动作的预期现象、故障排查表、证据出处，都在 **[`docs/USAGE.md`](docs/USAGE.md)**；
+> 本节是压缩版。
+
+**证据标记**（全仓库同一套）：✅ 真机（日志/照片可查） · 🧪 离线（断言/仿真/真固件指令） · ⚠️ 未证。
+
+### 0. 三种上卡方式（按推荐顺序）
+
+| 方式 | 怎么做 | 多久出效果 | 证据 |
+|---|---|---|---|
+| **热插卡**（推荐，零风险） | **先不插卡**开机 → 等相机自己的界面出来 → **插入卡** | 约 3 秒（≤5 秒） | ✅ 真机 2026-12-07 canary：不插卡开机 → 插卡 → 卡上出现 `GX9TRIG.TXT`（[`reports/MORNING-CHECKLIST.md`](reports/MORNING-CHECKLIST.md) §J）；此后换包一直走热插 |
+| **二次开机** | 卡在机内（关机后再插卡也行）→ 正常关机（电源开关）→ 再开机，**不拔电池** | 2–3 秒 | ✅ 真机 2026-12-12：navv34 卡，取景整幅反相（里程碑提交 `aacb9d7`；出现时刻的判定树见 [`reports/lut-boot-timing-2026-12-12.md`](reports/lut-boot-timing-2026-12-12.md) §6） |
+| **冷启动第一次开机**（装/换电池后） | 卡在机内直接开机 | **可能完全不生效** | ⚠️ 已知问题，见「⚠️ 已知限制（务必先读）」 |
+
+> 热插为什么行：载荷跑在**卡挂载回调**里，而相机运行中插卡会再触发一次挂载；那一刻文件系统早就
+> 挂好、显示也初始化完了（[`reports/collab-2026-12-08.md`](reports/collab-2026-12-08.md) §2）。
+> 冷启动那一趟 loader 跑在最前面，没有这个条件。
+
 ### 1. 做卡
 
-一张“一条 look、插卡就拍”的卡，根目录四个文件（8.3 文件名，不要子目录）：
+一张“一条 look、插卡就拍”的卡，根目录 4 个文件（8.3 文件名，不要子目录）：
 
 | 文件 | 大小 | 作用 |
 |---|---:|---|
-| `GX9LDR.BIN` | 271,920 B | navv33 sealed 载荷（当前总卡；离线验证） |
-| `NOVAHOLD.CFG` | 475 B | 开关：`AWAY=1 LUTHOOK=1 LUTSTR=4 REAL=0 P9REAL=0`（不写相机设置）；总卡另含 `LUTSLOT=0` 等。必须 ≤512 B |
+| `GX9LDR.BIN` | 270,824 B | navv34 sealed 载荷（2026-12-12 上机的那一版） |
+| `NOVAHOLD.CFG` | ≤511 B | 开关：`AWAY=1 LUTHOOK=1 LUTSTR=4 KEYPOLL=5 REAL=0 AWAYBOTH=1 AWAYLOG=1` |
 | `NOVALUT.BIN` | 2,948 B | 你要用的 LUT（32 B 头 + 729 节点 × 4 B） |
 | `NOVALANG.BIN` | 75,008 B | 中文语言包 |
 
-> 想放多条 look：最多 8 个槽位。slot 0 = `NOVALUT.BIN`；slot 1..7 = `NOVALU0.BIN`..`NOVALU6.BIN`
-> （可用 `LUTNAME0..7` 改名，8.3）。CFG 里写 `LUTSLOT=0..7` 选开机槽，菜单里第 4 行 `LUT slot` 当场切换。
-> 槽号不持久化：重启回到 CFG 的 `LUTSLOT`。**这条多槽路径只有离线证据。**
+> **载荷怎么选** —— 三张卡都是 `AWAY=1` 直通，差别只在修了什么、有没有上过机：
+>
+> | 载荷 | 大小 | 多了什么 | 上过机？ |
+> |---|---:|---|---|
+> | **navv34** | 270,824 B | 直通 LUT + **Fn2 5 ms 快采样**（点按就进菜单）+ 长按 2 s 退出 | ✅ 2026-12-12：取景反相、Fn2 进菜单、干净退出 |
+> | navv35 | 271,364 B | navv31 + **每趟开机换签名**（治“第一次开机不生效”）+ 右上角品红点 | 🧪 离线（门闸仿真 + unicorn），**未上机** |
+> | navv33 | 271,920 B | navv32 的 **8 个槽位** + navv31 的 Fn2 | 🧪 离线，**未上机** |
+>
+> **多槽只在 navv33 里**，而且真机没验过；换 look 就换 `NOVALUT.BIN`（见第 3 节）。
 
-**直接生成：**
+**直接生成 navv34 的两张卡**（直通 + 无 LUT 对照，两张只差 `LUTHOOK` 一行）：
 
 ```sh
-sh port/gx9/navv33/build_navv33.sh                  # 271,920 B；1,274 条自有断言 + 20 个父套件 2,608 条
-python port/gx9/navv33/mk_cards_navv33.py --force   # 桌面 GX9卡-LUT总卡（3 个槽的演示卡）
+sh port/gx9/navv34/build_navv34.sh                  # 270,824 B；3,539 条断言
+python port/gx9/navv34/mk_cards_navv34.py --force   # 桌面 GX9卡-navv34-反相 / GX9卡-navv34-反相-无LUT
 ```
 
-**要一张“和真机验证同形”的卡**（navv28 + 反相表，单 look）：
+**要复刻 2026-12-12 早上那份 JPEG 证据**（navv28 + 反相表，单 look；它的 Fn2 是坏的，只用来复现）：
 
 ```sh
 python port/gx9/navv28/mk_cards_navv28.py --force   # GX9卡-LUT直通 / GX9卡-LUT直通-无LUT
 ```
 
-### 2. 插卡
+### 2. 上卡（推荐热插）
 
-插卡 → 开机 → 等约 3 秒。`AWAY=1` 时我们的界面不占屏：屏幕上就是相机自己的实时取景，
-固件已经按卡上的表在算 LUT。直接构图、按快门；照片是 JPEG。**这一条是 2026-12-12 真机验证过的。**
+1. 相机**不插卡**开机，等它自己进到取景界面（约 3 秒）。
+2. 把卡插进卡槽。
+3. **盯住取景画面**，等 3–5 秒。卡上是反相表的话，这一下应该**整幅变负片**（白纸变黑、黑字变白）；
+   普通 look 的变化可能只有几个色阶，肉眼看不出，先读日志（第 5 节）。
+4. 没变化就取卡看 `NOVAHOLD.LOG`：**日志也没有** ⇒ 这一趟载荷没跑，再插一次卡（热插可以重复做，
+   不用关机）；**有日志** ⇒ 按第 5 节判读。
 
-卡根目录的 `a:\NOVAHOLD.LOG` 里看：
+> 热插之后再取卡、再插，会**重新装一遍**；如果卡拔掉超过约 2–4 秒，看门狗会先走一次退出（第 4 节），
+> 插回去再重新装——两种都正常。
+
+### 3. 进菜单 / 换 look / 调强度 / 退出
+
+**进菜单（真机已验证）：** 直通模式下**点一下 Fn2** —— 按下就生效，不用等松开。菜单占屏，页面停在
+`Interface`；按 **←/→** 翻页，翻到 `Looks` 页（第 7 页）。
+
+`Looks` 页三行（navv34；只有 navv33 才有第 4 行 `LUT slot`）：
+
+| 行 | 值 | 做什么 |
+|---|---|---|
+| `LUT On/Off` | `OFF` / `ON` | 总开关；`ON` 才把卡表写进 LUT section |
+| `LUT select` | `Identity` / `Card file` | `Identity` = 恒等表（等于没有 look）；`Card file` = 用卡上的 `NOVALUT.BIN` |
+| `LUT strength` | `0%` / `25%` / `50%` / `75%` / `100%` | 强度；改完立刻写 section，回取景马上能看到 |
+
+操作：**↑/↓ 选行** → `SET` 进改值态（黄框 + `>`）→ **↑/↓ 改值** → `SET` 确认 → **Fn2** 回取景。
+
+> 菜单里改的强度会顺手存进卡上的 `NOVAUI.CFG`；**但下次开机，`NOVAHOLD.CFG` 的 `LUTSTR` 优先**
+> （卡上写了 `LUTSTR=4` 就还是 100%）。要永久改强度 → 改 `NOVAHOLD.CFG`。
+
+**换 look：** 一张卡一个 `NOVALUT.BIN`，换法只有一条 —— 把新的 `NOVALUT.BIN` 覆盖到卡根目录
+（文件名和 2,948 B 长度不能改），然后“退出 → 换卡内容 → 重新上卡”。转换器默认用**内容哈希**当
+serial，换表就换签名，固件才会重传；`--serial` 是给复刻老表用的，别拿它把新表钉成旧签名。
+
+**退出（回原厂）：** **按住 Fn2 约 2 秒** → 屏幕显示 `Restored: OK`（约停 2 秒）→ 走唯一释放路径，
+把**这一趟改过的站点**逐字节恢复原值（日志 `rel=0` + `rsite=`）。菜单卡住时用 **BACK + AF/AE 一起按住 2 秒**（硬退出）；四路退出见第 4 节。
+
+### 4. 退出与彻底回原厂
+
+**四条退出路径，走同一条释放路径**（`nova_release_run()`，navv22 起统一）：
+
+| 触发 | 怎么做 | 证据 |
+|---|---|---|
+| 按住 Fn2 约 2 秒 | 直通或菜单里都行；直通里走的是硬退出路径（日志 `exit=hard`） | ✅ 真机 2026-12-12 |
+| 菜单最后一行 `Exit NOVA` + `SET` | 在菜单里 | 🧪 离线（navv22 断言） |
+| **BACK + AF/AE 一起按住 2 秒** | 硬退出，**菜单卡住也能用** | 🧪 离线（navv22 / navv31 断言） |
+| 拔卡 | 看门狗每 2 秒探测一次，连续两次打不开卡上文件就当卡已拔出 | 🧪 离线（navv22）；真机未验 |
+
+看到屏幕 `Restored: OK`（约停 2 秒）就是回到了原厂行为。
+
+**彻底回原厂（连 RAM 也清干净）：**
+
+1. 先走上面任意一条退出路径，看到 `Restored: OK`。
+2. 用**电源开关**关机（不是拔电池）。
+3. **拔电池 ≥2 分钟** —— GX9 关机不清 RAM，这一段等的是 RAM 掉电。
+4. 取卡。
+5. **不带卡开机** = 原厂相机。
+
+> **热拔卡也会退出**（`EXITWATCH=1`，默认开）：约 2–4 秒后看门狗走释放路径，插回去会重新装一遍。
+> 所以“换卡内容”其实是一次自动退出 + 自动重装；`EXITWATCH=0` 是回归测试开关，日常别关。
+
+### 5. 日志判读（卡根 `NOVAHOLD.LOG`）
+
+一张好卡在直通 + 菜单里时，`when=final` 那一行长这样（2026-12-12 navv34 真机，节选）：
 
 ```
-away=1 awaystate=pass awaylut=1 luthook=1 lutcard=1 lutstr=4 lutf=<会增长> apbl=<会增长>
+verdict=HOOKED ... when=final frames=401 suppressed=133 passed=268
+lutcard=1 lutstr=4 lutstrp=100 lutf=995 apbl=995 apfix=0 lutlive=1
+away=1 awaystate=menu awaytap=1 awayseen=1 awayfn2=214 awaykp=5 awaykptask=1
 ```
 
-- `awaystate=pass`：直通中（菜单没占屏）。
-- `lutcard=1`：`NOVALUT.BIN` 通过了魔数/长度/CRC 校验；`0` 时看 `lutcardwhy`（`0x67` 文件缺失/打不开，`0x68` 头/CRC 错，`0x69` 节点越界）。
-- `lutf` / `apbl`：固件调用 LUT apply 的次数。它在涨，说明钩子真的被固件调用。
-- `lutstr=4`：用的是卡表原样；0 是恒等表（**显式写 0 等于没有 LUT，这是卡级陷阱**）。
+| 字段 | 好值 | 含义 |
+|---|---|---|
+| `verdict=HOOKED` | — | 载荷装上了（`REFUSE why=0x…` 见 `reports/`） |
+| `away=1 awaystate=` | `pass` / `menu` | `pass` = 直通看取景；`menu` = 我们的菜单正占屏 |
+| `awaytap=` | ≥1 | Fn2 点按被抓到过；`awayfn2=` 是那一次按了多久（ms） |
+| `lutcard=1` | 1 | `NOVALUT.BIN` 过了魔数/长度/CRC；`0` 看 `lutcardwhy`（`0x67` 缺失/打不开，`0x68` 头或 CRC 错，`0x69` 节点越界） |
+| `lutstr=4` `lutstrp=100` | 4 / 100 | 卡表原样；**`LUTSTR=0` 是恒等表 = 没有 LUT（卡级陷阱）** |
+| `lutf` / `apbl` | 在涨 | 固件调用 LUT apply 的次数（`apbl` = dispatcher 路径）；`apfix` 在涨说明走了 fixed-image 路径 |
+| `luthook=1` | 1 | LUT 钩子装着 |
+| `awaykp=5 awaykptask=1` | — | navv34 的 5 ms 快采样任务建起来了 |
 
-> navv33 的直通模式每 200 帧重写一次日志（`AWAYLOG=1`），`lutf`/`apbl` 会持续增长；真机验证用的
-> navv28 只在安装时写这一行，它的 `lutf=1` **不能**当运行期计数（见上）。
+> ⚠️ `lutflags=0x07` / `lutmode=7` 在 navv34 及更早是**编译期常量**，不能当“section 被写/被读”的
+> 证据；navv35 起才打印真值（`lutflags/lutmode/lutunit/lutsig/lutshadow`）。
 
-### 3. 调强度 / 换 look / 退出
+### 6. 不生效先查这四条
 
-**卡级（已验证的形态）：** 改 CFG 的 `LUTSTR=0..4`，或直接换 `NOVALUT.BIN`。改完先把当前会话退出
-（按住 Fn2 约 2 秒，或拔电池 ≥2 分钟），再重新插卡。
+| 现象 | 先查 |
+|---|---|
+| 冷启动第一次开机没效果 | 二次开机或热插卡重来（第 0 节）—— 这不是卡坏了 |
+| 热插了、画面还是没变 | 卡上没有 `NOVAHOLD.LOG` ⇒ 载荷没跑（重插/换卡）；有 ⇒ 按第 5 节 |
+| 画面有效果，菜单按不出来 | 短按可能落在两次采样之间；再点一次；仍不行见「已知限制」 |
+| 菜单里改了没反应 | 确认 `LUT On/Off=ON`、`LUT select=Card file`；`LUTSTR=0` 是恒等表 |
 
-**菜单级（navv33，离线验证）：** 点一下 Fn2 → 菜单直接停在 Looks 页第 4 行 `LUT slot`。四行分别是
-`LUT On/Off` / `LUT select` / `LUT strength` / `LUT slot`；改强度或切槽都会立即写 section。再点一下
-Fn2 回取景；**按住 Fn2 约 2 秒** → 屏幕显示 `Restored: OK`，走唯一释放路径回到原厂。
-
-**回原厂：** 我们**从不写闪存**。**按住 Fn2 约 2 秒**（或菜单里的 `Exit NOVA` 行）后回到相机原厂行为；
-拔电池 ≥2 分钟清 RAM；之后再**不带卡开机**就是原厂。**拔卡本身不会停掉当前会话** —— 钩子已经在内存里了。
+完整故障排查表（含“卡上一看就懂”的判据、每条的日志出处）在 **[`docs/USAGE.md`](docs/USAGE.md)**。
 
 ## 加你自己的 LUT
 
@@ -211,7 +337,7 @@ OSDOFF、真写相机设置的一部分）。它现在仍然可用，也仍然�
 
 ### 现在能做什么
 
-菜单线的最后一个载荷是 **`navv19`**（当前总载荷是 navv33，见上）；按 **2026-12-11** 的真机证据分档：
+菜单线的最后一个载荷是 **`navv19`**（载荷线见上，最新上机的是 LUT 线 `navv34`）；按 **2026-12-11** 的真机证据分档：
 **只有 10 项算"已验证"**（逐项判据、载荷和日志在「[硬件验证里程碑](#硬件验证里程碑)」）；
 离线断言全绿不等于真机通过。
 
@@ -219,7 +345,7 @@ OSDOFF、真写相机设置的一部分）。它现在仍然可用，也仍然�
   `OSDOFF` 可逆 / SMP 跨核发布 / 帧完整不卡 / level-0 驱动固件菜单引擎 / **`0x0016` 真写 + 回读**。
 - **还没上机**：页 0 白名单的其余 5 行、页 0 的 16 条未开放写路径、页 9 写（白名单 7 行）、
   `MUTEKEY=2`、UI 任务队列、`WHITELIST_STRICT=1`、`L1A2STEP`、NAND 备份。
-  （实时 LUT 已在 2026-12-12 用 navv28 + 反相表上机，见上。）
+  （实时 LUT 已在 2026-12-12 用 navv28 + 反相表上机；傍晚 navv34 又上了 Fn2 进菜单与 2–3 秒上屏，见上。）
 - **navv19 本身也未上机**：站点收养、每次提交落盘、每 200 帧重写 final 都只有离线证据。
 - **界面能按，不等于这一行有效果**：页 1–9 的翻页 / 选行 / 改值今天都按过，但每一行的副作用
   （写 `NOVAUI.CFG`、改显示）不在那 10 项里；逐行状态见
@@ -288,7 +414,8 @@ novahold → navv2 → navv3 → navv4 → navv5 → navv6 → navv9 → navv10�
          → navv15（熔断+安全+身份闸门）→ navv16（原子熔断）→ navv17（熔断退役）
          → navv18（白名单门控写）→ navv19（站点收养 + 写日志加固）
          → navv20（LUT 回放分流）→ navv21（强度）→ navv22（退出）→ navv26（总卡）
-         → navv28（LUT 直通）→ navv31（Fn2）→ navv32（槽位）→ navv33（合并，当前）
+         → navv28（LUT 直通）→ navv31（Fn2）→ navv32（槽位）→ navv33（合并）
+         → navv34（Fn2 快采样，已上机）→ navv35（每趟换签名，未上机）
 ```
 
 | 载荷 | 相对上一版新增 | 产物 |
@@ -317,10 +444,12 @@ novahold → navv2 → navv3 → navv4 → navv5 → navv6 → navv9 → navv10�
 > `navsub` 是独立实验载荷（9,712 B / `88cbc4d0…`，202 条断言），验证“合成 `sub` 值表能否让
 > `0x7C` 过 level-2 闸门”，**不在上面的产品链里**。
 >
-> **LUT 时代（navv20–navv33）不逐版本列表**：逐版报告见 `reports/navv20-2026-12-11.md` …
-> `reports/navv33-2026-12-12.md`。当前总卡 **navv33 = 271,920 B / sha256 `9d098472…`**
-> （navv32 的 8 槽位 + navv31 的 Fn2 修复 + navv28 直通）；只有离线证据。真机 LUT 结论来自
-> **navv28**（268,616 B / `3d3e56aa…`）。
+> **LUT 时代（navv20–navv35）不逐版本列表**：逐版报告见 `reports/navv20-2026-12-11.md` …
+> `reports/navv35-2026-12-12.md`。三条并行的线，别混用：
+> **navv34**（270,824 B / `ac918b7d…`，navv31 + Fn2 5 ms 快采样）**上过机**；
+> **navv35**（271,364 B / `7856a7c0…`，navv31 + 每趟开机换签名）只有离线证据；
+> **navv33**（271,920 B / `9d098472…`，navv32 的 8 槽位 + navv31 的 Fn2 + navv28 直通）也只有离线证据。
+> 真机 LUT 结论来自 **navv28**（268,616 B / `3d3e56aa…`，取景 + JPEG 双端）与 **navv34**（Fn2 进菜单）。
 
 ### 它是怎么工作的
 
@@ -392,12 +521,13 @@ SD 卡                     闪存（一次性刷）                       RAM
    两张成品卡也可以直接用 `python port/gx9/navv19/mk_cards_navv19.py --force` 生成
    （`GX9卡-navv19-写-最小` / `GX9卡-navv19-零写`）。
 2. 相机开机 → 插卡 → 约 5–8 秒后屏幕换成 NOVA 菜单。
+   （冷启动第一次开机可能不加载，见「已知限制」；**热插或二次开机更稳**。）
 3. **↑/↓** 选行，**MENU/SET** 进编辑、再按一次确认，**Fn2** / **AF-AE LOCK** 退出，**←/→** 翻页。
 4. **退出用 Fn2**：释放钩子并写 final 日志；navv19 起即使不按，也每 200 帧重写一次 final。
    **关机不会卸载载荷** —— GX9 的电源开关是软开关，RAM 保留到拔电池；所以看完菜单先按 Fn2，
    别直接关机。要彻底清空：拔电池 ≥2 分钟。
 
-> CFG 必须 ≤ 512 字节（固件会静默截断），文件名用 8.3。各载荷的 CFG 文件名不同
+> CFG 必须 **≤511 字节**（`p_file_read` 只读 `sizeof cfgbuf - 1`；超出会被截断），文件名用 8.3。各载荷的 CFG 文件名不同
 > （`NOVAHOLD.CFG` / `NAVSET.CFG`），**不要改名**。`OSDOFF` / `MUTEKEY` / `UIHOOK` / `UIQ` /
 > `LUTHOOK` / `LUTPROBE` / `L1A2STEP` 默认都是 0；要试就一次只开一个。`REAL` / `P9REAL` 默认 1，
 > 但 navv19 的两张成品卡只开已验证的 `OSDOFF=1`，LUT / 静音 / 页 9 / UI 队列全 0；
@@ -511,7 +641,7 @@ tools/               载荷与卡工具：.cube→NOVALUT 转换器、出卡、L
 kit/                 固件容器工具（解密 / 重建 / 调用者扫描）+ 载荷封尾
 tests/               跨模块测试（卡包端到端、文档数字一致性）
 reports/             技术报告（固件地图、L2 提交、页 0/9 映射、红队、救回手册…）
-docs/                文档索引 + 能力矩阵 + 质量方法（`docs/QUALITY.md`）
+docs/                文档索引 + 能力矩阵 + 质量方法（`docs/QUALITY.md`）+ **使用手册 `docs/USAGE.md`**
 docs/hwlogs/         真机原始日志（2026-12-11 的 4 份 + 2026-12-12 LUT 的 1 份）
 docs/lut_on_1*.png   2026-12-12 真机 LUT 证据照片（带 LUT / 再反相）
 docs/lut-looks-preview.png  12 条 look 的离线预览（合成测试图）
@@ -531,7 +661,8 @@ verify_all.sh        一条命令跑全部门禁
 
 ```sh
 sh verify_all.sh                                    # 48 道门禁（46 项期望 PASS + 2 项 KNOWN）
-sh port/gx9/navv33/build_navv33.sh                  # 当前总卡（1,274+41 条自有断言 + 20 个父套件 2,608 条）
+sh port/gx9/navv34/build_navv34.sh                  # LUT 线 · 已上机（802 条自有 + 父套件 2,677 条）
+sh port/gx9/navv33/build_navv33.sh                  # LUT 线 · 8 槽位（1,274+41 条自有 + 20 个父套件 2,608 条；未上机）
 sh port/gx9/navv19/build_navv19.sh                  # 菜单线 navv19（921 条断言）
 python tools/cube2novalut.py --selftest             # LUT 转换器 35 条
 python docs/gen_capability.py --check               # 能力矩阵与来源一致（需工作区 out/）
@@ -589,13 +720,16 @@ LUT 的真话见上面「真机验证到了什么」和下面这几行。
 
 | 项 | 真实行为 |
 |---|---|
-| **LUT 的真机证据只有一张表、一种卡** | ✅ 2026-12-12：navv28 + 反相表，取景 + JPEG 双端。**❌ 12 条 look、8 槽位切换、`LUTSTR` 各档、Fn2 点按/长按、回放分流、RAW 都只有离线证据**；真机卡 navv28 的 Fn2 点按当时是坏的 |
-| **9³ = 729 节点是固件硬上限** | ⚠️ 33³ `.cube` 必须重采样到 9³（每轴保留 9/33 = 27% 采样）。强 look 的过渡会变粗，预览图第 4 格（×4）能看到；不是转换器误差 |
+| **LUT 的真机证据仍然只有一张表（反相表）** | ✅ 2026-12-12：navv28 证到“取景 + JPEG 双端”；navv34 证到“直通下点 Fn2 进菜单、2–3 秒上屏、干净退出”。**❌ 12 条 look 的颜色、8 槽位切换、在菜单里改 `LUTSTR`、回放分流、RAW 都只有离线证据** |
+| **冷启动第一次开机不保证加载** | ⚠️ 装/换电池后第一次开机，loader 在文件系统就绪前读卡；短读/坏块会让 `GX9S` 自检**静默返回**（`entry()` 唯一不写日志的提前返回）—— 卡上 0 字节日志、画面不变（2026-12-12 早上 navv28 首次插卡，[`reports/away-install-bug-2026-12-12.md`](reports/away-install-bug-2026-12-12.md) §1.1、[`reports/lut-boot-timing-2026-12-12.md`](reports/lut-boot-timing-2026-12-12.md) §4 M1）。**绕法**：二次开机（不拔电池）或热插卡（「实时 LUT 怎么用」第 0 节）。navv35 用“每趟开机换签名”从固件门闸侧修，🧪 离线、**未上机** |
+| **Fn2 短按采样不够稳** | ⚠️ 直通时相机自己的 UI 也读同一个键字，一次约 100 ms 的点按可能正好落在我们两次采样之间（该卡 ≈43 ms/帧、≈23 Hz）而**整次丢失**：2026-12-12 下午 navv31 卡上按了两次 Fn2 都没进菜单（`suppressed=0`，[`reports/navv34-2026-12-12.md`](reports/navv34-2026-12-12.md) §2.1 / §2.4）。navv34 加 5 ms 快采样任务后真机已能进（`awaytap=1`），但**只按出过一次、样本不够**；没反应就再点一次 |
+| **崩溃 → 自动重启循环：必须同时拔电池和卡** | ⚠️ 反复重启会反复给 IBIS（防抖）上电，伴随**咔哒声/闷响**。另一条路线的 README（`Mujito123/NAJMAH-GX9`）明确警告：这种循环要**电池和 SD 一起拔**，否则可能损坏 IBIS 硬件。**这是对手的自述、没有实例（⚠️ C 级），但代价太高，按最坏情况处理**：先拔电池断电，再取卡；下次上电前两样都必须是空的。详见 [`docs/USAGE.md`](docs/USAGE.md) §11 |
+| **9³ = 729 节点上限：强 look 的过渡比 33³ 粗** | ⚠️ 33³ `.cube` 必须重采样到 9³（每轴保留 9/33 = 27% 采样）。强 look 的中间过渡会比 33³ 粗，预览图第 4 格（×4 放大）能看到；这是格式上限，不是转换器算错 |
 | **RAW 不带 LUT** | ⚠️ GX9 未做 RAW 实拍。同代松下 Real Time LUT（S9/S5II 这一代）的官方语义是“LUT 不能用于 RAW；RAW 时只作用于取景和回放缩略图”（S5II 手册；见 `reports/other-bodies-lut-2026-12-12.md`）。预期 GX9 同样 RAW 不带，**未证** |
 | **回放不二次上色** | 🧪 离线：navv20 按调用者 LR 分流，回放路径（`LR=0x0403E07A`）把 section 的 flags/value/mode 清回 0，节点不写；下一次取景 apply 再写回。**真机未验** |
 | **强 look 的色彩正确性** | ⚠️ 反相表是数学上可判的探针；它不证明任意 look 在真机上的肤色/高光/色域边界都符合预览。预览用的是从 `lut3d.h` 反推的插值模型，不是从固件读出的插值器 |
 | **LUT 菜单行的中文** | ⚠️ 语言包不含这四条（`LUT On/Off` / `LUT select` / `LUT strength` / `LUT slot`）：它们是 navv13/navv32 的新产品字符串，不是上游拷贝；中文 UI 下回落英文，功能不受影响（见 `port/gx9/navv33/nav_pages_v8.c` 的 `R_LOOKS` 注释） |
-| **我们从不写闪存** | ✅ 载荷没有 flash 写入路径。按住 Fn2 约 2 秒（或菜单里的 `Exit NOVA` 行）后回原厂；拔电池 ≥2 分钟清 RAM；之后再不带卡开机即原厂。**拔卡不会停掉当前会话** |
+| **我们从不写闪存** | ✅ 载荷没有 flash 写入路径。四条退出路径（按住 Fn2 约 2 秒 / `Exit NOVA` 行 / BACK+AF/AE 按住 2 秒 / 拔卡看门狗）走同一条释放，看到 `Restored: OK` 即回原厂；拔电池 ≥2 分钟清 RAM，之后再不带卡开机即原厂。**注意 navv22 起拔卡约 2–4 秒后也会触发退出**（`EXITWATCH=1` 默认开） |
 | **页 0 的写：只有白名单 6 行开放** | ✅ 38 条写路径逐条真调用 `p_call(0x04270043)` 实测：CLEAN **13** / SIDEBAR **3** / ABORT **22**。页 0 的 22 条里只有 **6 行**过门：`0x0016 0x0029 0x0018 0x0090 0x0017 0x007E`；其余 16 行按 SET **不写 `G_BLOCK`、不调 dispatcher**，日志记 `ok=0 why=notwhitelisted class=…`。**真机上只按过 `0x0016`** |
 | **`0x000A` / `0x001A` 黑名单** | ⛔ 提交会静默改别的设置且写回撤不干净：`0x000A` 清零 `0x061381FA/FB/201`（3 B），`0x001A` 把 `0x03EAF066`/`0x0613B57E` 改成 `0x2B`（4 B）。navv18 起拒绝，toast "Changes other settings: not opened"；`L1A2STEP=1` 也不再放开 `0x001A` |
 | **页 0 的另外 14 行** | ⚠️ 13 行 handler 尾部未建模（22 条 ABORT 里的页 0 部分）+ `0x0007` 值编码未证 → 拒绝类别 `preview` / `unproven`。菜单在值后面标 `*` 并用 help 说明原因；**拒绝不等于证明写不进去** |
@@ -707,26 +841,88 @@ things and nothing else.
   runtime, which consumer in the capture chain read the section, and its order relative to `0x041C7E80`
   are all still unknown** (red-team #13).
 
+### That evening: Fn2 and “effect in 2–3 s” also reached hardware (navv34)
+
+The navv28 card from the morning had a broken Fn2 tap, so the above only proves “live view + JPEG carry
+the LUT”. In the evening we switched to **navv34** (`navv31` + 5 ms fast sampling) and, in pass-through,
+**tapping Fn2 really did open the menu**:
+
+```
+verdict=HOOKED ... when=final frames=401 suppressed=133 passed=268
+away=1 awaystate=menu awaytap=1 awayseen=1 awayfn2=214 awaykp=5 awaykptask=1
+lutcard=1 lutstr=4 lutstrp=100 lutf=995 apbl=995 apfix=0
+```
+
+| Field | What it shows |
+|---|---|
+| `awaystate=menu` + `suppressed=133` | our menu really owned the screen for 133 swaps (it was not “drawn and then painted over”) |
+| `awaytap=1` `awayfn2=214` | one 214 ms tap was caught; `awayseen=1` = a press edge was seen |
+| `lutf=995 apbl=995 apfix=0` | this flight took the dispatcher path; LUT apply kept being called |
+| `awaykp=5 awaykptask=1` | the 5 ms fast-sampling task was created |
+
+**What this flight adds**: in pass-through an Fn2 tap opens the menu; the live view carries the LUT within
+**2–3 s** (operator’s record, milestone commit `aacb9d7`); holding 2 s exits cleanly. **What it still does
+not prove**: the colours of the 12 looks, the 8-slot switch, changing strength in the menu, RAW.
+
+The raw log is the workspace file `out/hwlog-2026-12-12-navv34-away-menu.log` (not in git); it is copied
+in full into the “Evidence appendix” of [`docs/USAGE.md`](docs/USAGE.md).
+
 ## What works now
 
 | Capability | Status |
 |---|---|
-| Live view carries the LUT after card insertion | ✅ hardware (navv28 + inverting table) |
-| The JPEG carries the LUT | ✅ hardware (same card) |
+| Live view carries the LUT after card insertion | ✅ hardware (navv28 / navv34 + inverting table) |
+| The JPEG carries the LUT | ✅ hardware (navv28, same inverting table) |
 | `AWAY=1` pass-through: hooks installed, UI off-screen, camera live view on the panel | ✅ hardware (`awaystate=pass`) |
 | `.cube → NOVALUT.BIN` converter (2..65 points, DOMAIN, `--gamut`) | ✅ offline, re-computable: 35 self-tests; byte-exact reproduction of the identity table and the hardware-tested inverter (with `--serial`, to reproduce the old serial) |
 | 12 film looks (`out/luts/`: `.cube` + `NOVALUT.BIN` + preview) | 🧪 offline (workspace build output, not in git) |
-| Up to 8 LUT slots on one card, switched live in the menu | 🧪 offline (navv32/navv33) |
-| Strength `LUTSTR=0..4` (0/25/50/75/100%, 4 = the card table untouched) | 🧪 offline (navv21; never on hardware) |
-| Fn2 tap opens the menu / hold 2 s to exit with `Restored: OK` | 🧪 offline (navv31/navv33) |
+| Up to 8 LUT slots on one card, switched live in the menu | 🧪 offline (navv32/navv33; **never on hardware**) |
+| Strength `LUTSTR=0..4` (0/25/50/75/100%, 4 = the card table untouched) | 🧪 offline (navv21; **changing it from the menu has never been on hardware**; the card-level `LUTSTR` did run with navv28/navv34) |
+| Tap Fn2 once in pass-through to open the menu / tap again to return to the live view | ✅ hardware, 2026-12-12 (navv34; log `awaystate=menu awaytap=1 awayfn2=214`) |
+| Hold Fn2 for about 2 s → `Restored: OK`, back to stock | ✅ hardware (clean exit on the same flight; 145 offline assertions from navv22/navv33 back it up) |
 | No double colouring on playback (caller-LR split) | 🧪 offline (navv20) |
+| First boot after a cold start (battery fitted/changed) | ⚠️ **the payload may not load** — boot a second time or hot-plug the card; see “Known limitations” |
 | No flash writes | ✅ by design: the payload has no flash-write path |
 
-**One card, one payload.** The current combined card is **navv33** (= `navv32`’s 8 slots + `navv31`’s Fn2
-fix + `navv28` pass-through), sealed **271,920 B** / sha256 `9d098472…`. It packs everything above into
-one card; apart from “LUT in the live view and in the JPEG”, all of it is offline-verified only.
+**One card, one payload.** Three parallel lines; do not mix them:
+
+| Payload | Sealed | In one line | On hardware? |
+|---|---:|---|---|
+| **`navv34`** | 270,824 B / `ac918b7d…` | `navv31` + 5 ms fast Fn2 sampling; pass-through LUT | ✅ 2026-12-12 (inverted live view, Fn2 opened the menu, clean exit) |
+| `navv35` | 271,364 B / `7856a7c0…` | `navv31` + a fresh signature every boot (fixes “first boot does nothing”) | 🧪 offline, **not on hardware** |
+| `navv33` | 271,920 B / `9d098472…` | `navv32`’s 8 slots + `navv31`’s Fn2 + `navv28` pass-through | 🧪 offline, **not on hardware** |
+
+The hardware LUT result comes from two cards: **navv28** (live view + JPEG) and **navv34** (Fn2 opens the
+menu, effect in 2–3 s, clean exit).
 
 ## Using the real-time LUT
+
+> **Remember this one thing first; it saves most “the card must be broken” doubts: the first boot after a
+> cold start may not take effect.** Early in the GX9’s boot the loader reads the card before the file
+> system is fully ready; if that read comes up short (short read / bad block), the payload’s `GX9S`
+> self-check **returns silently** — not one byte of log on the card, and the picture does not change
+> (that is exactly what happened to navv28 on its first insertion on 2026-12-12,
+> [`reports/away-install-bug-2026-12-12.md`](reports/away-install-bug-2026-12-12.md) §1.1).
+> **A second boot normally works** (seen twice on the same body); **hot-plugging the card** is even less hassle (section 0 below).
+>
+> The step-by-step version — expected behaviour after every action, the troubleshooting table and the
+> source of every claim — is **[`docs/USAGE.md`](docs/USAGE.md)**. This section is the condensed one.
+
+**Evidence marks** (the same everywhere in this repo): ✅ hardware (a log or photo you can check) ·
+🧪 offline (assertions / simulation / real firmware instructions) · ⚠️ unproven.
+
+### 0. Three ways to get the card in (in order of preference)
+
+| Way | How | Effect appears in | Evidence |
+|---|---|---|---|
+| **Hot-plug** (recommended, zero risk) | Power on **without a card** → wait for the camera’s own screen → **insert the card** | about 3 s (≤5 s) | ✅ hardware, 2026-12-07 canary: boot without a card → insert → `GX9TRIG.TXT` appears on the card ([`reports/MORNING-CHECKLIST.md`](reports/MORNING-CHECKLIST.md) §J); card swapping has used hot-plug ever since |
+| **Second boot** | Card in the camera (inserting it after power-off is fine too) → power off with the power switch → power on again (do **not** pull the battery) | 2–3 s | ✅ hardware, 2026-12-12: the navv34 card inverted the whole live view (milestone commit `aacb9d7`; the decision tree for the appearance time is in [`reports/lut-boot-timing-2026-12-12.md`](reports/lut-boot-timing-2026-12-12.md) §6) |
+| **First boot after a cold start** (battery fitted/changed) | Card already in, just power on | **may not take effect at all** | ⚠️ known issue, see “Known limitations (read this first)” |
+
+> Why hot-plug works: the payload runs inside the **card-mount callback**, and inserting a card while the
+> camera is running triggers the mount again. By then the file system is mounted and the display is
+> already initialised ([`reports/collab-2026-12-08.md`](reports/collab-2026-12-08.md) §2). On a cold start
+> the loader runs before any of that exists.
 
 ### 1. Build the card
 
@@ -734,67 +930,146 @@ A “one look, insert and shoot” card has four files in the card root (8.3 nam
 
 | File | Size | Role |
 |---|---:|---|
-| `GX9LDR.BIN` | 271,920 B | navv33 sealed payload (the current combined card; offline-verified) |
-| `NOVAHOLD.CFG` | 475 B | switches: `AWAY=1 LUTHOOK=1 LUTSTR=4 REAL=0 P9REAL=0` (no camera-setting writes); the combined card also sets `LUTSLOT=0` etc. Must be ≤512 B |
+| `GX9LDR.BIN` | 270,824 B | the navv34 sealed payload (the version that ran on hardware on 2026-12-12) |
+| `NOVAHOLD.CFG` | ≤511 B | switches: `AWAY=1 LUTHOOK=1 LUTSTR=4 KEYPOLL=5 REAL=0 AWAYBOTH=1 AWAYLOG=1` |
 | `NOVALUT.BIN` | 2,948 B | the LUT you want (32 B header + 729 nodes × 4 B) |
 | `NOVALANG.BIN` | 75,008 B | Chinese language pack |
 
-> Multiple looks: up to 8 slots. Slot 0 = `NOVALUT.BIN`; slots 1..7 = `NOVALU0.BIN`..`NOVALU6.BIN`
-> (renamable with `LUTNAME0..7`, 8.3). Write `LUTSLOT=0..7` in the CFG to pick the boot slot; row 4 of the
-> Looks page, `LUT slot`, switches it live. The slot number is not persisted: a reboot returns to the
-> CFG’s `LUTSLOT`. **This multi-slot path is offline evidence only.**
+> **Which payload?** All three cards are `AWAY=1` pass-through; they differ only in what was fixed and
+> whether it has been on hardware:
+>
+> | Payload | Size | Adds | On hardware? |
+> |---|---:|---|---|
+> | **navv34** | 270,824 B | pass-through LUT + **5 ms fast Fn2 sampling** (a tap opens the menu) + hold 2 s to exit | ✅ 2026-12-12: inverted live view, Fn2 opened the menu, clean exit |
+> | navv35 | 271,364 B | navv31 + **a fresh signature every boot** (fixes “first boot does nothing”) + a magenta corner dot | 🧪 offline (gate simulation + unicorn), **not on hardware** |
+> | navv33 | 271,920 B | navv32’s **8 slots** + navv31’s Fn2 | 🧪 offline, **not on hardware** |
+>
+> **Only navv33 has slots**, and that path has never been on hardware; to change a look you change
+> `NOVALUT.BIN` (section 3).
 
-**Generate it directly:**
+**Build the two navv34 cards** (pass-through + a no-LUT control; they differ only in one `LUTHOOK` line):
 
 ```sh
-sh port/gx9/navv33/build_navv33.sh                  # 271,920 B; 1,274 own assertions + 20 parent suites, 2,608
-python port/gx9/navv33/mk_cards_navv33.py --force   # desktop GX9卡-LUT总卡 (a 3-slot demo card)
+sh port/gx9/navv34/build_navv34.sh                  # 270,824 B; 3,539 assertions
+python port/gx9/navv34/mk_cards_navv34.py --force   # desktop GX9卡-navv34-反相 / GX9卡-navv34-反相-无LUT
 ```
 
-**A card shaped exactly like the hardware-verified one** (navv28 + inverter, single look):
+**To reproduce the JPEG evidence from the morning of 2026-12-12** (navv28 + the inverter, single look;
+its Fn2 tap is broken, so use it only to reproduce that evidence):
 
 ```sh
 python port/gx9/navv28/mk_cards_navv28.py --force   # GX9卡-LUT直通 / GX9卡-LUT直通-无LUT
 ```
 
-### 2. Insert the card
+### 2. Inserting the card (hot-plug preferred)
 
-Insert the card → power the camera on → wait about 3 seconds. With `AWAY=1` our UI does not occupy the
-screen: you see the camera’s own live view, with the LUT already applied by the firmware from the table
-on the card. Frame and shoot; stills are JPEG. **This is the part verified on hardware on 2026-12-12.**
+1. Power the camera on **with no card** and wait for its live view (about 3 s).
+2. Insert the card.
+3. **Watch the live view** for 3–5 s. With the inverter on the card the whole frame should turn into a
+   negative (white paper goes black, black text goes white). A normal look may shift only a few levels
+   and is not visible by eye, so read the log first (section 5).
+4. No change? Take the card out and read `NOVAHOLD.LOG`: **no log at all** ⇒ the payload did not run this
+   time, so insert the card again (hot-plug can be repeated without powering off); **a log exists** ⇒
+   read it with section 5.
 
-From `a:\NOVAHOLD.LOG` in the card root:
+> Removing and re-inserting the card **installs again**; if the card stays out for more than about 2–4 s the
+> watchdog takes the exit path first (section 4) and the next insert reinstalls — both are normal.
+
+### 3. Menu / change look / strength / exit
+
+**Opening the menu (verified on hardware):** in pass-through, **tap Fn2 once** — it acts on the press, you
+do not have to wait for the release. The menu takes the screen and starts on the `Interface` page; press
+**←/→** to page over to `Looks` (page 7).
+
+The three `Looks` rows (navv34; only navv33 has the fourth row, `LUT slot`):
+
+| Row | Values | What it does |
+|---|---|---|
+| `LUT On/Off` | `OFF` / `ON` | master switch; only `ON` writes the card table into the LUT section |
+| `LUT select` | `Identity` / `Card file` | `Identity` = the identity table (no visible look); `Card file` = use `NOVALUT.BIN` from the card |
+| `LUT strength` | `0%` / `25%` / `50%` / `75%` / `100%` | strength; it rewrites the section immediately, so the live view changes as you confirm |
+
+Keys: **↑/↓ select a row** → `SET` enters edit mode (yellow frame + `>`) → **↑/↓ change the value** →
+`SET` confirms → **Fn2** returns to the live view.
+
+> A strength changed in the menu is also saved to `NOVAUI.CFG` on the card, **but on the next boot the
+> `LUTSTR` in `NOVAHOLD.CFG` wins** (a card that spells `LUTSTR=4` is back at 100%). To change the
+> strength permanently, edit `NOVAHOLD.CFG`.
+
+**Changing the look:** one card holds one `NOVALUT.BIN`, and there is exactly one way to change it —
+overwrite `NOVALUT.BIN` in the card root (keep the name and the 2,948 B length), then “exit → swap the
+card contents → insert again”. The converter uses a **content hash** as the serial by default, so a new
+table means a new signature and the firmware re-uploads it; `--serial` exists to reproduce an old table,
+so do not use it to pin a new table to an old signature.
+
+**Exit (back to stock):** **hold Fn2 for about 2 seconds** → `Restored: OK` shows for about 2 s → the
+single release path restores every site this run changed, byte for byte (log `rel=0` + `rsite=`). If the menu hangs, **hold BACK + AF/AE
+together for 2 s** (hard exit). All four exit triggers are in section 4.
+
+### 4. Exiting and going back to stock
+
+**Four exit triggers, one shared release path** (`nova_release_run()`, unified since navv22):
+
+| Trigger | How | Evidence |
+|---|---|---|
+| Hold Fn2 for about 2 s | works in pass-through and in the menu; in pass-through it takes the hard-exit path (log `exit=hard`) | ✅ hardware, 2026-12-12 |
+| `Exit NOVA` (last menu row) + `SET` | inside the menu | 🧪 offline (navv22 assertions) |
+| **Hold BACK + AF/AE together for 2 s** | hard exit, **works even if the menu hangs** | 🧪 offline (navv22 / navv31 assertions) |
+| Remove the card | the watchdog probes every 2 s; two failed opens in a row mean “card gone” | 🧪 offline (navv22); not on hardware |
+
+The screen shows `Restored: OK` (for about 2 s) and the camera is back to stock behaviour.
+
+**Back to stock completely (RAM included):**
+
+1. Take any of the exit triggers above until `Restored: OK`.
+2. Power off with the **power switch** (not by pulling the battery).
+3. **Pull the battery for ≥2 minutes** — the GX9 does not clear RAM when switched off, so this is the step
+   that actually drops RAM.
+4. Remove the card.
+5. Boot **without the card** = a stock camera.
+
+> **Pulling the card while it runs also exits** (`EXITWATCH=1`, the default): about 2–4 s later the watchdog
+> takes the same release path, and inserting the card again reinstalls the payload. So “swapping the card
+> contents” is really an automatic exit + automatic reinstall; `EXITWATCH=0` is a regression-test switch,
+> do not turn it off in daily use.
+
+### 5. Reading the log (`NOVAHOLD.LOG` in the card root)
+
+On a good card, in pass-through with the menu open, the `when=final` line looks like this (navv34 on
+hardware, 2026-12-12, trimmed):
 
 ```
-away=1 awaystate=pass awaylut=1 luthook=1 lutcard=1 lutstr=4 lutf=<grows> apbl=<grows>
+verdict=HOOKED ... when=final frames=401 suppressed=133 passed=268
+lutcard=1 lutstr=4 lutstrp=100 lutf=995 apbl=995 apfix=0 lutlive=1
+away=1 awaystate=menu awaytap=1 awayseen=1 awayfn2=214 awaykp=5 awaykptask=1
 ```
 
-- `awaystate=pass`: pass-through (the menu is not on screen).
-- `lutcard=1`: `NOVALUT.BIN` passed the magic/length/CRC checks; on `0` check `lutcardwhy` (`0x67` file
-  missing/unopenable, `0x68` header/CRC wrong, `0x69` node out of range).
-- `lutf` / `apbl`: how many times the firmware called the LUT apply. If it grows, the hook really is being
-  called by the firmware.
-- `lutstr=4`: the card table untouched; 0 is the identity table (**explicitly writing 0 means “no LUT” —
-  a card-level trap**).
+| Field | Good value | Meaning |
+|---|---|---|
+| `verdict=HOOKED` | — | the payload installed (`REFUSE why=0x…` is explained in `reports/`) |
+| `away=1 awaystate=` | `pass` / `menu` | `pass` = pass-through live view; `menu` = our menu owns the screen |
+| `awaytap=` | ≥1 | an Fn2 tap was seen; `awayfn2=` is how long that press lasted (ms) |
+| `lutcard=1` | 1 | `NOVALUT.BIN` passed magic/length/CRC; on `0` check `lutcardwhy` (`0x67` missing/unopenable, `0x68` header or CRC wrong, `0x69` node out of range) |
+| `lutstr=4` `lutstrp=100` | 4 / 100 | the card table untouched; **`LUTSTR=0` is the identity table = no LUT (a card-level trap)** |
+| `lutf` / `apbl` | growing | how many times the firmware called LUT apply (`apbl` = the dispatcher path); a growing `apfix` means the fixed-image path |
+| `luthook=1` | 1 | the LUT hook is installed |
+| `awaykp=5 awaykptask=1` | — | navv34’s 5 ms fast sampler task was created |
 
-> navv33’s pass-through mode rewrites the log every 200 frames (`AWAYLOG=1`), so `lutf`/`apbl` keep
-> growing; the hardware-verified navv28 writes this line at install only, so its `lutf=1` must **not** be
-> read as a runtime count (see above).
+> ⚠️ In navv34 and earlier, `lutflags=0x07` / `lutmode=7` are **compile-time constants**; they are not
+> evidence that the section was written or read. navv35 is the first version that prints the real values
+> (`lutflags/lutmode/lutunit/lutsig/lutshadow`).
 
-### 3. Adjust strength / change look / exit
+### 6. Four things to check when nothing happens
 
-**Card level (the verified shape):** change `LUTSTR=0..4` in the CFG, or replace `NOVALUT.BIN`. Before
-changing the card, leave the current session (hold Fn2 for about 2 s, or pull the battery for
-≥2 minutes), then re-insert the card.
+| Symptom | Check first |
+|---|---|
+| Nothing on the first boot after a cold start | Boot again or hot-plug (section 0) — the card is not broken |
+| Hot-plugged, still no change | No `NOVAHOLD.LOG` on the card ⇒ the payload did not run (re-insert / try another card); a log exists ⇒ section 5 |
+| The look is there but the menu will not open | A short tap can fall between two samples; tap again; still nothing → see “Known limitations” |
+| Changing something in the menu does nothing | Check `LUT On/Off=ON` and `LUT select=Card file`; `LUTSTR=0` is the identity table |
 
-**Menu level (navv33, offline-verified):** tap Fn2 → the menu opens directly on row 4 of the Looks page,
-`LUT slot`. The four rows are `LUT On/Off` / `LUT select` / `LUT strength` / `LUT slot`; changing strength
-or switching a slot writes the section immediately. Tap Fn2 again to return to the live view; **hold Fn2
-for about 2 seconds** → the screen shows `Restored: OK` and the single release path returns to stock.
-
-**Back to stock:** we **never write flash**. **Hold Fn2 for about 2 seconds** (or use the `Exit NOVA` row) and
-the camera behaves as stock again; pull the battery for ≥2 minutes to clear RAM; a later boot **without
-the card** is stock. **Pulling the card does not stop the current session** — the hooks are already in RAM.
+The full troubleshooting table (with “one look at the card and you know” criteria and the log behind every
+row) is in **[`docs/USAGE.md`](docs/USAGE.md)**.
 
 ## Adding your own LUT
 
@@ -885,7 +1160,7 @@ a hardware pass.
 - **Never on hardware**: the other 5 page-0 whitelist rows, the 16 page-0 write paths that are not
   opened, page-9 writes (7 whitelist rows), `MUTEKEY=2`, the UI-task queue, `WHITELIST_STRICT=1`,
   `L1A2STEP`, the NAND backup. (The real-time LUT went on hardware on 2026-12-12 with navv28 + the
-  inverting table, see above.)
+  inverting table; in the evening navv34 added “Fn2 opens the menu” and “effect in 2–3 s”, see above.)
 - **navv19 itself is not on hardware either**: site adoption, per-commit log save and the periodic
   `when=final` rewrite have offline evidence only.
 - **A page that reacts is not a row that works**: paging / selection / editing on pages 1–9 were all
@@ -959,7 +1234,8 @@ novahold → navv2 → navv3 → navv4 → navv5 → navv6 → navv9 → navv10 
          → navv17 (fuse retired) → navv18 (whitelist-gated writes)
          → navv19 (site adoption + write-log hardening)
          → navv20 (LUT playback split) → navv21 (strength) → navv22 (exit) → navv26 (combined)
-         → navv28 (LUT pass-through) → navv31 (Fn2) → navv32 (slots) → navv33 (merged, current)
+         → navv28 (LUT pass-through) → navv31 (Fn2) → navv32 (slots) → navv33 (merged)
+         → navv34 (fast Fn2 sampling; on hardware) → navv35 (per-boot signature; not on hardware)
 ```
 
 | Payload | Added over the previous one | Artefact |
@@ -988,10 +1264,13 @@ novahold → navv2 → navv3 → navv4 → navv5 → navv6 → navv9 → navv10 
 > `navsub` is a standalone experiment (9,712 B / `88cbc4d0…`, 202 assertions) testing whether a
 > synthetic `sub` table can get `0x7C` through the level-2 gate; it is **not** in the product chain.
 >
-> **The LUT era (navv20–navv33) is not listed version by version**: see `reports/navv20-2026-12-11.md`
-> … `reports/navv33-2026-12-12.md`. The current combined card is **navv33 = 271,920 B / sha256
-> `9d098472…`** (navv32’s 8 slots + navv31’s Fn2 fix + navv28 pass-through); offline evidence only.
-> The hardware LUT result comes from **navv28** (268,616 B / `3d3e56aa…`).
+> **The LUT era (navv20–navv35) is not listed version by version**: see `reports/navv20-2026-12-11.md`
+> … `reports/navv35-2026-12-12.md`. Three parallel lines; do not mix them:
+> **navv34** (270,824 B / `ac918b7d…`, navv31 + 5 ms fast Fn2 sampling) **has been on hardware**;
+> **navv35** (271,364 B / `7856a7c0…`, navv31 + a fresh signature every boot) is offline-only evidence;
+> **navv33** (271,920 B / `9d098472…`, navv32’s 8 slots + navv31’s Fn2 + navv28 pass-through) is also
+> offline-only. The hardware LUT result comes from **navv28** (268,616 B / `3d3e56aa…`, live view + JPEG)
+> and **navv34** (Fn2 opens the menu).
 
 ### How it works
 
@@ -1074,6 +1353,8 @@ SD card                    flash (one-time flash)                  RAM
    `python port/gx9/navv19/mk_cards_navv19.py --force`
    (`GX9卡-navv19-写-最小` / `GX9卡-navv19-零写`).
 2. Power on the camera, insert the card — about 5–8 seconds later the screen becomes the NOVA menu.
+   (The first boot after a cold start may not load; see “Known limitations”. **A hot-plug or a second
+   boot is more reliable.**)
 3. **↑/↓** select a row, **MENU/SET** enters edit and confirms, **Fn2** / **AF-AE LOCK** exits,
    **←/→** flips pages.
 4. **Exit with Fn2**: it releases the hooks and writes the final log; since navv19 the summary is also
@@ -1081,7 +1362,8 @@ SD card                    flash (one-time flash)                  RAM
    GX9's power switch is a soft switch and RAM survives until the battery is pulled, so press Fn2
    before switching off. To clear everything: pull the battery for ≥ 2 minutes.
 
-> The CFG must stay ≤ 512 bytes (the firmware truncates silently). Filenames must be 8.3. Each
+> The CFG must stay **≤511 bytes** (`p_file_read` only reads `sizeof cfgbuf - 1`; longer files are
+> truncated). Filenames must be 8.3. Each
 > payload has its own CFG name (`NOVAHOLD.CFG` / `NAVSET.CFG`) — **do not rename them**.
 > `OSDOFF` / `MUTEKEY` / `UIHOOK` / `UIQ` / `LUTHOOK` / `LUTPROBE` / `L1A2STEP` default to 0;
 > change one at a time. `REAL` / `P9REAL` default to 1, but the two navv19 cards only enable the
@@ -1211,7 +1493,7 @@ tools/                .cube→NOVALUT converter, card builder, LUT-library check
 kit/                 firmware container tools (decrypt / rebuild / call-site scanner) + payload sealing
 tests/               cross-module tests (end-to-end card package, doc-number consistency)
 reports/             technical reports (firmware map, L2 commit, page 0/9 map, red team, recovery)
-docs/                document index + capability matrix + quality method (`docs/QUALITY.md`)
+docs/                document index + capability matrix + quality method (`docs/QUALITY.md`) + **the user manual `docs/USAGE.md`**
 docs/hwlogs/         raw hardware logs (4 from 2026-12-11 + 1 LUT log from 2026-12-12)
 docs/lut_on_1*.png   hardware LUT evidence photos (LUT on / re-inverted)
 docs/lut-looks-preview.png  offline preview of the 12 looks (synthetic chart)
@@ -1232,7 +1514,8 @@ Requires clang (ARM target), Python 3, and `unicorn` / `capstone` (offline asser
 
 ```sh
 sh verify_all.sh                                    # all 48 gates (46 expected PASS + 2 KNOWN)
-sh port/gx9/navv33/build_navv33.sh                  # current combined card (1,274+41 own + 20 parent suites, 2,608)
+sh port/gx9/navv34/build_navv34.sh                  # LUT line, on hardware (802 own + 20 parent suites, 2,677)
+sh port/gx9/navv33/build_navv33.sh                  # LUT line, 8 slots (1,274+41 own + 20 parent suites, 2,608; not on hardware)
 sh port/gx9/navv19/build_navv19.sh                  # menu line navv19 (921 assertions)
 python tools/cube2novalut.py --selftest             # LUT converter, 35 checks
 python docs/gen_capability.py --check               # matrix agrees with its sources (needs workspace out/)
@@ -1307,13 +1590,16 @@ and in the first rows below.
 
 | Item | Real behaviour |
 |---|---|
-| **LUT hardware evidence is one table, one card** | ✅ 2026-12-12: navv28 + the inverting table, in the live view and in the JPEG. **❌ The 12 looks, the 8-slot switch, the `LUTSTR` rungs, the Fn2 tap/hold, the playback split and RAW all have offline evidence only**; the hardware card’s Fn2 tap was broken at the time |
-| **9³ = 729 nodes is the firmware hard limit** | ⚠️ A 33³ `.cube` must be resampled to 9³ (9/33 = 27% of the samples per axis). Strong looks get coarser transitions; panel 4 of each preview (×4) shows it. Not a converter error |
+| **The LUT hardware evidence is still one table (the inverter)** | ✅ 2026-12-12: navv28 proved “live view + JPEG”; navv34 proved “tap Fn2 in pass-through opens the menu, effect in 2–3 s, clean exit”. **❌ The colours of the 12 looks, the 8-slot switch, changing `LUTSTR` from the menu, the playback split and RAW all have offline evidence only** |
+| **The first boot after a cold start may not load the payload** | ⚠️ On the first boot after fitting/changing the battery the loader reads the card before the file system is ready; a short read or bad block makes the `GX9S` self-check **return silently** (the only early return in `entry()` that writes no log) — not one byte of log on the card, no change on screen (navv28’s first insertion on the morning of 2026-12-12, [`reports/away-install-bug-2026-12-12.md`](reports/away-install-bug-2026-12-12.md) §1.1, [`reports/lut-boot-timing-2026-12-12.md`](reports/lut-boot-timing-2026-12-12.md) §4 M1). **Workaround**: a second boot (no battery pull) or a hot-plug (section 0 of “Using the real-time LUT”). navv35 fixes the firmware-gate side with a fresh signature per boot — 🧪 offline, **not on hardware** |
+| **Fn2 short-press sampling is not reliable yet** | ⚠️ In pass-through the camera’s own UI reads the same key word, so a ~100 ms tap can fall exactly between two of our samples (that card: ≈43 ms per swap, ≈23 Hz) and be **lost entirely**: on 2026-12-12 afternoon, two Fn2 presses on the navv31 card never opened the menu (`suppressed=0`, [`reports/navv34-2026-12-12.md`](reports/navv34-2026-12-12.md) §2.1 / §2.4). navv34 adds a 5 ms fast-sampling task and the menu now opens on hardware (`awaytap=1`), but **that is a single press, not enough samples**; if nothing happens, tap again |
+| **Crash → automatic reboot loop: remove the battery and the card together** | ⚠️ Repeated reboots power the IBIS (stabiliser) again and again, with a **clicking / dull thud**. The other route’s README (`Mujito123/NAJMAH-GX9`) warns that such a loop needs **battery and SD removed together**, or the IBIS hardware may be damaged. **This is a competitor’s self-report with no known instance (⚠️ grade C), but the price is too high not to treat as the worst case**: pull the battery to cut power, then remove the card; both must be out before the next power-up. See [`docs/USAGE.md`](docs/USAGE.md) §11 |
+| **9³ = 729 nodes: strong looks transition more coarsely than 33³** | ⚠️ A 33³ `.cube` must be resampled to 9³ (9/33 = 27% of the samples per axis). Strong looks get coarser mid-tones than 33³; panel 4 of each preview (×4) shows it. This is the format limit, not a converter error |
 | **RAW does not carry the LUT** | ⚠️ No RAW shot was taken on the GX9. The official semantics of Panasonic’s Real Time LUT on sibling bodies (the S9/S5II generation) is “LUT cannot be applied to RAW; in RAW mode it only applies to live view and playback thumbnails” (S5II manual; see `reports/other-bodies-lut-2026-12-12.md`). The GX9 is expected to behave the same; **unverified** |
 | **Playback does not colour twice** | 🧪 offline: navv20 splits by caller LR; the playback path (`LR=0x0403E07A`) clears the section’s flags/value/mode to 0 without writing nodes, and the next live-view apply writes mode 7 back. **Not on hardware** |
 | **Colour accuracy of strong looks** | ⚠️ The inverter is a mathematically decidable probe; it does not prove that an arbitrary look’s skin tones, highlights or gamut edges match the preview on hardware. The preview uses an interpolator model inferred from `lut3d.h`, not one read out of the firmware |
 | **Chinese labels for the LUT rows** | ⚠️ The language pack does not contain the four strings (`LUT On/Off` / `LUT select` / `LUT strength` / `LUT slot`): they are new navv13/navv32 product strings, not upstream copies, so the Chinese UI falls back to English. The function is unaffected (see the `R_LOOKS` comment in `port/gx9/navv33/nav_pages_v8.c`) |
-| **We never write flash** | ✅ The payload has no flash-write path. Hold Fn2 for about 2 s (or use the `Exit NOVA` row) and the camera is stock again; pull the battery for ≥2 minutes to clear RAM; a later boot without the card is stock. **Pulling the card does not stop the current session** |
+| **We never write flash** | ✅ The payload has no flash-write path. Four exit triggers (hold Fn2 ~2 s / the `Exit NOVA` row / BACK + AF/AE held 2 s / the card-gone watchdog) share one release path; `Restored: OK` means stock again. Pull the battery for ≥2 minutes to clear RAM; a later boot without the card is stock. **Since navv22, pulling the card also exits after about 2–4 s** (`EXITWATCH=1` by default) |
 | **Page-0 writes: only 6 whitelist rows open** | ✅ All 38 write paths were really dispatched once: CLEAN **13** / SIDEBAR **3** / ABORT **22**. Of page 0's 22, only **6** pass the gate: `0x0016 0x0029 0x0018 0x0090 0x0017 0x007E`; the other 16 **do not write `G_BLOCK` and do not call the dispatcher** on SET, logging `ok=0 why=notwhitelisted class=…`. **Only `0x0016` has been pressed on hardware** |
 | **`0x000A` / `0x001A` blacklist** | ⛔ Committing silently changes other settings and the write-back does not undo it: `0x000A` clears `0x061381FA/FB/201` (3 B), `0x001A` sets `0x03EAF066`/`0x0613B57E` to `0x2B` (4 B). Refused since navv18 with the toast "Changes other settings: not opened"; `L1A2STEP=1` no longer opens `0x001A` either |
 | **The other 14 page-0 rows** | ⚠️ 13 rows have an unmodelled handler tail (page 0's share of the 22 ABORTs) + `0x0007`'s value encoding is unproven → refusal classes `preview` / `unproven`. The menu marks the value with `*` and explains in the help line; **refused is not the same as proven unwritable** |
