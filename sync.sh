@@ -8,7 +8,7 @@ MSG=${1:-"sync: refresh from workspace"}
 python - "$SRC" "$DST" <<'PY'
 import sys, pathlib, shutil
 SRC=pathlib.Path(sys.argv[1]); DST=pathlib.Path(sys.argv[2])
-INC={".c",".h",".S",".s",".py",".sh",".patch",".md",".mk",".txt",".cfg",".json"}
+INC={".c",".h",".S",".s",".py",".sh",".patch",".md",".mk",".txt",".cfg",".json",".ld"}
 SKIP={".o",".elf",".bin",".pyc",".su",".dylib",".exe",".log",".dis",".a",".so"}
 n=0
 for sub in ("port","kit","tests"):

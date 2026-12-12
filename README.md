@@ -1,6 +1,10 @@
 # gx9-nova-menu
 
 
+> **并行队友**：`FuchaZ/gx9-firmware-lab` 是一位在本仓库代码树上**并行开发**的队友，
+> 他的仓库放着分析与针对本仓库的补丁（`patches/gx9-nova-menu/`）。我们欢迎这些补丁被合入；
+> 他的独立发现（例如 LUT 回放路径 `0x0403E07A` 与 DMB/DSB 完成栅栏）已经帮助我们修正过路线。
+>
 > **第三方项目免责**：本项目与 `FuchaZ/gx9-firmware-lab`、`Muyky/gx9-film-test`、`hoangphi01/novax9`、
 > `Mujito123/NAJMAH-GX9` 等**没有任何合作或背书关系**。特别是 `Mujito123/NAJMAH-GX9` 使用了本项目的
 > loader base 与头文件，但**作者自述从未上机**，且其 CC0 声明与 NOVA 的 MIT + Commons Clause 不兼容。

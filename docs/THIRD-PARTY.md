@@ -14,7 +14,7 @@
 
 | 项目 | 关系 | 我们的态度 |
 |---|---|---|
-| `FuchaZ/gx9-firmware-lab` | 同一台相机的另一条路线（刷 flash + 只读侦察）。我们互相交换过地址与坑，但**代码各自独立** | 只作参考 |
+| `FuchaZ/gx9-firmware-lab` | **并行队友**：读本项目后在**本仓库的代码树**上并行开发，自己的仓库只放文档/分析与针对本仓库的补丁（`patches/gx9-nova-menu/*.patch`） | **合作者，欢迎合入** |
 | `Muyky/gx9-film-test` | 12-10 开源的纯 RAM 注入实现 | 只作参考 |
 | `hoangphi01/novax9` | 越南作者的 GX9 固件项目，**源码未全开** | **不推荐安装**（有人试装出过事故） |
 | `Mujito123/NAJMAH---Lumix-GX9-mod-inspired-by-NOVA` | 12-10 出现的整合项目：同时打包 novax9 的安装路径、**我们的 loader base `0x00A13000`**、上游 NOVA 的 UI | 见下 |
