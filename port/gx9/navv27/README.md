@@ -138,7 +138,7 @@ psrest=0x0b/0x01 orig=0x0b/0x01 pub=1 sync=eep:mir:eff=ok ...
 若 publisher 被调用过就再发布一次让 RAM/生效副本跟上；然后读回三处算 `rb=ok/fail`。
 **不**会把整块 664 B 反向覆盖（外部写进来的字节不是我们的，F9 断言它保持原样）。
 
-`check_navv27.py` D 组静态证明：`pstyle.c` 里 `p_poke8` 的目标只有 `PS_EEP_STYLE`/`PS_EEP_VAR`；
+`check_navv27.py` D 组静态证明：`pstyle.c` 里 `p_poke8` 的目标只有 `PS_EEP_STYLE`/`PS_EEP_VAR`（run/rollback/restore 共 6 个调用点，两个目标）；
 全树没有对 `0x0613B51A/B`、`0x0613810C/D` 的 store；`0x84003AB3` / `0x04003AB2` 一次都不出现。
 
 ---

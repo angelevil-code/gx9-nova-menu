@@ -94,6 +94,24 @@
 > **纠正了我的判据** —— 持屏期间显示链一直在跑，不能比总数，要比 **unit=1 的计数**。
 >
 > 台账 304 条（open 7）｜门禁 44 道
+> # 🏆 2026-12-12 · **初心达成：GX9 有了真正的实时 LUT**
+>
+> **真机实证（不是推断）**：
+> - 插 `GX9卡-LUT直通`（navv28 `AWAY=1 LUTHOOK=1 LUTSTR=4` + 反相表）→ **取景画面整幅反相**（用户目视）
+> - **拍出来的 JPEG 也反相**：把 JPEG 再反相一次得到完全自然的室内照片（`out/lut-jpeg-test/photos/lut_on_1_inverted.png`）
+> - 卡上日志：`verdict=HOOKED away=1 awaystate=pass awaylut=1 lutcard=1 lutstr=4 lutf=1 apbl=1`
+>
+> **⇒ GX9 原本没有实时 LUT，现在有了：取景看得见、照片带 look、插卡即有、拔卡回原厂。**
+>
+> ### 我在这一天里推翻了自己 4 个判断
+> ①「我们只有取景预览」从未验证 ②「往显示链 section 注入」而上游钩的是造镜像的生产者
+> ③「比拍照前后的上传次数」会次次误报 ④「拍照链没有 consumer ⇒ JPEG 不可能带 look」——**结果 JPEG 带了**
+>
+> ### 下一步（全速）
+> `navv31` 修 Fn2 切换 · `lut-library` .cube→NOVALUT 转换器 + 现成 film look · `lut-strength-verify` 强度与回放门控验证
+>
+> 台账 309 条（open 7）｜门禁 45 道
+
 
 
 
