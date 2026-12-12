@@ -1,3 +1,30 @@
+# navv42 — navv40 + 两个按键/界面缺陷的修复
+
+> 2026-12-12 · 交付目录 `port/gx9/navv42/` · 发布物 `out/GX9LDR_NAVV42.BIN`（281 964 B）
+> 基线：**navv40 整目录复制**；navv40/39/38/37 及更早**一个字节都没改**（构建对受保护树 + 44 个
+> 已发布 BIN 做前后 sha256 校验）。navv41 是别的 agent 的，**未碰**。
+> **真机未跑**；完整报告见 `reports/navv42-2026-12-12.md`。
+
+## 这一版修的三件事（下面 §1..§6 是 navv40 原文，仍然有效）
+
+1. **CFG 被 512 B 截断（根因）**：`static char cfgbuf[512]` 只读 511 B，而 navv40 交付卡的
+   `NOVAHOLD.CFG` 是 **616 B**，`AWAY=1` 在偏移 **529** ⇒ `AWAY/KEYPOLL/OSDMENU/AUTOBACK/LUTPRE/
+   AWAYDOT/AWAYBOTH/AWAYDB` 全被静默丢弃，22:35 那次飞行按 **AWAY=0** 跑（真机日志 `cfg=30`、
+   无 `away=` 段）。navv42：缓冲 **2048**，读满时 `cfgtrunc=1` 明说，不再静默。
+2. **一次按压 = 恰好一个事件 / 按住连发**：5 ms 采样器喂 **32 深按键队列**（只认 0→1，
+   `prev` 每次扫描无条件更新，绝不合成 release），钩子每交换 pop 一个；按住 400 ms 后每 90 ms
+   连发；只对方向键。单击 20/50/100/200 ms 各恰好一步（K1..K8）。
+3. **菜单第一帧就没有对焦框**：两段式开启——tap 只置请求，`osd_off_plane_visible()` 确认平面已灭
+   才画第一帧（≤200 ms 有界，超时记 `osdlate=1`）；OSD 过渡是看门狗 **tick 的第一条语句**；
+   退出当场 `osd_off_menu_disarm()`（一次 store，无固件调用），相机自己下一次可见性 pass 就恢复；
+   常驻自愈 + 有界重试 + 10 Hz 退避（O1..O11）。
+
+**卡**：`GX9卡-navv42-胶卷` = `OSDOFF=0 OSDMENU=1 OSDV8=1 OSDV9=0`（菜单级两段式；回取景恢复）。
+`OSDOFF=1` 仍可整趟关 OSD，且 **navv42 起在 AWAY 卡上不再被跳过**。
+**断言**：7 个套件 **1 138 条**（99 + 182 + 315 + 111 + 80 + 225 + 126），任一条失败不出 BIN。
+
+---
+
 # navv40 — navv39（胶卷界面）+ navv37（首启与调度）+ navv38（OSD/退出）的合并版
 
 > 2026-12-12 · 交付目录 `port/gx9/navv40/` · 发布物 `out/GX9LDR_NAVV42.BIN`

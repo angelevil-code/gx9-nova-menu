@@ -62,7 +62,11 @@ def ck(ok, what, detail=""):
 def cfg_of(**kw):
     base = dict(FRAMES=6000, HOLD=0, DRAW=1, PROBE=0, INTACT=1, RERENDER=0,
                 FUSE=0, SAFE=0, IDGATE=0, REAL=0, P9REAL=0, P23L1=0, PAGE=9, SEL=0,
-                EXITWATCH=0, AWAY=1, LUTHOOK=1, LUTSTR=4, KEYPOLL=5)
+                EXITWATCH=0, AWAY=1, LUTHOOK=1, LUTSTR=4, KEYPOLL=5,
+                # navv42: this suite measures the KEY SAMPLER, so it runs with the OSD suppression
+                # switched off (OSDMENU=0).  With it on, the two-phase open deliberately holds the
+                # first page back until the watchdog's pass -- which is a different suite's subject.
+                OSDMENU=0)
     base.update(kw)
     return T.keyed_cfg(**base).replace(b"KEY_BACK=0x80", b"KEY_BACK=0x480")
 

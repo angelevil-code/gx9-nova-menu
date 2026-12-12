@@ -7,7 +7,7 @@
 WHAT IS ON THE CARD (a:\\, 8.3 names, no subdirectories -- PAYLOAD-RULES 6)
     GX9LDR.BIN     out/GX9LDR_NAVV42.BIN, sealed, byte-identical to the released payload
     NOVAHOLD.CFG   AWAY=1 LUTHOOK=1 LUTSTR=4 KEYPOLL=5 AWAYDOT=1 AWAYLOG=0 AUTOBACK=1 LUTPRE=1
-                   OSDMENU=1 + the measured key masks (all three deliveries' switches, together)
+                   OSDMENU=1/OSDOFF=0 + the measured key masks (the menu-scoped two-phase mode)
     NOVAUI.CFG     LUTSTR=4 LUTSEL=4 -- the boot look is 青橙 (teal-orange = slot 4) and the grid
                    opens with that cell highlighted
     NOVALANG.BIN   out/NOVALANG_NAVV42.BIN: navv8's 86-string Chinese catalogue + the twelve film
@@ -75,7 +75,7 @@ CFG = """# navv42 film card: AWAY=1 pass-through + the LUT engine + the film pic
 HOOK=1
 PROBE=0
 FRAMES=6000
-OSDOFF=1
+OSDOFF=0
 MUTEKEY=0
 REAL=0
 P9REAL=0
@@ -113,9 +113,9 @@ AWAYDOT=1
 KEYPOLL=5
 AUTOBACK=1
 LUTPRE=1
-OSDMENU=0
+OSDMENU=1
 OSDV8=1
-OSDV9=1
+OSDV9=0
 """
 
 UI_CFG = """# navv40 film picker state -- read when the Film page opens; SET rewrites these two keys.
@@ -132,9 +132,9 @@ HOWTO = """════ GX9卡-navv42-胶卷（navv39 胶卷 + navv37 首启/调
   本卡：Fn2 进菜单 → 第 6 页 "Film" → 12 个胶卷筒；方向键选，SET 真的换 look（换完仍留在这页），
         Fn2 回取景。菜单占屏时相机自己的 OSD（对焦框等）被关掉，回取景自动恢复。
   载荷：navv40（{plen} B，sha256 {psha}），AWAY=1 直通：LUT 生效但不占屏。
-  CFG：AWAY=1 LUTHOOK=1 LUTSTR=4 KEYPOLL=5 AWAYDOT=1 AWAYLOG=0 AUTOBACK=1 LUTPRE=1 OSDMENU=0
+  CFG：AWAY=1 LUTHOOK=1 LUTSTR=4 KEYPOLL=5 AWAYDOT=1 AWAYLOG=0 AUTOBACK=1 LUTPRE=1 OSDMENU=1
 OSDV8=1
-OSDV9=1
+OSDV9=0
   NOVAUI.CFG：LUTSTR=4 LUTSEL={slot}（青橙 = NOVALU{slot}.BIN，开机就高亮那一格）
   NOVALUT.BIN：青橙（默认取景 look，和 NOVALU{slot}.BIN 逐字节相同）
   NOVALU0..11.BIN：12 条胶片表（每条 2,948 B），SET 时读对应那张送进 LUT section
@@ -159,7 +159,7 @@ OSDV9=1
   1) 关机 → 插本卡 → 开机，等约 3 秒：取景应是青橙（暗部青、高光橙）。
   2) 点一下 Fn2 进菜单。左/右翻页到第 6 页（页头 "7/9"，标题 FILM）——应看到 4×3 共 12 个胶卷筒：
      筒身是每条 look 自己的中间调，标签带上是它的肤色/天空/植被三个色块，当前格是 2px 琥珀框。
-     这一页上相机自己的对焦框/箭头应该看不见了（被 OSDMENU=1 关掉）。
+     这一页上相机自己的对焦框/箭头看不见了（OSDMENU=1 只在菜单占屏时关，回取景自动恢复）。
   3) 方向键移动：←→ 走一格，↑↓ 跨一行（到边界会绕回）。移到别的格子按 SET：
      取景里的颜色立刻变成那一条 look，底部提示"已应用"，而菜单仍然在（再按 SET 可继续换）。
   4) 点一下 Fn2 回取景：保持刚选的那条 look，相机自己的对焦框/箭头也回来了。
@@ -304,10 +304,10 @@ def main() -> int:
     cfg_lines = [ln.strip() for ln in (card / "NOVAHOLD.CFG").read_text().splitlines()
                  if ln.strip() and not ln.strip().startswith("#")]
     for want in ("AWAY=1", "LUTHOOK=1", "LUTSTR=4", "KEYPOLL=5", "AWAYDOT=1", "AWAYLOG=0",
-                 "AUTOBACK=1", "LUTPRE=1", "OSDMENU=1", "OSDOFF=0"):
+                 "AUTOBACK=1", "LUTPRE=1", "OSDMENU=1", "OSDOFF=0", "OSDV8=1", "OSDV9=0"):
         ck(want in cfg_lines, "NOVAHOLD.CFG asks for %s" % want)
     ck("OSDOFF=1" not in cfg_lines,
-       "the card does NOT arm the whole-flight OSD kill (that would fight OSDMENU=1)")
+       "the card does NOT also arm the session-wide mode (the two share the one applier site)")
     print("\n  card: %s" % card)
     for f in files:
         p = card / f

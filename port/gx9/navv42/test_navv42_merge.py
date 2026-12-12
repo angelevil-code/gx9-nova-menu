@@ -592,7 +592,8 @@ def main() -> int:
     # the forcing pass; because the OSD block is the tick's FIRST statement, that pass runs on the
     # NEXT tick -- so the planes are back one 10 ms tick later, and the camera's own next visibility
     # pass would already have restored them from the disarm alone.
-    ck(tok(x3, "osdon") == "0", "X3: the watchdog's close cleared osdon at once", tok(x3, "osdon"))
+    ck(H.call(x3, syms, "osd_off_armed") == 0,
+       "X3: the watchdog's close DISARMED the filter at once (one store, no firmware call)")
     tick(x3, syms)
     live(x3, syms)
     ck(osd0(x3) & 1 == 1, "X3: and the planes came back on the next tick (10 ms)", hex(osd0(x3)))
