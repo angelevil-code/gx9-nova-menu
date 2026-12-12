@@ -12,13 +12,14 @@
 
 | 你想知道 | 先读 |
 |---|---|
-| 现在到底做到哪、哪些没上机 | 根目录 [`README.md`](../README.md) 的「[硬件验证里程碑](../README.md#硬件验证里程碑)」+ [`CURRENT.md`](../CURRENT.md) |
+| 现在到底做到哪、哪些没上机 | 根目录 [`README.md`](../README.md) 的「真机验证到了什么」+「已知限制」+ [`CURRENT.md`](../CURRENT.md) |
 | 我们怎么判断一条结论是真的 | [`docs/QUALITY.md`](QUALITY.md)（四层验证 / 结论时效 / 借鉴五步 / 思维三问） |
 | 红队推翻了什么、现在改成了什么 | [`README.md`](../README.md) 的「红队与自我纠错」→ [redteam-navv11](../reports/redteam-navv11-2026-12-09.md) + [redteam-claims](../reports/redteam-claims-2026-12-09.md) |
 | 固件里这个地址是干嘛的、证据多硬 | [firmware-map-2026-12-09.md](../reports/firmware-map-2026-12-09.md) |
 | 按 SET 为什么能真的改相机 | [l2-commit-2026-12-09.md](../reports/l2-commit-2026-12-09.md) → [page0-map-2026-12-09.md](../reports/page0-map-2026-12-09.md) → [`port/gx9/navv10/README.md`](../port/gx9/navv10/README.md) |
 | 每一行到底能真读、真写吗 | [`docs/CAPABILITY-MATRIX.md`](CAPABILITY-MATRIX.md)（脚本生成） |
 | 第一次上机插哪张卡、看哪几行日志 | 根目录 [`README.md`](../README.md) 的「一次飞行能验证什么」 |
+| 实时 LUT 怎么用、怎么把自己的 `.cube` 变成卡表 | 根目录 [`README.md`](../README.md) 的「实时 LUT 怎么用」+「加你自己的 LUT」 |
 | 相机还能不能救回来、怎么卸载 | [recovery.md](../reports/recovery.md) + [uninstall-arch-2026-12-09.md](../reports/uninstall-arch-2026-12-09.md) |
 | 为什么页 2–9 只改显示、怎么修 | [ux-review-2026-12-09.md](../reports/ux-review-2026-12-09.md) |
 | 菜单注入为什么从 8 字节改成 2 字节 | [menu-draw-2026-12-09.md](../reports/menu-draw-2026-12-09.md) + [`port/gx9/navprobe3/README.md`](../port/gx9/navprobe3/README.md) |

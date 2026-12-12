@@ -1,5 +1,9 @@
 # gx9-nova-menu
 
+**给 Panasonic Lumix DC-GX9 加实时 LUT：取景画面里看得见，拍出来的 JPEG 里也带着。只改 RAM，插卡即用。**
+*Real-time LUT for the Panasonic Lumix DC-GX9 — visible in the live view and present in the JPEG. RAM-only, from an SD card.*
+
+> **[中文](#中文) · [English](#english)**
 
 > **并行队友**：`FuchaZ/gx9-firmware-lab` 是一位在本仓库代码树上**并行开发**的队友，
 > 他的仓库放着分析与针对本仓库的补丁（`patches/gx9-nova-menu/`）。我们欢迎这些补丁被合入；
@@ -10,11 +14,6 @@
 > loader base 与头文件，但**作者自述从未上机**，且其 CC0 声明与 NOVA 的 MIT + Commons Clause 不兼容。
 > 详见 [`docs/THIRD-PARTY.md`](docs/THIRD-PARTY.md)。**只从本仓库 releases 下载载荷。**
 
-> **[中文](#中文) · [English](#english)**
-
-**在 Panasonic Lumix DC-GX9 上跑 NOVA 菜单 —— 卡上载荷、只碰 RAM、不写 flash。**
-*Run the NOVA menu on a Panasonic Lumix DC-GX9 as a RAM-only SD-card payload — the payload never writes flash.*
-
 > 与 Panasonic 无关联。**只在你自己拥有的机器上、自担风险使用。**
 > Not affiliated with Panasonic. **Use only on hardware you own, at your own risk.**
 > 开始前先读救回手册 / Read [`reports/recovery.md`](reports/recovery.md) first.
@@ -23,37 +22,216 @@
 
 # 中文
 
-把 NOVA 的界面接管到相机自己的屏幕上（864×480 面板，1:1 无缩放）：中文、上下选行、改值并持久化、
-强调色、按键静音、关掉相机的 OSD 叠层。**2026-12-11：第一次在真机上把相机设置写成功**
-（Color Space：sRGB → AdobeRGB → sRGB，四次提交 `back == 请求值`、`side=0`）；navv10 之后的离线模型
-也在这次飞行里逐项对上（10 项，见「[硬件验证里程碑](#硬件验证里程碑)」）。当前载荷是 **navv19**
-（navv18 + 站点收养 + 写日志加固），它本身还没上机。
+2026-12-12 真机验证。插上 `GX9卡-LUT直通`（navv28，`AWAY=1 LUTHOOK=1 LUTSTR=4`，卡上是一张
+**纯亮度反相**测试表）：**取景画面整幅反相；拍出来的 JPEG 也整幅反相**。把这张 JPEG 再做一次
+逐通道反相，得到一张完全自然的室内照片。卡上日志的关键字段：
 
-载荷**没有 flash 写入路径**：代码从 SD 卡读进 RAM。**GX9 的电源开关是软开关 —— 关机不清 RAM**，
-RAM 镜像会活到拔电池为止（见「已知限制」）；固件是否把设置块自行落盘**仍未验证**，
-不要把"关机"当成回滚设置的保证。
+```
+verdict=HOOKED away=1 awaystate=pass awaylut=1 lutcard=1 lutstr=4 lutf=1 apbl=1
+```
+
+| 相机直出的 JPEG（带反相测试 LUT） | 把同一张 JPEG 再反相一次 |
+|---|---|
+| <img src="docs/lut_on_1.png" width="420" alt="Camera JPEG with the inverting test LUT; the whole frame is inverted"> | <img src="docs/lut_on_1_inverted.png" width="420" alt="The same JPEG inverted once more; a natural indoor photo"> |
+
+> 两张图是同一张照片。测试表是 `Y'=63−Y`、Cb/Cr 不变的**自逆**表，所以再做一次 `255−v` 就回到自然
+> 照片（两图逐像素最大差 3/255，来源只是 JPEG 有损）。用反相表而不是一个“好看的 look”，是因为
+> 任何曝光、白平衡、Photo Style 都做不出整幅反相 —— 结论不依赖主观判断，而且同一把尺子可以反复量。
+> **它证明的是“LUT 真的作用到了取景和 JPEG”，不是“某个 look 的颜色被验证了”。**
+
+## 真机验证到了什么（2026-12-12）
+
+只有一件事算真机验证：**navv28 + 反相测试表**。它证明了两件事，别的都没有。
+
+| 结论 | 判据 / 证据 |
+|---|---|
+| **取景带 LUT** | 用户目视整幅反相；日志 `away=1 awaystate=pass awaylut=1`。`AWAY=1` 是直通：钩子装着、LUT 生效，但界面不占屏，屏幕上是相机自己的实时取景 |
+| **JPEG 带 LUT** | 同一场景拍出的 JPEG 整幅反相；把 `docs/lut_on_1.png` 再反相一次得到 `docs/lut_on_1_inverted.png`（白键键盘、黑镜头、蓝色小球），逐像素最大差 3/255 |
+| **载荷与日志** | navv28 sealed `GX9LDR.BIN` 268,616 B / sha256 `3d3e56aa…3f67`（见 `reports/navv28-2026-12-12.md`）；卡上日志 1,530 B，[存档](docs/hwlogs/hwlog-2026-12-12-navv28-away-lut.log) |
+
+**这次真机验证没有覆盖什么**（先读，免得把“能跑”当成“全都验过”）：
+
+- 真机卡是 **navv28**；它的 Fn2 点按当时是坏的（navv31 才修好，navv33 把修复合入）。所以这次只证明
+  “插卡即取景带 LUT + JPEG 带 LUT”，**没有**证明菜单切换、强度调节或正常退出。
+- 只验了**反相测试表**。12 条胶片 look、8 个槽位、`LUTSTR` 各档、回放分流、RAW 全部只有离线证据。
+- 没有证明任意 look 在真机上的颜色“正确”。反相表是数学上可判的表；强 look 在 9³ 下的过渡会变粗
+  （见「已知限制」）。
+- 卡上日志是**安装行**（`when=install`、`frames=0`），`lutf=1 apbl=1` 只是安装时刻的计数；navv28
+  的直通分支不重写日志，所以**运行期 apply 了多少次、拍照链具体在哪一步消费了这张 section、与
+  `0x041C7E80` 的先后关系，都仍未查清**（红队 #13）。
 
 ## 现在能做什么
 
-当前载荷是 **`navv19`**，按 **2026-12-11** 的真机证据分档：**只有 10 项算"已验证"**（逐项判据、载荷和
-日志在「[硬件验证里程碑](#硬件验证里程碑)」）；离线断言全绿不等于真机通过。
+| 能力 | 状态 |
+|---|---|
+| 插卡后取景画面带 LUT | ✅ 真机（navv28 + 反相表） |
+| 拍出的 JPEG 带 LUT | ✅ 真机（同上） |
+| `AWAY=1` 直通：钩子装着、界面不占屏、相机实时取景上屏 | ✅ 真机（`awaystate=pass`） |
+| `.cube → NOVALUT.BIN` 转换器（2..65 点、DOMAIN、`--gamut`） | ✅ 离线可复算：自检 35 条；逐字节复现恒等表与已上机的反相表（用 `--serial` 复刻旧 serial） |
+| 12 条胶片 look（`out/luts/`：`.cube` + `NOVALUT.BIN` + 预览） | 🧪 离线（工作区构建产物，不在 git 里） |
+| 一张卡最多 8 个 LUT 槽位，菜单里当场切换 | 🧪 离线（navv32/navv33） |
+| 强度 `LUTSTR=0..4`（0/25/50/75/100%，4 = 卡表原样） | 🧪 离线（navv21；真机未验） |
+| Fn2 点按进菜单 / 长按 2 秒 `Restored: OK` | 🧪 离线（navv31/navv33） |
+| 回放不二次上色（按调用者 LR 分流） | 🧪 离线（navv20） |
+| 不写 flash | ✅ 设计：载荷没有 flash 写入路径 |
+
+**一张卡、一个载荷。** 当前总卡是 **navv33**（= `navv32` 的 8 槽位 + `navv31` 的 Fn2 修复 + `navv28` 直通），
+sealed **271,920 B** / sha256 `9d098472…`。它把上面这些装进一张卡；除了“取景 + JPEG 带 LUT”本身，
+其余都还停在离线验证。
+
+## 实时 LUT 怎么用
+
+### 1. 做卡
+
+一张“一条 look、插卡就拍”的卡，根目录四个文件（8.3 文件名，不要子目录）：
+
+| 文件 | 大小 | 作用 |
+|---|---:|---|
+| `GX9LDR.BIN` | 271,920 B | navv33 sealed 载荷（当前总卡；离线验证） |
+| `NOVAHOLD.CFG` | 475 B | 开关：`AWAY=1 LUTHOOK=1 LUTSTR=4 REAL=0 P9REAL=0`（不写相机设置）；总卡另含 `LUTSLOT=0` 等。必须 ≤512 B |
+| `NOVALUT.BIN` | 2,948 B | 你要用的 LUT（32 B 头 + 729 节点 × 4 B） |
+| `NOVALANG.BIN` | 75,008 B | 中文语言包 |
+
+> 想放多条 look：最多 8 个槽位。slot 0 = `NOVALUT.BIN`；slot 1..7 = `NOVALU0.BIN`..`NOVALU6.BIN`
+> （可用 `LUTNAME0..7` 改名，8.3）。CFG 里写 `LUTSLOT=0..7` 选开机槽，菜单里第 4 行 `LUT slot` 当场切换。
+> 槽号不持久化：重启回到 CFG 的 `LUTSLOT`。**这条多槽路径只有离线证据。**
+
+**直接生成：**
+
+```sh
+sh port/gx9/navv33/build_navv33.sh                  # 271,920 B；1,274 条自有断言 + 20 个父套件 2,608 条
+python port/gx9/navv33/mk_cards_navv33.py --force   # 桌面 GX9卡-LUT总卡（3 个槽的演示卡）
+```
+
+**要一张“和真机验证同形”的卡**（navv28 + 反相表，单 look）：
+
+```sh
+python port/gx9/navv28/mk_cards_navv28.py --force   # GX9卡-LUT直通 / GX9卡-LUT直通-无LUT
+```
+
+### 2. 插卡
+
+插卡 → 开机 → 等约 3 秒。`AWAY=1` 时我们的界面不占屏：屏幕上就是相机自己的实时取景，
+固件已经按卡上的表在算 LUT。直接构图、按快门；照片是 JPEG。**这一条是 2026-12-12 真机验证过的。**
+
+卡根目录的 `a:\NOVAHOLD.LOG` 里看：
+
+```
+away=1 awaystate=pass awaylut=1 luthook=1 lutcard=1 lutstr=4 lutf=<会增长> apbl=<会增长>
+```
+
+- `awaystate=pass`：直通中（菜单没占屏）。
+- `lutcard=1`：`NOVALUT.BIN` 通过了魔数/长度/CRC 校验；`0` 时看 `lutcardwhy`（`0x67` 文件缺失/打不开，`0x68` 头/CRC 错，`0x69` 节点越界）。
+- `lutf` / `apbl`：固件调用 LUT apply 的次数。它在涨，说明钩子真的被固件调用。
+- `lutstr=4`：用的是卡表原样；0 是恒等表（**显式写 0 等于没有 LUT，这是卡级陷阱**）。
+
+> navv33 的直通模式每 200 帧重写一次日志（`AWAYLOG=1`），`lutf`/`apbl` 会持续增长；真机验证用的
+> navv28 只在安装时写这一行，它的 `lutf=1` **不能**当运行期计数（见上）。
+
+### 3. 调强度 / 换 look / 退出
+
+**卡级（已验证的形态）：** 改 CFG 的 `LUTSTR=0..4`，或直接换 `NOVALUT.BIN`。改完先把当前会话退出
+（按住 Fn2 约 2 秒，或拔电池 ≥2 分钟），再重新插卡。
+
+**菜单级（navv33，离线验证）：** 点一下 Fn2 → 菜单直接停在 Looks 页第 4 行 `LUT slot`。四行分别是
+`LUT On/Off` / `LUT select` / `LUT strength` / `LUT slot`；改强度或切槽都会立即写 section。再点一下
+Fn2 回取景；**按住 Fn2 约 2 秒** → 屏幕显示 `Restored: OK`，走唯一释放路径回到原厂。
+
+**回原厂：** 我们**从不写闪存**。**按住 Fn2 约 2 秒**（或菜单里的 `Exit NOVA` 行）后回到相机原厂行为；
+拔电池 ≥2 分钟清 RAM；之后再**不带卡开机**就是原厂。**拔卡本身不会停掉当前会话** —— 钩子已经在内存里了。
+
+## 加你自己的 LUT
+
+1. 准备一个标准 `.cube`：`LUT_3D_SIZE` 支持 **2..65**（33³ 最常见），`DOMAIN_MIN` / `DOMAIN_MAX`
+   会被尊重。
+2. 转成卡表：
+
+   ```sh
+   python tools/cube2novalut.py my.cube -o out/NOVALUT.BIN --title "my look"
+   ```
+
+3. 可选校验（项目里另一套 packer）：
+
+   ```sh
+   python tools/gen_lut_bin.py --inspect out/NOVALUT.BIN
+   ```
+
+4. 把 `out/NOVALUT.BIN` 覆盖卡根目录的 `a:\NOVALUT.BIN`。**文件名和 2,948 B 长度不能改**；
+   一条 look 一个文件。
+
+**它做了什么：**
+
+- 把任意 2..65 点的 RGB `.cube` **重采样到固件的 9³ = 729 节点** YCbCr 表（8 个奇偶子格
+  125/100/100/80/100/80/80/64），打包成 2,916 B，加 32 B 头/CRC，共 **2,948 B**。
+- 默认 `--gamut auto`：普通 0..1 的 look 用 `delta`（恒等表精确、跨色域平滑）；含 0..1 之外的值或
+  黑白表用 `extend`；`clip` 与 `tools/gen_lut_bin.py` 逐字节兼容。三种都实现了，见
+  `python tools/cube2novalut.py --explain`。
+- serial 默认是 **2916 B 节点内容的 SHA-256 前 4 字节**。换表 → serial 变 → 固件才会重传。
+  **不要用 `--serial` 把新表钉成旧表的 serial**（固件会以为没变而跳过上传），除非你在复刻老表。
+- `--title` 只写进侧车（`--meta` 的 JSON），BIN 里没有标题字段。
+- 自检：`python tools/cube2novalut.py --selftest` → **35 条全过**，其中包含“逐字节复现现有两张表”：
+  恒等表（与 `gen_lut_bin.py` 相同）和已上机的反相表（`sha256 6cbcb8ad…9408`）。复现老文件要显式
+  给 `--serial`；默认 serial 是内容哈希，会动文件头那 4 个字节。
+
+**9³ 是硬上限。** 固件格式就是 729 节点 6-bit，没有更大的表通道；33³ 源表每轴只保留 9/33 = 27%
+采样。强 look 的中间过渡会比 33³ 粗 —— 每条 look 的预览图第 4 格（×4 放大）能看到这个差；
+这是格式上限，不是转换器算错。
+
+### 现成的 12 条 look
+
+工作区 `out/luts/`（构建产物，不在 git 里）里有 12 条自己用公开数学生成的 look，每条带
+`.cube`（33³）+ 转好的 `NOVALUT.BIN` + 预览图；**全部只有离线验证，没有上机**。
+
+| id | 一句话 |
+|---|---|
+| `kodak-2383` | 印片正片感：抬黑、压高光、暖中间调，轻微加饱和 |
+| `fuji-3510` | 偏青绿的冷调印片：中间调微绿，高光偏青，饱和略降 |
+| `bleach-bypass` | 漂白旁路：去饱和到 42% + 强 S 曲线，高对比、冷高光 |
+| `teal-orange` | 电影感青橙：暗部压青，高光推橙，中对比，饱和 +18% |
+| `warm-vintage` | 暖黄褪色：抬黑 5.5%、低对比、整体偏黄，饱和 85% |
+| `cool-cinema` | 青蓝电影调：整体偏蓝，暗部加青，低饱和，轻抬黑 |
+| `mono-high-contrast` | 黑白高对比：Rec.709 亮度 → 强 S 曲线，色度严格归零 |
+| `mono-soft` | 黑白柔和：亮度去色 + 轻抬黑 + 轻 S，适合人像 |
+| `lifted-fade` | 褪色胶片：抬黑 8%、极低对比、轻微青绿阴影，低饱和 |
+| `punchy` | 浓郁直出：中高对比 + 饱和 138%，保留一点高光滚降 |
+| `portra-400` | 柔和暖调人像：轻抬黑、低对比、肤色偏暖、阴影微绿 |
+| `cross-process` | 交叉冲洗：青暗部 + 黄高光、高对比，饱和 125% |
+
+![12 条 look 的离线预览（合成测试图，不是真机照片）](docs/lut-looks-preview.png)
+
+> 这些 look 是本仓库自己写的数学（tone curve / 通道增益 / split tone / 饱和度），不是厂商量测
+> 数据；名字只描述风格。出卡：`python tools/mk_lut_cards.py --all`（12 张卡，每张一条 look），
+> 或 `--looks kodak-2383,mono-high-contrast`。
+
+## 其他能力：NOVA 菜单移植（仍然有用，但不再是主角）
+
+这个仓库最早是为了把 NOVA 菜单搬到 GX9 上（中文、864×480 满屏、上下选行、改值并持久化、8 键位、
+OSDOFF、真写相机设置的一部分）。它现在仍然可用，也仍然有独立价值；下面这些数字是**菜单线的历史基线**，
+按 2026-12-11 的真机证据分档。LUT 线的状态见上面。
+
+### 现在能做什么
+
+菜单线的最后一个载荷是 **`navv19`**（当前总载荷是 navv33，见上）；按 **2026-12-11** 的真机证据分档：
+**只有 10 项算"已验证"**（逐项判据、载荷和日志在「[硬件验证里程碑](#硬件验证里程碑)」）；
+离线断言全绿不等于真机通过。
 
 - **已经在真机上成立**：卡加载 / 满屏 864 / 9 页翻页 / 8 键 / 选行·进子项·改值·退出 /
   `OSDOFF` 可逆 / SMP 跨核发布 / 帧完整不卡 / level-0 驱动固件菜单引擎 / **`0x0016` 真写 + 回读**。
 - **还没上机**：页 0 白名单的其余 5 行、页 0 的 16 条未开放写路径、页 9 写（白名单 7 行）、
-  实时 LUT、`MUTEKEY=2`、UI 任务队列、`WHITELIST_STRICT=1`、`L1A2STEP`、NAND 备份。
+  `MUTEKEY=2`、UI 任务队列、`WHITELIST_STRICT=1`、`L1A2STEP`、NAND 备份。
+  （实时 LUT 已在 2026-12-12 用 navv28 + 反相表上机，见上。）
 - **navv19 本身也未上机**：站点收养、每次提交落盘、每 200 帧重写 final 都只有离线证据。
 - **界面能按，不等于这一行有效果**：页 1–9 的翻页 / 选行 / 改值今天都按过，但每一行的副作用
   （写 `NOVAUI.CFG`、改显示）不在那 10 项里；逐行状态见
   [`docs/CAPABILITY-MATRIX.md`](docs/CAPABILITY-MATRIX.md)。
 
-## 硬件验证里程碑
+### 硬件验证里程碑
 
 2026-12-11 是这条路线第一次把 navv10 之后的离线模型整轮搬上真机，也是**第一次真的改动相机设置**。
-所有判据都来自当天的插卡日志；原始文件存档在 [`docs/hwlogs/`](docs/hwlogs/)（4 份），
+所有判据都来自当天的插卡日志；原始文件存档在 [`docs/hwlogs/`](docs/hwlogs/)（当天的 4 份），
 汇总见 [`reports/hw-verified-2026-12-11.md`](reports/hw-verified-2026-12-11.md)。
 
-### 一、真机已验证（10 项；navv18 卡 + 探针 v3 / 设置读取卡）
+#### 一、真机已验证（10 项；navv18 卡 + 探针 v3 / 设置读取卡）
 
 | # | 能力 | 判据（日志字段） | 载荷 |
 |---:|---|---|---|
@@ -68,7 +246,7 @@ RAM 镜像会活到拔电池为止（见「已知限制」）；固件是否把�
 | 9 | **驱动固件菜单引擎（level-0）** | `rd k=0/1/2 … level=1 ok=1`，3/3（`level1=3 ok=3`） | navset |
 | 10 | **真写设置 + 回读确认** | `p0wr=4`、`p0wrok=4`、`p0side=0`；见下面 Color Space 的 4 行 | navv18 `REAL=1` |
 
-### 二、页 0 模型在硬件上 100% 对上
+#### 二、页 0 模型在硬件上 100% 对上
 
 | 项 | 离线模型 | 真机 |
 |---|---|---|
@@ -83,7 +261,7 @@ RAM 镜像会活到拔电池为止（见「已知限制」）；固件是否把�
 > [`reports/firmware-map-2026-12-09.md`](reports/firmware-map-2026-12-09.md) §页注册表；
 > 真机逐项一致见 [`reports/hw-verified-2026-12-11.md`](reports/hw-verified-2026-12-11.md) §3。
 
-### 三、第一次真写：Color Space
+#### 三、第一次真写：Color Space
 
 ```
 p0wr id=0016 v=0000 back=0000 ok=1 side=0
@@ -97,11 +275,11 @@ p0wr id=0016 v=0000 back=0000 ok=1 side=0   ← 改回 sRGB，固件回读 0
 （`p0wr=4`、`p0wrok=4`、`p0side=0`）；`p9chg=2 03EAF09C:01:00;0613B5B4:01:00;` 是这一行自己的 2 字节
 （eep 与镜像各 1），不是侧写。
 
-> 日志存档：`docs/hwlogs/` 的 4 份（`probe3` / `navv18-coldboot` / `navv18-write-final` /
+> 日志存档：`docs/hwlogs/` 里 2026-12-11 的 4 份（`probe3` / `navv18-coldboot` / `navv18-write-final` /
 > `navv18-write-navw10`）。`navset` 那次 level-0 的原始日志没有归档，判据以
 > `reports/hw-verified-2026-12-11.md` §1 第 9 项为准；两个真机的具体 bug 见「红队与自我纠错」#10 / #11。
 
-## 载荷演进
+### 载荷演进
 
 ```
 novahold → navv2 → navv3 → navv4 → navv5 → navv6 → navv9 → navv10（页0真读写）
@@ -109,6 +287,8 @@ novahold → navv2 → navv3 → navv4 → navv5 → navv6 → navv9 → navv10�
          → navv14（全功能 + 三行回读修复 + 红队 P0/P1）
          → navv15（熔断+安全+身份闸门）→ navv16（原子熔断）→ navv17（熔断退役）
          → navv18（白名单门控写）→ navv19（站点收养 + 写日志加固）
+         → navv20（LUT 回放分流）→ navv21（强度）→ navv22（退出）→ navv26（总卡）
+         → navv28（LUT 直通）→ navv31（Fn2）→ navv32（槽位）→ navv33（合并，当前）
 ```
 
 | 载荷 | 相对上一版新增 | 产物 |
@@ -136,8 +316,13 @@ novahold → navv2 → navv3 → navv4 → navv5 → navv6 → navv9 → navv10�
 > `navv7` / `navv8` 是 navv6 上的两条并行分支，不是 navv6 的直接替代；navv9 把两者合在一起。
 > `navsub` 是独立实验载荷（9,712 B / `88cbc4d0…`，202 条断言），验证“合成 `sub` 值表能否让
 > `0x7C` 过 level-2 闸门”，**不在上面的产品链里**。
+>
+> **LUT 时代（navv20–navv33）不逐版本列表**：逐版报告见 `reports/navv20-2026-12-11.md` …
+> `reports/navv33-2026-12-12.md`。当前总卡 **navv33 = 271,920 B / sha256 `9d098472…`**
+> （navv32 的 8 槽位 + navv31 的 Fn2 修复 + navv28 直通）；只有离线证据。真机 LUT 结论来自
+> **navv28**（268,616 B / `3d3e56aa…`）。
 
-## 它是怎么工作的
+### 它是怎么工作的
 
 ```
 SD 卡                     闪存（一次性刷）                       RAM
@@ -191,7 +376,10 @@ SD 卡                     闪存（一次性刷）                       RAM
 > 解出的 `GX9__V15.bin` 102,538,240 B，sha256 `c08354c9…b801`；
 > 头部版本字 `0x0151`（BCD，读作 1.5.1，社区也常说 “1.51”）。本项目所有改动都相对这个镜像。
 
-## 放到相机上
+### 放到相机上
+
+> **这一节是菜单线（navv19）的历史做法。** 现在要试实时 LUT，直接看上面的
+> 「实时 LUT 怎么用」。
 
 > **第一次上机：先跑零写卡，再跑写卡：**
 > `GX9卡-探针v3-安全` → `GX9卡-设置读取` → `GX9卡-navv19-零写` → `GX9卡-navv19-写-最小`。
@@ -218,7 +406,7 @@ SD 卡                     闪存（一次性刷）                       RAM
 > **同一个开机里不要换版本**：先跑过 navv13+ 再插更早的卡，旧版会在主钩子 install 处
 > fail-closed `REFUSE`（不写任何字节）。换版本先按 Fn2，再**拔电池 ≥2 分钟**（关机不清 RAM）。
 
-## 一次飞行能验证什么
+### 一次飞行能验证什么
 
 “一次飞行”= 插一张卡、按几步、取卡把日志拷回来。分工是固定的：**前几张只读/零写，回答“这台机器
 现在是什么样”；最后一张才回答“我们真的能改它吗”。**
@@ -290,9 +478,10 @@ SD 卡                     闪存（一次性刷）                       RAM
   只证明我们按设计发布了。
 - 不能证明“关机后设置回到原样”：**关机不清 RAM**（软开关），载荷跨关机存活到拔电池；固件是否把
   设置块自行落盘**未验证**。
-- 不能证明 LUT 在 GX9 真机上的颜色正确：第三方有 JPEG 证据，我们只有字节级/unicorn 级证据。
+- 不能证明任意 look 的颜色在真机上都正确：2026-12-12 只验证了反相测试表；12 条 look、强度档、
+  槽位切换都只有离线证据（见上）。
 
-## 仓库结构
+### 仓库结构
 
 ```
 port/gx9/            载荷与工具（C + ARM 汇编 + Python 测试）
@@ -310,6 +499,7 @@ port/gx9/            载荷与工具（C + ARM 汇编 + Python 测试）
   navv17/            熔断退役（纯 RAM 迟到帧守卫 + 物理恢复）
   navv18/            白名单门控写（13 条开放；668 条既有断言）
   navv19/            navv18 + 站点收养 + 写日志加固（921 条断言）
+  navv20/ … navv33/  LUT 线：回放分流 / 强度 / 退出 / 总卡 / 直通 / 槽位 / 合并（详见 reports/）
   navsub/            合成 sub 值表实验（202 条断言，非产品链）
   navprobe*/ navset/ 只读探针 / level-2 设置读写判决载荷
   nandbak/           出厂分区只读备份
@@ -317,11 +507,14 @@ port/gx9/            载荷与工具（C + ARM 汇编 + Python 测试）
   navlib/            菜单库（值存储、页面定义）
   nova_ui/           NOVA 界面移植 + 中文语言包
   cjk/               语言包打包器（mklang.py）
+tools/               载荷与卡工具：.cube→NOVALUT 转换器、出卡、LUT 库验证
 kit/                 固件容器工具（解密 / 重建 / 调用者扫描）+ 载荷封尾
 tests/               跨模块测试（卡包端到端、文档数字一致性）
 reports/             技术报告（固件地图、L2 提交、页 0/9 映射、红队、救回手册…）
 docs/                文档索引 + 能力矩阵 + 质量方法（`docs/QUALITY.md`）
-docs/hwlogs/         真机原始日志（2026-12-11 的 4 份）
+docs/hwlogs/         真机原始日志（2026-12-11 的 4 份 + 2026-12-12 LUT 的 1 份）
+docs/lut_on_1*.png   2026-12-12 真机 LUT 证据照片（带 LUT / 再反相）
+docs/lut-looks-preview.png  12 条 look 的离线预览（合成测试图）
 artifacts/           已发布的载荷 + 语言包 + 示例 CFG
 verify_all.sh        一条命令跑全部门禁
 ```
@@ -332,23 +525,24 @@ verify_all.sh        一条命令跑全部门禁
 尺寸/哈希/断言数、`docs/hwlogs/` 的真机写日志、navv18 报告的 13/3/7/2/13 分类）交叉核对不过就拒绝出文件。
 它需要工作区里的 `out/page0-map/items.json`（仓库副本不含 `out/`）。
 
-## 构建与验证
+### 构建与验证
 
 依赖：clang（ARM 目标）、Python 3、`unicorn` / `capstone`（纯离线断言）。
 
 ```sh
-sh verify_all.sh                                    # 35 道门禁（33 项期望 PASS + 2 项 KNOWN）
-sh port/gx9/navv19/build_navv19.sh                  # 只构建 navv19（921 条断言）
-sh port/gx9/navv14/build_navv14.sh                  # 只构建 navv14（702 条断言）
+sh verify_all.sh                                    # 48 道门禁（46 项期望 PASS + 2 项 KNOWN）
+sh port/gx9/navv33/build_navv33.sh                  # 当前总卡（1,274+41 条自有断言 + 20 个父套件 2,608 条）
+sh port/gx9/navv19/build_navv19.sh                  # 菜单线 navv19（921 条断言）
+python tools/cube2novalut.py --selftest             # LUT 转换器 35 条
 python docs/gen_capability.py --check               # 能力矩阵与来源一致（需工作区 out/）
 ```
 
-当前：**35 道门禁**（22 道构建 + 11 道独立测试 + 2 道台账/回归；其中 `todo_gate` 与 `run_checks`
+当前：**48 道门禁**（35 道构建 + 11 道独立测试 + 2 道台账/回归；其中 `todo_gate` 与 `run_checks`
 按设计以退出码 1 记 KNOWN）。navv12 新增 571 条、navv13 合计 493 条、navv14 自有 702 条、
-navv19 五套 921 条（其中新增 253 条）、navsub 202 条。所有数字都能在对应 `build_*.sh` 的输出和
-`reports/` 里找到；`verify_all.sh` 现在是 **35 个 `run`**。
+navv19 五套 921 条、navsub 202 条、navv33 自有 1,274+41 条并有 20 个父套件 2,608 条。所有数字都能
+在对应 `build_*.sh` 的输出和 `reports/` 里找到；`verify_all.sh` 现在是 **48 个 `run`**。
 
-## 安全设计
+### 安全设计
 
 - **只写 RAM**：载荷没有任何 flash 写入路径；`0x70` 写命令与 `0x40000000` 地址是红线。
 - **失败必返回**：loader stub 三条失败分支全部落到同一出口，尾调用原函数；载荷自校验失败也直接返回。
@@ -366,7 +560,7 @@ navv19 五套 921 条（其中新增 253 条）、navsub 202 条。所有数字�
   也不会把“写了什么”丢掉。
 - **可卸载**：刷回官方固件包即清除全部改动（`reports/recovery.md` §4）。
 
-## 我们与另一条技术路线的关系
+### 我们与另一条技术路线的关系
 
 同一台机器上还有一条独立路线 [`FuchaZ/gx9-firmware-lab`](https://github.com/FuchaZ/gx9-firmware-lab)
 （热插卡 + 自建签名链），我们走卡载荷；两边的地址和字节结论交叉核对过，没有冲突。
@@ -389,11 +583,19 @@ navv19 五套 921 条（其中新增 253 条）、navsub 202 条。所有数字�
 
 ## ⚠️ 已知限制（务必先读）
 
-这份移植的定位是“**界面接管 + 一部分真的能改的相机设置**”。真话表见
-[`docs/CAPABILITY-MATRIX.md`](docs/CAPABILITY-MATRIX.md)（每一行能不能真读、真写都列着）。
+这个项目现在的主线是**实时 LUT**，菜单移植是第二能力。真话表见
+[`docs/CAPABILITY-MATRIX.md`](docs/CAPABILITY-MATRIX.md)（菜单每一行能不能真读、真写都列着）；
+LUT 的真话见上面「真机验证到了什么」和下面这几行。
 
 | 项 | 真实行为 |
 |---|---|
+| **LUT 的真机证据只有一张表、一种卡** | ✅ 2026-12-12：navv28 + 反相表，取景 + JPEG 双端。**❌ 12 条 look、8 槽位切换、`LUTSTR` 各档、Fn2 点按/长按、回放分流、RAW 都只有离线证据**；真机卡 navv28 的 Fn2 点按当时是坏的 |
+| **9³ = 729 节点是固件硬上限** | ⚠️ 33³ `.cube` 必须重采样到 9³（每轴保留 9/33 = 27% 采样）。强 look 的过渡会变粗，预览图第 4 格（×4）能看到；不是转换器误差 |
+| **RAW 不带 LUT** | ⚠️ GX9 未做 RAW 实拍。同代松下 Real Time LUT（S9/S5II 这一代）的官方语义是“LUT 不能用于 RAW；RAW 时只作用于取景和回放缩略图”（S5II 手册；见 `reports/other-bodies-lut-2026-12-12.md`）。预期 GX9 同样 RAW 不带，**未证** |
+| **回放不二次上色** | 🧪 离线：navv20 按调用者 LR 分流，回放路径（`LR=0x0403E07A`）把 section 的 flags/value/mode 清回 0，节点不写；下一次取景 apply 再写回。**真机未验** |
+| **强 look 的色彩正确性** | ⚠️ 反相表是数学上可判的探针；它不证明任意 look 在真机上的肤色/高光/色域边界都符合预览。预览用的是从 `lut3d.h` 反推的插值模型，不是从固件读出的插值器 |
+| **LUT 菜单行的中文** | ⚠️ 语言包不含这四条（`LUT On/Off` / `LUT select` / `LUT strength` / `LUT slot`）：它们是 navv13/navv32 的新产品字符串，不是上游拷贝；中文 UI 下回落英文，功能不受影响（见 `port/gx9/navv33/nav_pages_v8.c` 的 `R_LOOKS` 注释） |
+| **我们从不写闪存** | ✅ 载荷没有 flash 写入路径。按住 Fn2 约 2 秒（或菜单里的 `Exit NOVA` 行）后回原厂；拔电池 ≥2 分钟清 RAM；之后再不带卡开机即原厂。**拔卡不会停掉当前会话** |
 | **页 0 的写：只有白名单 6 行开放** | ✅ 38 条写路径逐条真调用 `p_call(0x04270043)` 实测：CLEAN **13** / SIDEBAR **3** / ABORT **22**。页 0 的 22 条里只有 **6 行**过门：`0x0016 0x0029 0x0018 0x0090 0x0017 0x007E`；其余 16 行按 SET **不写 `G_BLOCK`、不调 dispatcher**，日志记 `ok=0 why=notwhitelisted class=…`。**真机上只按过 `0x0016`** |
 | **`0x000A` / `0x001A` 黑名单** | ⛔ 提交会静默改别的设置且写回撤不干净：`0x000A` 清零 `0x061381FA/FB/201`（3 B），`0x001A` 把 `0x03EAF066`/`0x0613B57E` 改成 `0x2B`（4 B）。navv18 起拒绝，toast "Changes other settings: not opened"；`L1A2STEP=1` 也不再放开 `0x001A` |
 | **页 0 的另外 14 行** | ⚠️ 13 行 handler 尾部未建模（22 条 ABORT 里的页 0 部分）+ `0x0007` 值编码未证 → 拒绝类别 `preview` / `unproven`。菜单在值后面标 `*` 并用 help 说明原因；**拒绝不等于证明写不进去** |
@@ -404,18 +606,17 @@ navv19 五套 921 条（其中新增 253 条）、navsub 202 条。所有数字�
 | **页 9 的读** | ✅（离线）17 行真读、16 条写路径；`0x0008` 有字段但 `sub==0` → `?` 只读；4 个 `sub==0` + 2 个 no-op 共 6 行走 level-1。**真机未读过** |
 | **页 0/9 的离线闭环口径** | ⚠️ 16 次真固件调用在 unicorn 里只有 **8 次跑完**（另 8 次 abort）；**“16/16 闭环”已撤回，实际是 8/8 闭环**（闭环 = 跑完且回读一致）。`abort8` / `sidebar-whitelist` 把 22 条 ABORT 定性为模拟器侧（payload 指针为 0 / NEON `vpush`），不是固件拒绝 |
 | **664 B `eep_fix` 整块回灌** | ⚠️ 部分行提交会让固件把 `0x03EAF000..+0x664` 整块回灌镜像：`0x007B=1` 改 **10 B**、`0x002A=1` 改 **21 B**（模拟器数）；红队在真机 dump 上量到 33–35 B 非原值，两套数字不能互搬（模拟器在 UI 收尾处 abort），机制同源。navv14 起 `p9side=`/`p0x=`/`p9x=` 记录并在越界时回滚；**今天 `0x0016` 的提交 `side=0`**，其余行未上机 |
-| **LUT（`LUTHOOK=1`）** | ⚠️ **代码就绪，未上机**：`0x0403F31E` 单点钩在 GX9 1.5 上的实际效果、8 个奇偶子格角序（GX80 验证）只有离线/第三方证据；三行 LUT 菜单字符串**不在语言包里**（中文 UI 回落英文）；`LUT strength` 只预览 |
 | **`MUTEKEY=2`（选择性吞键）** | ⚠️ **代码就绪，未上机**：只吞 ↑↓←→/SET/BACK，保留快门 / AE-LOCK / 电源 |
 | **UI 任务队列（`UIHOOK=1 UIQ=1`）** | ⚠️ **代码就绪，未上机**：UI 任务里跑 level-2 的完全安全性、1500 ms 超时行为都没有真机证据；卡顿时先把 `UIHOOK=0` |
 | **`L1A2STEP=1`** | ⚠️ 未上机；navv18 起 `0x001A` 是黑名单，这个开关也不再能放开它 |
 | **相机页 2/3（53 行）** | ⚠️ **只预览**：确认只改我们自己的 `.bss`，不写卡、不改相机；`P23L1=1` 时 SET 只发 level-1 打开原生界面 |
 | **NOVA 页 2–9（43 行）** | ⚠️ **只改显示**，不写卡、不改相机；行尾 `*` + “仅预览”help |
 | 语言行 / 页 1 其余 3 行 | ⚠️ 语言行只记录、不切换（卡上语言包只有中文）；页 1 的 3 行写 `NOVAUI.CFG`（2026-12-08 真机见过文件，**不在 2026-12-11 的 10 项里**） |
-| **GX9 电源开关是软开关：关机不清 RAM** | ⚠️ 载荷跨“关机”存活，直到拔电池（≥2 分钟）。**看着菜单别直接关机，先按 Fn2 释放**；否则补丁留在 RAM，下次插新卡会被身份闸门拒绝（navv19 起，若站点是我们自己的钩子字 → 收养 `cleaned=1` 并继续；野值仍 `REFUSE why=0x35`） |
+| **GX9 电源开关是软开关：关机不清 RAM** | ⚠️ 载荷跨“关机”存活，直到拔电池（≥2 分钟）。**看着菜单别直接关机：navv19 按 Fn2 退出，navv33/LUT 卡按住 Fn2 约 2 秒释放**；否则补丁留在 RAM，下次插新卡会被身份闸门拒绝（navv19 起，若站点是我们自己的钩子字 → 收养 `cleaned=1` 并继续；野值仍 `REFUSE why=0x35`） |
 | 改值态 | ✅（离线逐像素）navv8 起有黄色边框 + `>` 光标 + 提示条 |
 | 版本切换 | ⚠️ navv11/12 的 `slot_is_our_stub()` 不认 navv13 在槽里的 8 B 跳板：先跑过 navv13+ 再插旧卡会 fail-closed `REFUSE`（不写任何字节）；换版本先按 Fn2，再拔电池 ≥2 分钟 |
 | **断电 / 设置是否落盘** | ⚠️ **未验证**：载荷不写 flash，但设置块在 RAM，固件是否自行落盘未知（按可能持久化对待）。真写只证明“固件接受并回读一致”，没证明断电后保留 |
-| **真机覆盖** | ⚠️ 只有「[硬件验证里程碑](#硬件验证里程碑)」里的 10 项；`navv19` 本身、页 9 写、LUT、`MUTEKEY=2`、UI 队列、`WHITELIST_STRICT=1`、`L1A2STEP`、NAND 备份都**未上机** |
+| **菜单线的真机覆盖** | ⚠️ 只有「[硬件验证里程碑](#硬件验证里程碑)」里的 10 项；`navv19` 本身、页 9 写、`MUTEKEY=2`、UI 队列、`WHITELIST_STRICT=1`、`L1A2STEP`、NAND 备份都**未上机**。LUT 的覆盖见上面第一行 |
 | 4 个 GX9 新增 id | ⚠️ `0x5B` / `0x90` / `0x8D` / `0x85` 没有名字；显示原始码，**不猜** |
 
 > 旧文档里写的“页 1–5 只改显示”是 6 页时代的范围。navv6 起内容页已经扩到 8 页，
@@ -428,6 +629,7 @@ navv19 五套 921 条（其中新增 253 条）、navsub 202 条。所有数字�
 2026-12-09 有两轮独立红队。他们不看我写的摘要，只认字节、日志和复算脚本；下面是**被推翻的说法**，
 不是成绩单。每条都保留“原说法 → 实际 → 现状”，因为删掉错误比假装没说过更有用。
 2026-12-11 真机又添了三条（#10–#12）：两条是实验设计/工程错误，一条是判据泛化错误。
+2026-12-12 再添一条（#13）：静态调用图把“没有写点”当成了“不可能”，被真机否证。
 
 | # | 我们原来的说法 | 实际是什么 | 结论现状 |
 |---|---|---|---|
@@ -443,6 +645,7 @@ navv19 五套 921 条（其中新增 253 条）、navsub 202 条。所有数字�
 | 10 | “identity gate 的常量按 `0x2DE9F041` 写” | 固件 `0x04270042` 处的 4 字节是 `2D E9 F0 41`，按小端读应为 **`0x41F0E92D`**。写反的表现：三次 level-0 读取**一条都没发出去**（`why=0x31`）。更糟的是**离线测试的桩也写反了，所以全绿** | 已修；判据改为看 `item_after` 与 `level=1`；桩必须从固件字节取常量。真机第一次暴露 |
 | 11 | “一张卡可以一次开三个新特性（`LUTHOOK` / `MUTEKEY` / `P9REAL`）” | 真机上 install 阶段就崩、没有日志。改成只开 `REAL=1` 的最小卡后一次通过。**实验设计错误**：一次改多个变量，失败无法归因 | 已定规则：**一张卡只改一个变量**；navv19 的写-最小卡 `P9REAL=0 LUTHOOK=0 MUTEKEY=0` |
 | 12 | “`back == 请求值` 可作为所有页 0 写路径的判据” | `back` 读的是固件回读的字段：只有存储字段（如 `0x0016` → `mirror+0x9C` / `eep+0x9C`）才等于请求值；`0x7C` / `0x07` / `0x36` 早年回读的是**派生字段**（`mirror+0x38F2` 是 `1→4 / 2→5` 的生效码等）。今天的真写判据只对 `0x0016` 成立 | navv14 已把回读改到存储字段；白名单 13 行按“本行字段 + 侧写字节复原”判。这个坑和 #1 / #7 同源，今天换了个形式 |
+| 13 | “拍照链的静态调用图里没有 bank 写点 ⇒ JPEG 不可能带我们的 look” | **真机否证**：同一张反相表，取景整幅反相，**JPEG 也反相**。安装行里 `lutf=1 apbl=1`，但 navv28 直通不重写日志，运行期计数不可得；具体是哪个消费者、与 `0x041C7E80` 的先后仍未查清 | 已撤回“JPEG 不可能”；静态调用图只能给“候选”，不能给“不可能”。见 `reports/lut-capture-2026-12-12.md` 的勘误（其中“apply 只跑一次”的推断也应按安装行口径收回） |
 
 > 红队的完整报告：[`reports/redteam-navv11-2026-12-09.md`](reports/redteam-navv11-2026-12-09.md)
 > （navv11 的 P0/P1/P2）、[`reports/redteam-claims-2026-12-09.md`](reports/redteam-claims-2026-12-09.md)
@@ -459,24 +662,220 @@ navv19 五套 921 条（其中新增 253 条）、navsub 202 条。所有数字�
 
 # English
 
-This project takes over the camera's own display (864×480 panel, 1:1, no scaling) with the
-[NOVA](https://github.com/frxncyyy/nova) UI: Chinese localization, row navigation, value editing
-that persists, accent colours, key mute, and switching the camera's OSD overlay off.
-**On 2026-12-11 the camera settings were written successfully for the first time** (Color Space:
-sRGB → AdobeRGB → sRGB, four commits with `back == requested` and `side=0`), and the offline
-model built since navv10 was checked item by item on hardware (10 items — see
-[Hardware verification milestone](#hardware-verification-milestone)). The current payload is
-**navv19** (navv18 + site adoption + write-log hardening); navv19 itself has not been on a camera.
+On 2026-12-12 this was verified on hardware. With `GX9卡-LUT直通` (navv28, `AWAY=1 LUTHOOK=1 LUTSTR=4`)
+and a **pure-luma inverting** test table on the card, **the live view was fully inverted and so was the
+JPEG the camera wrote**. Invert that JPEG once more, channel by channel, and you get a completely
+natural indoor photo. Key fields from the card log:
 
-The payload has **no flash-write path**: code is read from the SD card into RAM. **The GX9's power
-switch is a soft switch — powering off does not clear RAM**, so the RAM image survives until the
-battery is pulled (see "Known limitations"). Whether the camera firmware itself persists the
-settings block to NVM is **still unverified**; do not treat "power off" as a rollback guarantee.
+```
+verdict=HOOKED away=1 awaystate=pass awaylut=1 lutcard=1 lutstr=4 lutf=1 apbl=1
+```
 
-## What works
+| JPEG straight out of the camera (inverting test LUT) | The same JPEG, inverted once more |
+|---|---|
+| <img src="docs/lut_on_1.png" width="420" alt="Camera JPEG with the inverting test LUT; the whole frame is inverted"> | <img src="docs/lut_on_1_inverted.png" width="420" alt="The same JPEG inverted once more; a natural indoor photo"> |
 
-The current payload is **`navv19`**, and the state is split by the **2026-12-11** hardware
-evidence: **only the 10 items count as "verified"** (criteria, payload and logs are in
+> Both images are the same photo. The test table is `Y'=63−Y` with Cb/Cr unchanged — a **self-inverse**
+> luma-only inversion — so one more `255−v` pass returns to a natural photo (max per-pixel difference
+> 3/255, only JPEG loss). A luma inverter rather than a “nice look” is the point: no exposure, white
+> balance or Photo Style can invert a whole frame, so the conclusion does not depend on taste, and the
+> same ruler can be used again. **It proves the LUT reaches the live view and the JPEG; it does not
+> validate the colour of any particular look.**
+
+## Verified on hardware (2026-12-12)
+
+Exactly one thing counts as hardware-verified: **navv28 + the inverting test table**. It proves two
+things and nothing else.
+
+| Claim | Criterion / evidence |
+|---|---|
+| **LUT in the live view** | The operator saw a fully inverted live view; log `away=1 awaystate=pass awaylut=1`. `AWAY=1` is pass-through: the hooks stay installed and the LUT is live, but our UI does not occupy the screen — the camera’s own live view is what the panel scans |
+| **LUT in the JPEG** | The JPEG from the same scene is fully inverted; inverting `docs/lut_on_1.png` again gives `docs/lut_on_1_inverted.png` (white keyboard, black lens, blue balls), max per-pixel difference 3/255 |
+| **Payload and log** | navv28 sealed `GX9LDR.BIN`, 268,616 B / sha256 `3d3e56aa…3f67` (see `reports/navv28-2026-12-12.md`); the 1,530 B card log is [archived](docs/hwlogs/hwlog-2026-12-12-navv28-away-lut.log) |
+
+**What this flight did not cover** (read this before treating “it runs” as “everything is verified”):
+
+- The hardware card was **navv28**, whose Fn2 tap was broken at the time (navv31 fixed it, navv33 merged
+  the fix). This flight therefore proves “insert the card and the live view plus the JPEG carry the LUT”;
+  it does **not** prove menu switching, strength adjustment or a clean exit.
+- Only the **inverting test table** was verified. The 12 film looks, the 8 slots, the `LUTSTR` rungs, the
+  playback split and RAW all have offline evidence only.
+- It does not prove that an arbitrary look is colour-correct on hardware. The inverter is mathematically
+  decidable; a strong look gets coarser transitions at 9³ (see “Known limitations”).
+- The card log is the **install line** (`when=install`, `frames=0`); `lutf=1 apbl=1` is just the count at
+  install time, and navv28's pass-through branch never rewrites the log. **How many times apply ran at
+  runtime, which consumer in the capture chain read the section, and its order relative to `0x041C7E80`
+  are all still unknown** (red-team #13).
+
+## What works now
+
+| Capability | Status |
+|---|---|
+| Live view carries the LUT after card insertion | ✅ hardware (navv28 + inverting table) |
+| The JPEG carries the LUT | ✅ hardware (same card) |
+| `AWAY=1` pass-through: hooks installed, UI off-screen, camera live view on the panel | ✅ hardware (`awaystate=pass`) |
+| `.cube → NOVALUT.BIN` converter (2..65 points, DOMAIN, `--gamut`) | ✅ offline, re-computable: 35 self-tests; byte-exact reproduction of the identity table and the hardware-tested inverter (with `--serial`, to reproduce the old serial) |
+| 12 film looks (`out/luts/`: `.cube` + `NOVALUT.BIN` + preview) | 🧪 offline (workspace build output, not in git) |
+| Up to 8 LUT slots on one card, switched live in the menu | 🧪 offline (navv32/navv33) |
+| Strength `LUTSTR=0..4` (0/25/50/75/100%, 4 = the card table untouched) | 🧪 offline (navv21; never on hardware) |
+| Fn2 tap opens the menu / hold 2 s to exit with `Restored: OK` | 🧪 offline (navv31/navv33) |
+| No double colouring on playback (caller-LR split) | 🧪 offline (navv20) |
+| No flash writes | ✅ by design: the payload has no flash-write path |
+
+**One card, one payload.** The current combined card is **navv33** (= `navv32`’s 8 slots + `navv31`’s Fn2
+fix + `navv28` pass-through), sealed **271,920 B** / sha256 `9d098472…`. It packs everything above into
+one card; apart from “LUT in the live view and in the JPEG”, all of it is offline-verified only.
+
+## Using the real-time LUT
+
+### 1. Build the card
+
+A “one look, insert and shoot” card has four files in the card root (8.3 names, no subdirectories):
+
+| File | Size | Role |
+|---|---:|---|
+| `GX9LDR.BIN` | 271,920 B | navv33 sealed payload (the current combined card; offline-verified) |
+| `NOVAHOLD.CFG` | 475 B | switches: `AWAY=1 LUTHOOK=1 LUTSTR=4 REAL=0 P9REAL=0` (no camera-setting writes); the combined card also sets `LUTSLOT=0` etc. Must be ≤512 B |
+| `NOVALUT.BIN` | 2,948 B | the LUT you want (32 B header + 729 nodes × 4 B) |
+| `NOVALANG.BIN` | 75,008 B | Chinese language pack |
+
+> Multiple looks: up to 8 slots. Slot 0 = `NOVALUT.BIN`; slots 1..7 = `NOVALU0.BIN`..`NOVALU6.BIN`
+> (renamable with `LUTNAME0..7`, 8.3). Write `LUTSLOT=0..7` in the CFG to pick the boot slot; row 4 of the
+> Looks page, `LUT slot`, switches it live. The slot number is not persisted: a reboot returns to the
+> CFG’s `LUTSLOT`. **This multi-slot path is offline evidence only.**
+
+**Generate it directly:**
+
+```sh
+sh port/gx9/navv33/build_navv33.sh                  # 271,920 B; 1,274 own assertions + 20 parent suites, 2,608
+python port/gx9/navv33/mk_cards_navv33.py --force   # desktop GX9卡-LUT总卡 (a 3-slot demo card)
+```
+
+**A card shaped exactly like the hardware-verified one** (navv28 + inverter, single look):
+
+```sh
+python port/gx9/navv28/mk_cards_navv28.py --force   # GX9卡-LUT直通 / GX9卡-LUT直通-无LUT
+```
+
+### 2. Insert the card
+
+Insert the card → power the camera on → wait about 3 seconds. With `AWAY=1` our UI does not occupy the
+screen: you see the camera’s own live view, with the LUT already applied by the firmware from the table
+on the card. Frame and shoot; stills are JPEG. **This is the part verified on hardware on 2026-12-12.**
+
+From `a:\NOVAHOLD.LOG` in the card root:
+
+```
+away=1 awaystate=pass awaylut=1 luthook=1 lutcard=1 lutstr=4 lutf=<grows> apbl=<grows>
+```
+
+- `awaystate=pass`: pass-through (the menu is not on screen).
+- `lutcard=1`: `NOVALUT.BIN` passed the magic/length/CRC checks; on `0` check `lutcardwhy` (`0x67` file
+  missing/unopenable, `0x68` header/CRC wrong, `0x69` node out of range).
+- `lutf` / `apbl`: how many times the firmware called the LUT apply. If it grows, the hook really is being
+  called by the firmware.
+- `lutstr=4`: the card table untouched; 0 is the identity table (**explicitly writing 0 means “no LUT” —
+  a card-level trap**).
+
+> navv33’s pass-through mode rewrites the log every 200 frames (`AWAYLOG=1`), so `lutf`/`apbl` keep
+> growing; the hardware-verified navv28 writes this line at install only, so its `lutf=1` must **not** be
+> read as a runtime count (see above).
+
+### 3. Adjust strength / change look / exit
+
+**Card level (the verified shape):** change `LUTSTR=0..4` in the CFG, or replace `NOVALUT.BIN`. Before
+changing the card, leave the current session (hold Fn2 for about 2 s, or pull the battery for
+≥2 minutes), then re-insert the card.
+
+**Menu level (navv33, offline-verified):** tap Fn2 → the menu opens directly on row 4 of the Looks page,
+`LUT slot`. The four rows are `LUT On/Off` / `LUT select` / `LUT strength` / `LUT slot`; changing strength
+or switching a slot writes the section immediately. Tap Fn2 again to return to the live view; **hold Fn2
+for about 2 seconds** → the screen shows `Restored: OK` and the single release path returns to stock.
+
+**Back to stock:** we **never write flash**. **Hold Fn2 for about 2 seconds** (or use the `Exit NOVA` row) and
+the camera behaves as stock again; pull the battery for ≥2 minutes to clear RAM; a later boot **without
+the card** is stock. **Pulling the card does not stop the current session** — the hooks are already in RAM.
+
+## Adding your own LUT
+
+1. Prepare a standard `.cube`: `LUT_3D_SIZE` supports **2..65** (33³ is the common case), and
+   `DOMAIN_MIN` / `DOMAIN_MAX` are honoured.
+2. Convert it to the card table:
+
+   ```sh
+   python tools/cube2novalut.py my.cube -o out/NOVALUT.BIN --title "my look"
+   ```
+
+3. Optional cross-check with the project’s other packer:
+
+   ```sh
+   python tools/gen_lut_bin.py --inspect out/NOVALUT.BIN
+   ```
+
+4. Overwrite `a:\NOVALUT.BIN` in the card root with `out/NOVALUT.BIN`. **The filename and the 2,948 B
+   length cannot change**; one look = one file.
+
+**What it does:**
+
+- Resamples any 2..65-point RGB `.cube` to the firmware’s **9³ = 729-node** YCbCr table (eight parity
+  sub-lattices, 125/100/100/80/100/80/80/64), packs it into 2,916 B, and adds a 32 B header/CRC for
+  **2,948 B** total.
+- Default `--gamut auto`: ordinary 0..1 looks use `delta` (identity exact, smooth across the gamut
+  border); cubes with values outside 0..1 or black-and-white tables use `extend`; `clip` is byte-compatible
+  with `tools/gen_lut_bin.py`. All three are implemented — see `python tools/cube2novalut.py --explain`.
+- `serial` defaults to the **first 4 bytes of SHA-256 over the 2,916 node bytes**. Change the table → the
+  serial changes → the firmware reloads it. **Do not use `--serial` to pin a new table to an old serial**
+  (the firmware will think nothing changed and skip the upload), unless you are reproducing a legacy file.
+- `--title` goes into the sidecar JSON (`--meta`) only; the BIN has no title field.
+- Self-test: `python tools/cube2novalut.py --selftest` → **35/35 pass**, including “byte-exact reproduction
+  of both existing tables”: the identity table (same as `gen_lut_bin.py`) and the hardware-tested inverter
+  (`sha256 6cbcb8ad…9408`). Reproducing a legacy file needs an explicit `--serial`; the default
+  serial is the content hash and changes those 4 header bytes.
+
+**9³ is a hard limit.** The firmware format is 729 6-bit nodes; there is no larger table path. A 33³ source
+keeps only 9/33 = 27% of the samples per axis, so strong looks get coarser transitions than their 33³
+source — panel 4 of each look’s preview (×4 zoom) shows the difference. That is the format limit, not a
+converter error.
+
+### The 12 ready-made looks
+
+The workspace’s `out/luts/` (build output, not in git) has 12 looks generated from public maths; each has
+a 33³ `.cube`, a converted `NOVALUT.BIN` and a preview. **All offline-verified, none on hardware.**
+
+| id | In one line |
+|---|---|
+| `kodak-2383` | Print-film positive: lifted blacks, rolled highs, warm mids, slight saturation |
+| `fuji-3510` | Cool cyan-green print: slightly green mids, cyan highs, a little less saturation |
+| `bleach-bypass` | Bleach bypass: 42% desaturation + strong S-curve, high contrast, cool highs |
+| `teal-orange` | Cinematic teal/orange: teal shadows, orange highs, medium contrast, +18% saturation |
+| `warm-vintage` | Warm faded: 5.5% lifted blacks, low contrast, yellow cast, 85% saturation |
+| `cool-cinema` | Cool blue cinema: blue overall, cyan shadows, low saturation, slight lift |
+| `mono-high-contrast` | Hard black and white: Rec.709 luma → strong S-curve, chroma exactly zero |
+| `mono-soft` | Soft black and white: luma desaturation + slight lift + gentle S, for portraits |
+| `lifted-fade` | Faded film: 8% lifted blacks, very low contrast, faint green shadows, low saturation |
+| `punchy` | Punchy straight-out-of-camera: medium-high contrast, 138% saturation, a little highlight roll-off |
+| `portra-400` | Soft warm portrait: slight lift, low contrast, warm skin, greenish shadows |
+| `cross-process` | Cross-process: cyan shadows + yellow highs, high contrast, 125% saturation |
+
+![Offline preview of the 12 looks (synthetic test chart, not camera photos)](docs/lut-looks-preview.png)
+
+> These looks are the repo’s own maths (tone curve / channel gains / split tone / saturation), not
+> vendor-measured data; the names only describe a style. Build cards with
+> `python tools/mk_lut_cards.py --all` (12 cards, one look each) or
+> `--looks kodak-2383,mono-high-contrast`.
+
+## Other capabilities: the NOVA menu port (still useful, no longer the headline)
+
+This repository started as a port of the NOVA menu to the GX9 (Chinese UI, full-screen 864×480,
+row navigation, values that persist, 8 keys, OSDOFF, and a subset of camera settings that really
+change). It still works and still has value of its own; the numbers below are the **menu line’s
+historical baseline**, split by the 2026-12-11 hardware evidence. The LUT line’s state is above.
+
+### What works
+
+The menu line’s last payload is **`navv19`** (the current combined payload is navv33, see above).
+The state is split by the **2026-12-11** hardware evidence: **only the 10 items count as "verified"**
+(criteria, payload and logs are in
 [Hardware verification milestone](#hardware-verification-milestone)); green offline gates are not
 a hardware pass.
 
@@ -484,22 +883,23 @@ a hardware pass.
   enter · edit · exit / `OSDOFF` reversible / SMP cross-core publish / intact frames / level-0
   driving the firmware menu engine / **`0x0016` real write + readback**.
 - **Never on hardware**: the other 5 page-0 whitelist rows, the 16 page-0 write paths that are not
-  opened, page-9 writes (7 whitelist rows), the real-time LUT, `MUTEKEY=2`, the UI-task queue,
-  `WHITELIST_STRICT=1`, `L1A2STEP`, the NAND backup.
+  opened, page-9 writes (7 whitelist rows), `MUTEKEY=2`, the UI-task queue, `WHITELIST_STRICT=1`,
+  `L1A2STEP`, the NAND backup. (The real-time LUT went on hardware on 2026-12-12 with navv28 + the
+  inverting table, see above.)
 - **navv19 itself is not on hardware either**: site adoption, per-commit log save and the periodic
   `when=final` rewrite have offline evidence only.
 - **A page that reacts is not a row that works**: paging / selection / editing on pages 1–9 were all
   exercised today, but each row's side effect (writing `NOVAUI.CFG`, changing the display) is not in
   those 10 items; per-row status is in [`docs/CAPABILITY-MATRIX.md`](docs/CAPABILITY-MATRIX.md).
 
-## Hardware verification milestone
+### Hardware verification milestone
 
 2026-12-11 is the first time this route took the whole offline model built since navv10 onto real
 hardware, and the **first time a camera setting was actually changed**. Every criterion below comes
-from that day's card logs; the raw files are archived in [`docs/hwlogs/`](docs/hwlogs/) (4 files),
+from that day's card logs; the raw files are archived in [`docs/hwlogs/`](docs/hwlogs/) (4 files from that day),
 summarised in [`reports/hw-verified-2026-12-11.md`](reports/hw-verified-2026-12-11.md).
 
-### 1. Verified on hardware (10 items; navv18 + probe v3 / settings-read cards)
+#### 1. Verified on hardware (10 items; navv18 + probe v3 / settings-read cards)
 
 | # | Capability | Criterion (log field) | Payload |
 |---:|---|---|---|
@@ -514,7 +914,7 @@ summarised in [`reports/hw-verified-2026-12-11.md`](reports/hw-verified-2026-12-
 | 9 | **Driving the firmware menu engine (level-0)** | `rd k=0/1/2 … level=1 ok=1`, 3/3 (`level1=3 ok=3`) | navset |
 | 10 | **Real write + readback** | `p0wr=4`, `p0wrok=4`, `p0side=0`; see the four Color Space lines below | navv18 `REAL=1` |
 
-### 2. The page-0 model matches hardware 100%
+#### 2. The page-0 model matches hardware 100%
 
 | Item | Offline model | Hardware |
 |---|---|---|
@@ -529,7 +929,7 @@ summarised in [`reports/hw-verified-2026-12-11.md`](reports/hw-verified-2026-12-
 > and [`reports/firmware-map-2026-12-09.md`](reports/firmware-map-2026-12-09.md); the item-by-item
 > hardware match is in [`reports/hw-verified-2026-12-11.md`](reports/hw-verified-2026-12-11.md) §3.
 
-### 3. The first real write: Color Space
+#### 3. The first real write: Color Space
 
 ```
 p0wr id=0016 v=0000 back=0000 ok=1 side=0
@@ -544,12 +944,12 @@ no other field moved). This run: 4 of 4 commits succeeded (`p0wr=4`, `p0wrok=4`,
 `p9chg=2 03EAF09C:01:00;0613B5B4:01:00;` is that row's own 2 bytes (one in eep, one in the mirror),
 not a side write.
 
-> Log archive: the 4 files in `docs/hwlogs/` (`probe3` / `navv18-coldboot` / `navv18-write-final` /
+> Log archive: the 4 files from 2026-12-11 in `docs/hwlogs/` (`probe3` / `navv18-coldboot` / `navv18-write-final` /
 > `navv18-write-navw10`). The raw log of the `navset` level-0 run was not archived; its criteria come
 > from `reports/hw-verified-2026-12-11.md` §1 item 9. The two concrete hardware bugs are red-team
 > rows #10 / #11 below.
 
-## Payload lineage
+### Payload lineage
 
 ```
 novahold → navv2 → navv3 → navv4 → navv5 → navv6 → navv9 → navv10 (page-0 read/write)
@@ -558,6 +958,8 @@ novahold → navv2 → navv3 → navv4 → navv5 → navv6 → navv9 → navv10 
          → navv15 (fuse + safe mode + identity gate) → navv16 (atomic fuse)
          → navv17 (fuse retired) → navv18 (whitelist-gated writes)
          → navv19 (site adoption + write-log hardening)
+         → navv20 (LUT playback split) → navv21 (strength) → navv22 (exit) → navv26 (combined)
+         → navv28 (LUT pass-through) → navv31 (Fn2) → navv32 (slots) → navv33 (merged, current)
 ```
 
 | Payload | Added over the previous one | Artefact |
@@ -585,8 +987,13 @@ novahold → navv2 → navv3 → navv4 → navv5 → navv6 → navv9 → navv10 
 > `navv7` / `navv8` are two parallel branches off navv6, not replacements for it; navv9 merges both.
 > `navsub` is a standalone experiment (9,712 B / `88cbc4d0…`, 202 assertions) testing whether a
 > synthetic `sub` table can get `0x7C` through the level-2 gate; it is **not** in the product chain.
+>
+> **The LUT era (navv20–navv33) is not listed version by version**: see `reports/navv20-2026-12-11.md`
+> … `reports/navv33-2026-12-12.md`. The current combined card is **navv33 = 271,920 B / sha256
+> `9d098472…`** (navv32’s 8 slots + navv31’s Fn2 fix + navv28 pass-through); offline evidence only.
+> The hardware LUT result comes from **navv28** (268,616 B / `3d3e56aa…`).
 
-## How it works
+### How it works
 
 ```
 SD card                    flash (one-time flash)                  RAM
@@ -652,7 +1059,10 @@ SD card                    flash (one-time flash)                  RAM
 > with header version word `0x0151` (BCD — an internal 1.5.1 stamp, which the community also calls
 > "1.51"). Every change here is a delta against that image.
 
-## Putting it on the camera
+### Putting it on the camera
+
+> **This section is the menu line’s (navv19) historical procedure.** To try the real-time LUT today,
+> go straight to [Using the real-time LUT](#using-the-real-time-lut).
 
 > **First time on the camera: the zero-write card first, then the write card**:
 > `probe v3 - safe` → `settings read` → `navv19 - zero write` → `navv19 - minimal write`.
@@ -682,7 +1092,7 @@ SD card                    flash (one-time flash)                  RAM
 > old payload fail-closed `REFUSE` at the main hook install (it writes nothing). Press Fn2 first and
 > then **pull the battery for ≥ 2 minutes** (powering off does not clear RAM).
 
-## What one flight can verify
+### What one flight can verify
 
 A "flight" is one card insertion, a few button presses, and the logs copied back. The jobs are
 fixed: **the early cards are read-only / zero-write and answer "what is this machine like right
@@ -768,10 +1178,10 @@ now"; the last one answers "can we actually change it?"**
 - That settings survive a power-off: **powering off does not clear RAM** (soft switch) and the
   payload lives until the battery is pulled; whether the firmware persists the settings block to NVM
   is **unverified**.
-- That the LUT colours are correct on a GX9: a third party has JPEG evidence; we have byte-level /
-  unicorn-level evidence only.
+- That an arbitrary look is colour-correct on hardware: 2026-12-12 verified only the inverting test
+  table; the 12 looks, the strength rungs and slot switching have offline evidence only (see above).
 
-## Repository layout
+### Repository layout
 
 ```
 port/gx9/            payloads and tooling (C + ARM asm + Python tests)
@@ -789,6 +1199,7 @@ port/gx9/            payloads and tooling (C + ARM asm + Python tests)
   navv17/            fuse retired (RAM-only late-frame guard + physical recovery)
   navv18/            whitelist-gated writes (13 rows open; 668 inherited assertions)
   navv19/            navv18 + site adoption + write-log hardening (921 assertions)
+  navv20/ … navv33/  LUT line: playback split / strength / exit / combined / pass-through / slots / merge
   navsub/            synthetic sub-table experiment (202 assertions, not a product build)
   navprobe*/ navset/ read-only probe / level-2 settings read-write experiment
   nandbak/           read-only factory-partition backup
@@ -796,11 +1207,14 @@ port/gx9/            payloads and tooling (C + ARM asm + Python tests)
   navlib/            menu library (value store, page definitions)
   nova_ui/           NOVA UI port + Chinese language pack
   cjk/               language pack builder (mklang.py)
+tools/                .cube→NOVALUT converter, card builder, LUT-library checks
 kit/                 firmware container tools (decrypt / rebuild / call-site scanner) + payload sealing
 tests/               cross-module tests (end-to-end card package, doc-number consistency)
 reports/             technical reports (firmware map, L2 commit, page 0/9 map, red team, recovery)
 docs/                document index + capability matrix + quality method (`docs/QUALITY.md`)
-docs/hwlogs/         raw hardware logs (4 files from 2026-12-11)
+docs/hwlogs/         raw hardware logs (4 from 2026-12-11 + 1 LUT log from 2026-12-12)
+docs/lut_on_1*.png   hardware LUT evidence photos (LUT on / re-inverted)
+docs/lut-looks-preview.png  offline preview of the 12 looks (synthetic chart)
 artifacts/           released payloads + language pack + example CFG
 verify_all.sh        one command to run every gate
 ```
@@ -812,24 +1226,25 @@ verify_all.sh        one command to run every gate
 log, and the navv18 report's 13/3/7/2/13 classification. It needs the workspace copy of
 `out/page0-map/items.json` (the repo does not contain `out/`).
 
-## Build and verify
+### Build and verify
 
 Requires clang (ARM target), Python 3, and `unicorn` / `capstone` (offline assertions only).
 
 ```sh
-sh verify_all.sh                                    # all 35 gates (33 expected PASS + 2 KNOWN)
-sh port/gx9/navv19/build_navv19.sh                  # build navv19 only (921 assertions)
-sh port/gx9/navv14/build_navv14.sh                  # build navv14 only (702 assertions)
+sh verify_all.sh                                    # all 48 gates (46 expected PASS + 2 KNOWN)
+sh port/gx9/navv33/build_navv33.sh                  # current combined card (1,274+41 own + 20 parent suites, 2,608)
+sh port/gx9/navv19/build_navv19.sh                  # menu line navv19 (921 assertions)
+python tools/cube2novalut.py --selftest             # LUT converter, 35 checks
 python docs/gen_capability.py --check               # matrix agrees with its sources (needs workspace out/)
 ```
 
-Current state: **35 gates** (22 build + 11 independent tests + 2 ledger/regression; `todo_gate` and
+Current state: **48 gates** (35 build + 11 independent tests + 2 ledger/regression; `todo_gate` and
 `run_checks` are designed to exit 1 and count as KNOWN). navv12 added 571, navv13 totals 493,
-navv14 has 702 own assertions, navv19's five suites total 921 (253 new), navsub has 202. Every number
-is traceable to the corresponding `build_*.sh` output and `reports/`; `verify_all.sh` now contains
-**35 `run` lines**.
+navv14 has 702 own assertions, navv19's five suites total 921, navsub has 202, navv33 has 1,274+41 own
+and 20 parent suites totalling 2,608. Every number is traceable to the corresponding `build_*.sh`
+output and `reports/`; `verify_all.sh` now contains **48 `run` lines**.
 
-## Safety design
+### Safety design
 
 - **RAM only**: the payload has no flash-write path at all. The `0x70` write command and the
   `0x40000000` address range are hard red lines.
@@ -857,7 +1272,7 @@ is traceable to the corresponding `build_*.sh` output and `reports/`; `verify_al
 - **Uninstallable**: flashing the official firmware package removes every change
   (`reports/recovery.md` §4).
 
-## Relationship to the other route
+### Relationship to the other route
 
 A second, independent route on the same body is
 [`FuchaZ/gx9-firmware-lab`](https://github.com/FuchaZ/gx9-firmware-lab) (hot-insert + a self-built
@@ -885,12 +1300,20 @@ byte-level findings: no conflicts.
 
 ## ⚠️ Known limitations (read this first)
 
-This port is "**display takeover + some camera settings that really change**". The truth table is
-[`docs/CAPABILITY-MATRIX.md`](docs/CAPABILITY-MATRIX.md) — it lists, row by row, whether we can
-really read and really write it.
+This project’s main line is now the **real-time LUT**; the menu port is the second capability. The
+truth table for the menu is [`docs/CAPABILITY-MATRIX.md`](docs/CAPABILITY-MATRIX.md) — it lists, row by
+row, whether we can really read and really write it. The LUT truth is in “Verified on hardware” above
+and in the first rows below.
 
 | Item | Real behaviour |
 |---|---|
+| **LUT hardware evidence is one table, one card** | ✅ 2026-12-12: navv28 + the inverting table, in the live view and in the JPEG. **❌ The 12 looks, the 8-slot switch, the `LUTSTR` rungs, the Fn2 tap/hold, the playback split and RAW all have offline evidence only**; the hardware card’s Fn2 tap was broken at the time |
+| **9³ = 729 nodes is the firmware hard limit** | ⚠️ A 33³ `.cube` must be resampled to 9³ (9/33 = 27% of the samples per axis). Strong looks get coarser transitions; panel 4 of each preview (×4) shows it. Not a converter error |
+| **RAW does not carry the LUT** | ⚠️ No RAW shot was taken on the GX9. The official semantics of Panasonic’s Real Time LUT on sibling bodies (the S9/S5II generation) is “LUT cannot be applied to RAW; in RAW mode it only applies to live view and playback thumbnails” (S5II manual; see `reports/other-bodies-lut-2026-12-12.md`). The GX9 is expected to behave the same; **unverified** |
+| **Playback does not colour twice** | 🧪 offline: navv20 splits by caller LR; the playback path (`LR=0x0403E07A`) clears the section’s flags/value/mode to 0 without writing nodes, and the next live-view apply writes mode 7 back. **Not on hardware** |
+| **Colour accuracy of strong looks** | ⚠️ The inverter is a mathematically decidable probe; it does not prove that an arbitrary look’s skin tones, highlights or gamut edges match the preview on hardware. The preview uses an interpolator model inferred from `lut3d.h`, not one read out of the firmware |
+| **Chinese labels for the LUT rows** | ⚠️ The language pack does not contain the four strings (`LUT On/Off` / `LUT select` / `LUT strength` / `LUT slot`): they are new navv13/navv32 product strings, not upstream copies, so the Chinese UI falls back to English. The function is unaffected (see the `R_LOOKS` comment in `port/gx9/navv33/nav_pages_v8.c`) |
+| **We never write flash** | ✅ The payload has no flash-write path. Hold Fn2 for about 2 s (or use the `Exit NOVA` row) and the camera is stock again; pull the battery for ≥2 minutes to clear RAM; a later boot without the card is stock. **Pulling the card does not stop the current session** |
 | **Page-0 writes: only 6 whitelist rows open** | ✅ All 38 write paths were really dispatched once: CLEAN **13** / SIDEBAR **3** / ABORT **22**. Of page 0's 22, only **6** pass the gate: `0x0016 0x0029 0x0018 0x0090 0x0017 0x007E`; the other 16 **do not write `G_BLOCK` and do not call the dispatcher** on SET, logging `ok=0 why=notwhitelisted class=…`. **Only `0x0016` has been pressed on hardware** |
 | **`0x000A` / `0x001A` blacklist** | ⛔ Committing silently changes other settings and the write-back does not undo it: `0x000A` clears `0x061381FA/FB/201` (3 B), `0x001A` sets `0x03EAF066`/`0x0613B57E` to `0x2B` (4 B). Refused since navv18 with the toast "Changes other settings: not opened"; `L1A2STEP=1` no longer opens `0x001A` either |
 | **The other 14 page-0 rows** | ⚠️ 13 rows have an unmodelled handler tail (page 0's share of the 22 ABORTs) + `0x0007`'s value encoding is unproven → refusal classes `preview` / `unproven`. The menu marks the value with `*` and explains in the help line; **refused is not the same as proven unwritable** |
@@ -901,18 +1324,17 @@ really read and really write it.
 | **Page-9 reads** | ✅ (offline) 17 rows read, 16 write paths; `0x0008` has a field but `sub==0` → `?`, read-only; 4 `sub==0` + 2 no-op rows (6) take level-1. **Never read on hardware** |
 | **Offline closure wording for pages 0/9** | ⚠️ Of 16 real firmware calls only **8 complete** in unicorn (8 abort); **"16/16 closure" is retracted — the actual figure is 8/8 closure** (closure = completed and read back equal). `abort8` / `sidebar-whitelist` classify all 22 aborts as simulator-side (null payload pointer / NEON `vpush`), not firmware refusal |
 | **664 B `eep_fix` block reload** | ⚠️ Some commits make the firmware reload `0x03EAF000..+0x664` wholesale into the mirror: `0x007B=1` changes **10 B**, `0x002A=1` changes **21 B** (simulator numbers); the red team measured 33–35 B of non-original bytes on a real dump — the two sets cannot be carried over (the simulator aborts at UI teardown), same mechanism. Since navv14 `p9side=`/`p0x=`/`p9x=` record it and roll back on a side write; **today's `0x0016` commit had `side=0`**, the rest has not been on hardware |
-| **LUT (`LUTHOOK=1`)** | ⚠️ **code ready, never on hardware**: the effect of the `0x0403F31E` single-site hook on GX9 1.5 and the 8 odd/even sublattice corner order (proven on GX80) have offline/third-party evidence only; the three LUT menu strings are **not in the language pack** (Chinese UI falls back to English); `LUT strength` is preview only |
 | **`MUTEKEY=2` (selective mute)** | ⚠️ **code ready, never on hardware**: only ↑↓←→/SET/BACK are swallowed; shutter / AE-LOCK / power are kept |
 | **UI-task queue (`UIHOOK=1 UIQ=1`)** | ⚠️ **code ready, never on hardware**: level-2 inside the camera UI task and the 1500 ms timeout have no hardware evidence; on UI stutter, set `UIHOOK=0` first |
 | **`L1A2STEP=1`** | ⚠️ never on hardware; since navv18 `0x001A` is blacklisted, so this switch cannot open it any more |
 | **Camera pages 2/3 (53 rows)** | ⚠️ **preview only**: confirming only changes our own `.bss`, not even the card; with `P23L1=1` SET only sends level-1 to open the native UI |
 | **NOVA pages 2–9 (43 rows)** | ⚠️ **display only**: no card write, no camera change; trailing `*` + "preview only" help |
 | Language row / the other 3 rows on page 1 | ⚠️ the Language row records only, it does not switch the UI (the card's pack carries Chinese only); page 1's 3 rows write `NOVAUI.CFG` (the file was seen on hardware on 2026-12-08, **not part of the 2026-12-11 ten**) |
-| **The GX9 power switch is a soft switch: powering off does not clear RAM** | ⚠️ The payload survives "power off" until the battery is pulled (≥ 2 minutes). **Do not switch off while looking at the menu — press Fn2 to release first**; otherwise the patches stay in RAM and the next new card is refused by the identity gate (since navv19, our own hook word is adopted with `cleaned=1` and the run continues; a wild value still `REFUSE why=0x35`) |
+| **The GX9 power switch is a soft switch: powering off does not clear RAM** | ⚠️ The payload survives "power off" until the battery is pulled (≥ 2 minutes). **Do not switch off while looking at the menu — press Fn2 (navv19) or hold Fn2 for ~2 s (navv33/LUT cards) to release first**; otherwise the patches stay in RAM and the next new card is refused by the identity gate (since navv19, our own hook word is adopted with `cleaned=1` and the run continues; a wild value still `REFUSE why=0x35`) |
 | Edit mode | ✅ (offline, pixel evidence) since navv8: yellow frame + `>` cursor + hint row |
 | Version switching | ⚠️ navv11/12's `slot_is_our_stub()` does not recognise navv13's 8 B trampoline: running navv13+ first and then an older card fails closed with `REFUSE` (writes nothing). Press Fn2, then pull the battery for ≥ 2 minutes |
 | **Power-off / settings persistence** | ⚠️ **unverified**: the payload does not write flash, but the settings block lives in RAM and the firmware may persist it (treat it as possibly persistent). The real write only proved "the firmware accepts it and reads back equal", not that it survives a power-off |
-| **Hardware coverage** | ⚠️ Only the 10 items in [Hardware verification milestone](#hardware-verification-milestone); navv19 itself, page-9 writes, the LUT, `MUTEKEY=2`, the UI queue, `WHITELIST_STRICT=1`, `L1A2STEP` and the NAND backup have **never been on hardware** |
+| **Menu-line hardware coverage** | ⚠️ Only the 10 items in [Hardware verification milestone](#hardware-verification-milestone); navv19 itself, page-9 writes, `MUTEKEY=2`, the UI queue, `WHITELIST_STRICT=1`, `L1A2STEP` and the NAND backup have **never been on hardware**. LUT coverage is the first row above |
 | 4 GX9-only ids | ⚠️ `0x5B` / `0x90` / `0x8D` / `0x85` have no name; they show the raw code, **we do not invent one** |
 
 > The old line "pages 1–5 are display only" was the 6-page era. Since navv6 the content pages grew
@@ -927,7 +1349,8 @@ On 2026-12-09 there were two independent red-team rounds. They do not read my su
 bytes, logs and re-computation scripts. Below are the **claims they overturned**, not a scorecard.
 Each keeps "old claim → what was actually true → current status", because deleting a mistake is
 worse than admitting it. Hardware added three more on 2026-12-11 (#10–#12): two engineering /
-experiment-design errors and one criterion over-generalisation.
+experiment-design errors and one criterion over-generalisation. Hardware added #13 on 2026-12-12:
+a static call graph turned “no write site” into “impossible”, and the camera disproved it.
 
 | # | What we used to say | What was actually true | Current status |
 |---|---|---|---|
@@ -943,6 +1366,7 @@ experiment-design errors and one criterion over-generalisation.
 | 10 | "the identity-gate constant is `0x2DE9F041`" | The 4 bytes at `0x04270042` are `2D E9 F0 41`; read little-endian the constant must be **`0x41F0E92D`**. With the byte order reversed all three level-0 reads were never sent (`why=0x31`) — and worse, **the offline test's stub was reversed too, so the suite was green** | fixed; the criterion is now `item_after` + `level=1`, and stubs must take the constant from the firmware bytes. Hardware exposed it first |
 | 11 | "one card may enable three new features at once (`LUTHOOK` / `MUTEKEY` / `P9REAL`)" | Hardware crashed at install with no log. Switching to a minimal card with only `REAL=1` passed first try. **Experiment-design error**: changing several variables at once makes the failure unattributable | rule adopted: **one card changes one variable**; the navv19 minimal-write card is `P9REAL=0 LUTHOOK=0 MUTEKEY=0` |
 | 12 | "`back == requested` can be the criterion for every page-0 write path" | `back` is the field the firmware reads back: only a **stored** field (e.g. `0x0016` → `mirror+0x9C` / `eep+0x9C`) equals the request. `0x7C` / `0x07` / `0x36` used to be read back from **derived** fields (`mirror+0x38F2` is the `1→4 / 2→5` effective code, etc.), so today's write criterion holds for `0x0016` only | navv14 moved the readback to the stored fields; the 13 whitelist rows are judged by "this row's own bytes + side-write bytes restored". Same trap as #1 / #7, in a new form |
+| 13 | “The capture chain’s static call graph contains no bank write site ⇒ the JPEG cannot carry our look” | **Disproved by hardware**: with the same inverting table the live view is fully inverted and **the JPEG is inverted too**. The install line shows `lutf=1 apbl=1`, but navv28’s pass-through branch never rewrites the log, so the runtime count is unavailable. Which consumer reads it, and in what order relative to `0x041C7E80`, is still unknown | “JPEG impossible” retracted; a static call graph can only offer candidates, never prove impossibility. See the errata in `reports/lut-capture-2026-12-12.md` — its “apply ran once” inference should also be withdrawn as an install-line reading |
 
 > Full red-team reports: [`reports/redteam-navv11-2026-12-09.md`](reports/redteam-navv11-2026-12-09.md)
 > (navv11 P0/P1/P2) and [`reports/redteam-claims-2026-12-09.md`](reports/redteam-claims-2026-12-09.md)

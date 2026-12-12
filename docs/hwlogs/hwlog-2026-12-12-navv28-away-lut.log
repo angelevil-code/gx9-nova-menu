@@ -1,0 +1,9 @@
+NOVA-GX9 NOVANAV-EDIT v1 gxld=0x00041920 seal=0 refuse=- when=install verdict=HOOKED why=0x00000000 cfg=39 cfgfile=1 site=0x0480A442 slot=0x03E9F098 stub=48 cleaned=0 rel=0 sitew=0xB5704A40
+rec=0x07F98198 surf=0x0977A200 idx=1 idxflips=0 w=1280 h=720 stride=5120 front=0x09DB0800 back=0x09A2C800 mfb=0x09DB0800/0x09A2C800
+frames=0 suppressed=0 passed=0 skip=0 eglw=0 rerenders=0 intact=0/0 repairs=0 rep_bands=0 composed=0 panelw=864 waited=0 held_ms=0 band0=0x00000000
+ui=Interface rows=4 sel=0 tw=1527
+nav keyaddr=0x062191A8 keybad=0 keys=0 sel=0 fullsel=0 fullval=0 page=0 pages=9 fullpage=0 pagesw=0 pageblocked=0 scrolls=0 osdreq=1 osdoff=0 osdarm=0 osdst=0 osd0=0x00000000 osdsite=0x00000000 osdrel=0 mutereq=0 mute=0 mutest=0x00000000 muteq=0 mutel=0
+lutprobe=0 luthook=1 lutst=1 luton=1 lutsel=1 lutcard=1 lutw=2 lutf=1 lutr=1 apbl=1 apfix=0 lutobs=0 lutrel=0 lutflags=0x07 lutmode=7 lutstr=4 lutstrp=100 lutstrsrc=0 lutstrset=1 lutcfgw=0 lutlive=1
+away=1 awaystate=pass awaysw=0 apass=0 asupp=0 awayent=0 awayex=0 awaybad=0 awaylut=1 awaylutw=0 awaydot=0 awaydots=0 awaykey=0x00000080 osdskip=1 smpcfg=1 actlr=0x00006040 smpbit=1 smpsync=5 smplock=5 smplocal=0 keyreads=0 redraws=0 navbands=0 mode=NAV val=0 edits=0 editbands=0 modebands=0 hintbands=0 toasts=0 m_up=0x00000008 m_down=0x00000010 m_set=0x00001000 m_back=0x00000480 m_afae=0x00000400 m_prev=0x00000040 m_next=0x00000020
+bands=10 h0=00000000 h1=00000000 h2=00000000 h3=00000000 h4=00000000 h5=00000000 h6=00000000 h7=00000000 h8=00000000 h9=00000000
+probe=0
