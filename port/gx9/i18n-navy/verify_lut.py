@@ -378,9 +378,10 @@ def main() -> int:
                 ref = VG.raster_barlow(size, file, chr(cp))
                 if ref != (cov, g["bx"], g["by"], g["w"], g["h"], g["adv16"]):
                     raster_bad.append((name, "U+%04X" % cp))
-    C.group("%d new glyphs RLE round-trip" % checked, not rt_bad, str(rt_bad[:3]))
-    C.group("%d new glyphs re-rasterise from the TTF" % checked, not raster_bad,
-            str(raster_bad[:3]))
+    C.group("%d glyphs drawn by the new translations RLE round-trip" % checked,
+            not rt_bad, str(rt_bad[:3]))
+    C.group("%d glyphs drawn by the new translations re-rasterise from the TTF" % checked,
+            not raster_bad, str(raster_bad[:3]))
     C.ok(all(cp >= 0x100 for name in PACK_FONTS for cp in new_maps[name]),
          "no ASCII/Latin-1 codepoint is packed (Barlow serves those)", "")
 

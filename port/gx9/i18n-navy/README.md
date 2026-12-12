@@ -71,3 +71,57 @@ python port/gx9/i18n-navy/make_preview.py
    并更新该版本 `mk_cards_*.py` 的 `PACK_LEN/PACK_SHA`。
 3. 若 navv19 的英文源串被改，FNV 键会变，条目会 STALE；`verify_navy.py` 的
    “key 是 navv19 的字面量”断言就是防这个的。
+
+---
+
+# 2026-12-12：navv34 LUT 补充包（145 条）
+
+上一节是 navv19 的包（122 条）。这一节是**同一个目录**里的第二份交付：把 navv21/22/23/25/32/33
+新增的 **23 条**产品文案补进中文包，目标固件共 145 条。**不改任何 C、不改 `navv*/`。**
+
+## 交付物
+
+| 文件 | 说明 |
+|---|---|
+| `lang_extra_lut.txt` | 23 条新增英文源串（FNV 键），按功能分节，写明哪版画哪些 |
+| `lang_zh_lut.txt` | 23 条中文，按 `@font` 分组（F_LG / F_MD / F_SM / F_ROW+F_XS / F_MD+F_LG+F_SM） |
+| `mklang_lut.py` | 包装 `port/gx9/cjk/mklang.py`：catalogue = en.txt + navv9 + navy(36) + lut(23)；`--base122` 必须逐字节复现 122 条包（`a566cc28…10a9f`）；`LANG_MAX=128 KiB` |
+| `scan_lut.py` | 4 棵树的全量 C 字面量扫描 → 未译候选（带调用点），用于确认"没有漏掉的界面串" |
+| `inventory_lut.py` | 单棵 navv3x 树的**可见串模型**（页面表 + 页尾宏 + ui.c 绘制点 + toast + 白名单 + 释放通知） |
+| `host_lut.c` | 把 **navv34 的 `i18n_pack_v8.c` 原样**编到主机（只换 4 个卡原语为 stdio） |
+| `verify_lut.py` | 135 项断言（A 来源 / B 内容 / C 字形 / D 宽度 / E 英文兜底 / F 日志 ASCII / G 未改树） |
+| `navv-src-sha256.txt` | 开工前记录：`navv31/33/34/35` 全部 260 个 `.c/.h/.S/.ld` 的 sha256 |
+
+产物（仓库根目录）：
+
+- `out/NOVALANG_NAVV34_ZH.BIN` — **95,744 B**，sha256 `aba3adb5b337aa91635d9ee57d2636345d2791477b3bc44a187734192ddbbff2`
+  （块 95,692 B / 145 条 / 128 KiB 余 35,380 B）
+- 报告：`reports/i18n-lut-2026-12-12.md`
+
+## 用法
+
+```bash
+# 1) 复现 122 条基线（必须 a566cc28…10a9f）
+python port/gx9/i18n-navy/mklang_lut.py --base122 out/i18n-lut/_base122.bin
+
+# 2) 生成 145 条新包
+python port/gx9/i18n-navy/mklang_lut.py out/NOVALANG_NAVV34_ZH.BIN
+
+# 3) 盘点 / 扫描 / 全量验证（135 项）
+python port/gx9/i18n-navy/inventory_lut.py --nav port/gx9/navv34
+python port/gx9/i18n-navy/scan_lut.py
+python port/gx9/i18n-navy/verify_lut.py
+```
+
+## 关键结论
+
+- **23 条**新增：11 条 navv31/34/35 会画（`Exit NOVA` / `SET: restore…` / 释放通知三行 /
+  `Restored: OK` / `Probe: display only` / `PS probe: ok|no effect` / `Strength not saved` /
+  `Rollback failed` / `Rolled back`），**12 条只有 navv33 画**（`LUT slot` / `Slot 0..7` /
+  `Bad slot` / `No LUT file` / `Missing slot: NOVALUT`）——一份包同时服务两种卡，验证里断言
+  navv34 不画那 12 条。
+- **2 条故意不译**：`Restored: CHECK`（只会以 `Restored: CHECK (n)` 动态串出现，精确匹配查不到）、
+  `NOVA 22`（版本标签，F_XS 48 px）。英文兜底在主机 C 上逐条验证。
+- **宽度最大**：`NOVA removed. Camera restored.` → 「NOVA 已卸载 相机已恢复」= **295.5 px**（F_LG，框 608）。
+- 旧 122 条译文与 457 个旧字形**逐字节不变**；新增 45 个字形。
+- **真机未跑**；卡上用法：把 BIN 改名 `NOVALANG.BIN` 放卡根。
