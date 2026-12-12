@@ -101,10 +101,26 @@ AWAY=1
 CARD_FILES = ("GX9LDR.BIN", "NOVAHOLD.CFG", "NOVALUT.BIN", "NOVALANG.BIN", "怎么做.txt")
 TRIAL = ("kodak-2383", "mono-high-contrast")
 CARD_LABEL = {
+    # 12 original looks
     "kodak-2383": "柯达2383", "fuji-3510": "富士3510", "bleach-bypass": "漂白旁路",
     "teal-orange": "青橙", "warm-vintage": "暖褪色", "cool-cinema": "冷影院",
     "mono-high-contrast": "黑白硬", "mono-soft": "黑白柔", "lifted-fade": "褪色",
     "punchy": "浓郁", "portra-400": "波特拉", "cross-process": "交叉冲洗",
+    # 36 looks added 2026-12-12 (out/luts/README.md lists the maths)
+    "portra-160": "波特拉160", "portra-800": "波特拉800", "ektar-100": "埃克塔",
+    "gold-200": "金200", "ultramax-400": "超能400", "colorplus-200": "彩加200",
+    "superia-400": "超级400", "pro-400h": "400H", "velvia-50": "维尔维亚",
+    "provia-100f": "普罗维亚", "astia-100f": "阿斯提亚", "classic-chrome": "经典铬",
+    "classic-neg": "经典负", "eterna": "ETERNA", "agfa-vista-200": "爱克发",
+    "acros-100": "ACROS", "neopan-1600": "NEOPAN",
+    "teal-orange-deep": "重青橙", "bleach-cold": "冷漂白", "day-for-night": "日拍夜",
+    "cool-shadow": "冷暗部", "warm-highlight": "暖高光", "green-cast": "绿偏色",
+    "magenta-cast": "品红偏色",
+    "cyanotype": "蓝晒", "infrared-false": "假色红外", "duotone-steel-amber": "双色钢珀",
+    "high-key": "高调", "low-key": "低调", "faded-film": "重度褪色",
+    "xpro-cold": "冷交叉", "xpro-green": "绿交叉",
+    "mono-low-contrast": "黑白平", "sepia-tone": "棕褐", "selenium-tone": "硒调",
+    "platinum-tone": "铂金",
 }
 
 PASS, FAIL = [], []
