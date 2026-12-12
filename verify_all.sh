@@ -50,6 +50,8 @@ run "navv28 (LUT 直通 AWAY)" 0 sh port/gx9/navv28/build_navv28.sh
 run "navv29 (只读 LUT 仪表)" 0 sh port/gx9/navv29/build_navv29.sh
 run "navv31 (直通+Fn2 切换)" 0 sh port/gx9/navv31/build_navv31.sh
 run "navv33 (LUT 总卡：直通+槽位+Fn2)" 0 sh port/gx9/navv33/build_navv33.sh
+run "navv34 (直通按键快采样)" 0 sh port/gx9/navv34/build_navv34.sh
+run "navv35 (签名nonce+真值日志)" 0 sh port/gx9/navv35/build_navv35.sh
 run "navv32 (多 LUT 槽位)" 0 sh port/gx9/navv32/build_navv32.sh
 echo "== 独立测试（与构建无关的复跑） =="
 run "slot 自愈" 0 python port/gx9/hookdraw/test_hookdraw_slotclean.py
