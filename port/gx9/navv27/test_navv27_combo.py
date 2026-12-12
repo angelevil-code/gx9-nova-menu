@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test_navv26_combo.py -- the three combinations the delivery asks for, plus the ONE-card flight.
+"""test_navv27_combo.py -- the three combinations the delivery asks for, plus the ONE-card flight.
 
 The point of navv26 is not "six features in one file", it is "one card, several switches at once".
 Three pairs are named in the task, and each one mixes modules that were written by different
@@ -23,7 +23,7 @@ payloads and are supposed to be independent:
                                    the LUT section is back to its captured mode, and the report is
                                    restore=ok rbad=0.
 
-usage: python port/gx9/navv26/test_navv26_combo.py --bin port/gx9/navv26/out/navv26.sealed.bin \
+usage: python port/gx9/navv26/test_navv27_combo.py --bin port/gx9/navv26/out/navv27.sealed.bin \
                                                     --nm port/gx9/navv26/out/navanav.nm.txt
 """
 from __future__ import annotations
@@ -40,7 +40,7 @@ ROOT = HERE.parents[2]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE))
 
-import navv26_harness as H                                # noqa: E402
+import navv27_harness as H                                # noqa: E402
 import test_novanav_keys as T                             # noqa: E402
 from navv23_harness import SG_REGIONS                     # noqa: E402
 
@@ -106,7 +106,7 @@ def navw(m) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--bin", default=str(HERE / "out" / "navv26.sealed.bin"))
+    ap.add_argument("--bin", default=str(HERE / "out" / "navv27.sealed.bin"))
     ap.add_argument("--nm", default=str(HERE / "out" / "navanav.nm.txt"))
     a = ap.parse_args()
     blob = Path(a.bin).read_bytes()

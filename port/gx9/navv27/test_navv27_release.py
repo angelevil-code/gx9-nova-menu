@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test_navv26_release.py -- ONE release path, four triggers, everything put back.
+"""test_navv27_release.py -- ONE release path, four triggers, everything put back.
 
 Requirement 1 of the merger is that the release path exists once -- navv22's
 nova_release_run()/nova_release_finish() -- and that navv20/21's LUT sites, navv23's guard state
@@ -21,7 +21,7 @@ WHAT THIS PROVES
 The heavy behavioural proof of the triggers themselves is navv22's own suite (150 assertions, run
 unmodified by run_parents.sh); this suite is the merged-image claim.
 
-usage: python port/gx9/navv26/test_navv26_release.py --bin port/gx9/navv26/out/navv26.sealed.bin \
+usage: python port/gx9/navv26/test_navv27_release.py --bin port/gx9/navv26/out/navv27.sealed.bin \
                                                      --nm port/gx9/navv26/out/navanav.nm.txt
 """
 from __future__ import annotations
@@ -36,7 +36,7 @@ ROOT = HERE.parents[2]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE))
 
-import navv26_harness as H                                # noqa: E402
+import navv27_harness as H                                # noqa: E402
 import test_novanav_keys as T                             # noqa: E402
 
 PASSES, FAILS = [], []
@@ -90,7 +90,7 @@ def fn_of(src: str, name: str) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--bin", default=str(HERE / "out" / "navv26.sealed.bin"))
+    ap.add_argument("--bin", default=str(HERE / "out" / "navv27.sealed.bin"))
     ap.add_argument("--nm", default=str(HERE / "out" / "navanav.nm.txt"))
     a = ap.parse_args()
     blob = Path(a.bin).read_bytes()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test_navv26_features.py -- every module, switched ON alone, still behaves like its own load.
+"""test_navv27_features.py -- every module, switched ON alone, still behaves like its own load.
 
 navv26 merges six payloads into one image.  The second delivery requirement is that switching one
 feature on gives what THAT payload did -- not "something similar":
@@ -26,7 +26,7 @@ The heavy behavioural suites for those modules are the PARENTS' own (run unmodif
 run_parents.sh: navv20 230, navv21 403, navv22 150, navv23 388+86, navv25 144+117).  This suite
 checks the merge-specific claim: each switch, alone, on THIS image.
 
-usage: python port/gx9/navv26/test_navv26_features.py --bin port/gx9/navv26/out/navv26.sealed.bin \
+usage: python port/gx9/navv26/test_navv27_features.py --bin port/gx9/navv26/out/navv27.sealed.bin \
                                                       --nm port/gx9/navv26/out/navanav.nm.txt
 """
 from __future__ import annotations
@@ -43,7 +43,7 @@ ROOT = HERE.parents[2]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE))
 
-import navv26_harness as H                                # noqa: E402
+import navv27_harness as H                                # noqa: E402
 import test_novanav_keys as T                             # noqa: E402
 
 PASSES, FAILS = [], []
@@ -154,7 +154,7 @@ def dec_bx(at, word):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--bin", default=str(HERE / "out" / "navv26.sealed.bin"))
+    ap.add_argument("--bin", default=str(HERE / "out" / "navv27.sealed.bin"))
     ap.add_argument("--nm", default=str(HERE / "out" / "navanav.nm.txt"))
     a = ap.parse_args()
     blob = Path(a.bin).read_bytes()
