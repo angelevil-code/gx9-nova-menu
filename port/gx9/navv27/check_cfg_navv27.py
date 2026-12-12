@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""check_cfg_navv26.py -- navv26's OWN card checker (the shared check_card_cfg.py is not touched).
+"""check_cfg_navv27.py -- navv27's OWN card checker (the shared check_card_cfg.py is not touched).
 
 It judges one a:\\NOVAHOLD.CFG against THIS payload's contract:
 
@@ -11,15 +11,17 @@ It judges one a:\\NOVAHOLD.CFG against THIS payload's contract:
     --profile main|off (see below), or no profile for a plain syntax/range check,
   * the numeric ranges the payload enforces (LUTSTR 0..4, PSTYLE_ITEM <= 0xFFFF, ...).
 
-  --profile main   GX9卡-navv26-总卡 : REAL=1 SUBMIT_GUARD=1 LUTHOOK=0, every other navv26 switch
+  --profile style  GX9卡-navv27-换风格 : REAL=1 SUBMIT_GUARD=1 PSTYLE_SET=1 PSTYLE_STYLE=2
+                   PSTYLE_VAR=1 PSTYLE_PUB=1 PSTYLE_RESTORE=0, every navv26 switch at its default.
+  --profile main   navv26's product card : REAL=1 SUBMIT_GUARD=1 LUTHOOK=0, every other navv26 switch
                    at its default (LUTPROBE=0 LUTSTR=0 EXITWATCH=1 UNINSTALL=0 GUARD_WIN=1
                    GUARD_MEASURE=0 PSTYLE_PROBE=0 PSTYLE_ITEM=0x001F PSTYLE_VALUE=0).
-  --profile off    GX9卡-navv26-全关 : the task's all-off list, spelled:
+  --profile off    the all-off list, spelled:
                    REAL=0 LUTHOOK=0 LUTPROBE=0 LUTSTR=0 SUBMIT_GUARD=0 PSTYLE_PROBE=0 UNINSTALL=0
                    GUARD_MEASURE=0 (EXITWATCH absent = the watchdog, which is not a log-visible
                    switch; GUARD_WIN=1 is navv23's default and only matters with the guard on).
 
-usage: python port/gx9/navv26/check_cfg_navv26.py <CFG> [--profile main|off] [--quiet]
+usage: python port/gx9/navv26/check_cfg_navv27.py <CFG> [--profile main|off] [--quiet]
 exit 0 = the card is valid.
 """
 from __future__ import annotations
@@ -37,7 +39,7 @@ KEYADDR = "0x062191A8"
 SIX = {"KEY_UP": 0x08, "KEY_PREV": 0x40, "KEY_DOWN": 0x10, "KEY_NEXT": 0x20,
        "KEY_SET": 0x1000, "KEY_BACK": 0x480}
 
-# every key cfg_parse() knows (navv26) -> the inclusive range it accepts
+# every key cfg_parse() knows (navv27) -> the inclusive range it accepts
 KNOWN = {
     "HOOK": (0, 1), "FRAMES": (0, 1 << 31), "HOLD": (0, 1 << 31), "SETTLE": (0, 1 << 31),
     "WAIT": (0, 1 << 31), "PANELW": (0, 1 << 20), "PROBE": (0, 1), "DRAW": (0, 1),
@@ -49,7 +51,9 @@ KNOWN = {
     "SMPSYNC": (0, 2), "REAL": (0, 1), "P0L1": (0, 2), "L1A2STEP": (0, 1),
     "WHITELIST_STRICT": (0, 1), "SUBMIT_GUARD": (0, 1), "GUARD_WIN": (0, 1),
     "GUARD_MEASURE": (0, 1), "PSTYLE_PROBE": (0, 1), "PSTYLE_ITEM": (0, 0xFFFF),
-    "PSTYLE_VALUE": (0, 0xFFFF), "P9REAL": (0, 1), "P9L1": (0, 2), "P23L1": (0, 2),
+    "PSTYLE_VALUE": (0, 0xFFFF), "PSTYLE_SET": (0, 1), "PSTYLE_STYLE": (0, 255),
+    "PSTYLE_VAR": (0, 255), "PSTYLE_PUB": (0, 1), "PSTYLE_RESTORE": (0, 1),
+    "P9REAL": (0, 1), "P9L1": (0, 2), "P23L1": (0, 2),
     "UIHOOK": (0, 1), "UIQ": (0, 1), "UITEST": (0, 1), "LUTPROBE": (0, 1),
     "LUTHOOK": (0, 1), "LUTSTR": (0, 4), "FUSE": (0, 1), "SAFE": (0, 1), "IDGATE": (0, 1),
     "EXITWATCH": (0, 1), "UNINSTALL": (0, 1), "SEL": (0, 1 << 20), "VAL0": (0, 1 << 20),
@@ -57,6 +61,13 @@ KNOWN = {
 }
 
 PROFILES = {
+    # navv27's delivery card: the ONE new switch on, the direct publisher opt-in, and every navv26
+    # switch at the product default (the navv23/25 write configuration).
+    "style": {"REAL": 1, "SUBMIT_GUARD": 1, "PSTYLE_SET": 1, "PSTYLE_STYLE": 2, "PSTYLE_VAR": 1,
+              "PSTYLE_PUB": 1, "PSTYLE_RESTORE": 0,
+              "LUTHOOK": 0, "LUTPROBE": 0, "LUTSTR": 0, "EXITWATCH": 1, "UNINSTALL": 0,
+              "GUARD_WIN": 1, "GUARD_MEASURE": 0, "PSTYLE_PROBE": 0, "PSTYLE_ITEM": 0x001F,
+              "PSTYLE_VALUE": 0, "SAFE": 1, "IDGATE": 1},
     "main": {"REAL": 1, "SUBMIT_GUARD": 1, "LUTHOOK": 0, "LUTPROBE": 0, "LUTSTR": 0,
              "EXITWATCH": 1, "UNINSTALL": 0, "GUARD_WIN": 1, "GUARD_MEASURE": 0,
              "PSTYLE_PROBE": 0, "PSTYLE_ITEM": 0x001F, "PSTYLE_VALUE": 0, "SAFE": 1, "IDGATE": 1},
@@ -117,7 +128,8 @@ def main() -> int:
     ck(not out_of_range, "every value is inside the range the payload enforces", out_of_range)
     # navv26's own switches
     for k in ("LUTHOOK", "LUTPROBE", "LUTSTR", "SUBMIT_GUARD", "GUARD_WIN", "GUARD_MEASURE",
-              "PSTYLE_PROBE", "PSTYLE_ITEM", "PSTYLE_VALUE", "UNINSTALL"):
+              "PSTYLE_PROBE", "PSTYLE_ITEM", "PSTYLE_VALUE", "UNINSTALL",
+              "PSTYLE_SET", "PSTYLE_STYLE", "PSTYLE_VAR", "PSTYLE_PUB", "PSTYLE_RESTORE"):
         ck(k in kv, "the navv26 switch %s is spelled on the card" % k)
     ck(kv.get("EXITWATCH", 1) in (0, 1), "EXITWATCH is 0 or 1 (default 1 = the watchdog)")
     if a.profile:
@@ -131,8 +143,8 @@ def main() -> int:
         if a.profile == "off":
             ck(kv.get("EXITWATCH", 1) == 1,
                "profile off: the watchdog stays ON by default (it is not a log-visible switch)")
-        if a.profile == "main":
-            ck(kv.get("OSDOFF") in (0, 1), "profile main: OSDOFF is a legal value")
+        if a.profile in ("main", "style"):
+            ck(kv.get("OSDOFF") in (0, 1), "profile %s: OSDOFF is a legal value" % a.profile)
             ck(kv.get("MUTEKEY") in (0, 1, 2), "profile main: MUTEKEY is a legal value")
     print("check_cfg_navv26: %d checks, %d failed" % (len(PASSES), len(FAILS)))
     if FAILS:

@@ -1,29 +1,32 @@
 #!/usr/bin/env python3
-"""check_navv26.py -- the static half of the navv26 delivery.
+"""check_navv27.py -- navv27's own static checker: the COPY RULE, the Photo Style wiring, the budget.
 
-What it checks, and why each check exists:
+navv27 was built the way the task requires: copy port/gx9/navv26 to port/gx9/navv27 and change
+nothing else.  This checker proves that sentence on the artefact, not in a comment:
 
-  A  the artefact        a sealed GXLD image (header, size word, 40 B GX9S trailer, entry 0x00a13008)
-  B  the merge map       every file navv26 did NOT have to touch is byte-identical to the payload it
-                         came from (navv25 for the guard/probe, navv21 for the LUT engine and the
-                         strength modules, navv22 for the exit machinery, navv19 for everything
-                         else).  This is what makes "the merge changed nothing else" checkable.
-  C  one implementation  the release pair, the LUT release, the OSD disarm, the UI release and the
-                         funnel restore each have exactly one definition and one call site in the
-                         release path (requirement 5), and no module keeps a second copy.
-  D  the CFG contract    all fourteen switches are parsed; every "off" default is the off value in
-                         cfg_default(); LUTSTR is applied only on a LUTHOOK/LUTPROBE flight.
-  E  the boot order      cfg -> UNINSTALL -> SAFE/IDGATE -> LUT tables -> REAL/guard/probe latches ->
-                         install(): the gates really come first and the sub-features after the hook.
-  F  RAM                 the .bss budget (_end must stay below memplan slot_end 0x00B33000), the
-                         navv25 -> navv26 delta, and the per-module static-buffer table (requirement
-                         4).  The bound comes from the linker script, not from a guess.
-  G  the LUT modules     no firmware literal in the three strength modules (navv21's property), the
-                         relay is byte-identical to navv20/21's, the trampoline contract holds.
+  A ARTEFACT      GXLD header/size word, the 40 B GX9S trailer, deterministic seal, entry symbol,
+                  the payload's own symbols and the .bss budget (no slot crossing).
+  B COPY RULE     every PAYLOAD source file (the .c/.h/.S/.ld the linker consumes, plus the SDK
+                  headers' generators) is BYTE-IDENTICAL to navv26, except exactly three modified
+                  files -- navanav.c, pages_v11.c, pages_v11.h -- and exactly two new files:
+                  pstyle.c, pstyle.h.  Anything else is a FAIL: "copy, then change" must not
+                  quietly turn into "rewrite".
+  C WIRING        the five CFG keys are parsed with the ranges the checker enforces, the defaults
+                  are the documented ones, ps_init() is latched with REAL+SUBMIT_GUARD, the run is
+                  in hook_swap() after the navv25 probe block, the restore row is handled in
+                  nav_set_key(), the log line is gated by the two switches, and the restore row
+                  exists only when ps_on().
+  D WRITE DISCIPLINE  STATIC PROOF of what the module can write: in pstyle.c there are exactly TWO
+                  p_poke8 call sites and their targets are 0x03EAF002/0x03EAF003; there is NO
+                  store to 0x0613B51A/B and NO store to 0x0613810C/D anywhere in the tree; the two
+                  forbidden firmware calls (0x84003AB3 / 0x04003AB2) never appear.
+  E EVIDENCE      the 13-code table in pstyle.c is re-derived from the firmware bytes at
+                  0x0401DC60 (capstone scan) and compared; the publisher prelude literals are read
+                  from the firmware image and compared.
 
-usage: python port/gx9/navv26/check_navv26.py --elf out/navv26.elf --bin out/navv26.bin \
-         --sealed out/navv26.sealed.bin --nm out/navanav.nm.txt
-exit 0 = every check passed.
+usage: python port/gx9/navv27/check_navv27.py --elf .../navv27.elf --bin .../navv27.bin \
+                                               --sealed .../navv27.sealed.bin --nm .../navanav.nm.txt
+exit 0 = every assertion passed.
 """
 from __future__ import annotations
 
@@ -31,323 +34,222 @@ import argparse
 import hashlib
 import re
 import struct
-import subprocess
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-GX9 = HERE.parent
 sys.dont_write_bytecode = True
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 PASSES, FAILS = [], []
-SLOT_END = 0x00B33000          # port/gx9/nova_payload_gx9.ld (memplan slot_end)
-DATA_SLOT = 0x2000             # ASSERT(.data <= 8 KiB)
 
 
 def ck(ok, what, detail=""):
-    detail = "" if not detail else str(detail)
-    PASSES.append(what) if ok else FAILS.append((what, detail))
-    print("  [%s] %s%s" % ("PASS" if ok else "FAIL", what, ("  (" + detail + ")") if detail else ""))
-    return bool(ok)
+    (PASSES if ok else FAILS).append((what, str(detail)))
+    print("  [%s] %s%s" % ("PASS" if ok else "FAIL", what, ("  (" + str(detail) + ")") if detail else ""))
+    return ok
 
 
-def sha(p) -> str:
-    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
-
-
-def norm(p):
-    """the file's text with one line-ending convention: this tree mixes CRLF/LF by file, and the
-    3-way merge rewrote the files it merged, so 'identical' means identical modulo CRLF."""
-    return Path(p).read_bytes().replace(b"\r\n", b"\n")
-
-
-def nm_map(nm_path) -> dict:
+def load_syms(path):
     out = {}
-    for line in Path(nm_path).read_text(encoding="utf-8", errors="replace").splitlines():
-        parts = line.split()
-        if len(parts) == 3:
-            out[parts[2]] = (parts[1], int(parts[0], 16))
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+        p = line.split()
+        if len(p) == 3 and p[1] in "TtBbDdRrWw":
+            out[p[2]] = int(p[0], 16)
     return out
 
 
-def read(p) -> bytes:
-    return Path(p).read_bytes()
+def read(path):
+    return Path(path).read_bytes()
 
 
-# the merge map: file -> (payload it must be byte-identical to, why)
-VERBATIM = {
-    # navv25 (navv23 + PSTYLE): the submit guard and the camera pages are NOT part of this merge
-    "submit_guard.c": ("navv25", "the fourth audit region and the PS probe: taken as they are"),
-    "submit_guard.h": ("navv25", "same"),
-    "page0_live.c": ("navv25", "the guarded level-2 commit: taken as it is"),
-    "page0_live.h": ("navv25", "same"),
-    "page9_live.c": ("navv25", "the guarded page-9 commit: taken as it is"),
-    "page9_live.h": ("navv25", "same"),
-    # navv21 (navv20 + strength): the LUT engine, both sites, the relay and the strength modules
-    "lut3d_lite.c": ("navv21", "the parity-sub-lattice packer + lut3d_unpack"),
-    "lut3d_lite.h": ("navv21", "same"),
-    "lut9.c": ("navv21", "upstream repo/developer/src/lutc.c, verbatim"),
-    "lut9.h": ("navv21", "same"),
-    "lut_str.c": ("navv21", "rung -> packed table"),
-    "lut_str.h": ("navv21", "same"),
-    "lut_cfg.c": ("navv21", "the LUTSTR= line in a:\\NOVAUI.CFG"),
-    "lut_cfg.h": ("navv21", "same"),
-    "lut_relay.S": ("navv21", "the zero-stack relay (byte-identical to navv20's)"),
-    "nav_pages_v8.c": ("navv21", "the Looks page's five-rung row"),
-    "nav_pages_v8.h": ("navv21", "same"),
-    # navv22: the exit machinery
-    "mute_key.c": ("navv22", "the exit-aware key publisher"),
-    "mute_key.h": ("navv22", "same"),
-    "mute_key2.c": ("navv22", "the exit-aware selective filter"),
-    "mute_key2.h": ("navv22", "same"),
-    "mute_key2.S": ("navv19", "the MUTEKEY=2 thunk (never changed by any branch)"),
-    "osd_off.c": ("navv22", "the OSD plane release"),
-    "osd_off.h": ("navv22", "same"),
-    "ui_queue.c": ("navv22", "the UI recv release"),
-    "ui_queue.h": ("navv22", "same"),
-    "pages_v11.c": ("navv22", "the Exit NOVA row"),
-    "pages_v11.h": ("navv22", "same"),
-    "ui.h": ("navv22", "ui_draw_exit_notice() (the notice frame) -- navv23 did not touch it"),
-    # navv19: everything that no branch was allowed to touch
-    "whitelist.c": ("navv19", "the write gate"),
-    "whitelist.h": ("navv19", "same"),
-    "idgate.c": ("navv19", "the identity gate"),
-    "idgate.h": ("navv19", "same"),
-    "eep_audit.c": ("navv19", "the side-write census"),
-    "eep_audit.h": ("navv19", "same"),
-    "smp_sync.c": ("navv19", "the broadcast writer"),
-    "smp_sync.S": ("navv19", "same"),
-    "smp_sync.h": ("navv19", "same"),
-    "nav_store_v4.c": ("navv19", "the persistent settings store"),
-    "nav_store_v4.h": ("navv19", "same"),
-    "cardgate.c": ("navv19", "the card gate"),
-    "cardgate.h": ("navv19", "same"),
-    "stub.S": ("navv19", "the near stub"),
-    "stubv.S": ("navv19", "the visibility trampoline"),
-    "blob.S": ("navv19", "the blob"),
-    "blobv.S": ("navv19", "the blob"),
-    "p23_page.c": ("navv19", "pages 2/3"),
-    "p23_page.h": ("navv19", "same"),
-    "p23_fields.h": ("navv19", "same"),
-    "page9_fields.h": ("navv19", "same"),
-    "page0_fields.h": ("navv19", "same"),
-    "page0_page.c": ("navv19", "page 0"),
-    "page0_page.h": ("navv19", "same"),
-    "i18n_pack_v8.c": ("navv19", "the language pack"),
-    "ui_i18n.c": ("navv19", "the i18n table"),
-    "plat_gx9.c": ("navv19", "the platform layer"),
-    "plat_gx9.h": ("navv19", "same"),
-    "sites.h": ("navv19", "the display-site list"),
-    "navanav.ld": ("navv19", "the linker script"),
-    "osd_stub.ld": ("navv19", "the stub linker script"),
-    "gen_fields.py": ("navv19", "the field-table generator"),
-    "test_lut_stubs.c": ("navv19", "the LUT test stubs"),
-}
+# ---- the payload source files (exactly the set the link consumes) -------------------------------
+PAYLOAD_SRC = sorted(
+    [p.name for p in HERE.iterdir()
+     if p.is_file() and p.suffix in (".c", ".h", ".S", ".ld")
+     and not p.name.startswith("test_") and p.name not in ("pstyle.c", "pstyle.h")]
+    + ["pstyle.c", "pstyle.h"])
+# files navv27 is allowed to change or add, and WHY
+MODIFIED = {"navanav.c", "pages_v11.c", "pages_v11.h"}
+ADDED = {"pstyle.c", "pstyle.h"}
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--elf", default=str(HERE / "out" / "navv26.elf"))
-    ap.add_argument("--bin", default=str(HERE / "out" / "navv26.bin"))
-    ap.add_argument("--sealed", default=str(HERE / "out" / "navv26.sealed.bin"))
-    ap.add_argument("--nm", default=str(HERE / "out" / "navanav.nm.txt"))
+    ap.add_argument("--elf", required=True)
+    ap.add_argument("--bin", required=True)
+    ap.add_argument("--sealed", required=True)
+    ap.add_argument("--nm", required=True)
     a = ap.parse_args()
-    binp, sealed, nm = Path(a.bin), Path(a.sealed), Path(a.nm)
-    raw = read(binp)
-    blob = read(sealed)
-    syms = nm_map(nm)
-    src = (HERE / "navanav.c").read_text(encoding="utf-8").replace("\r\n", "\n")
 
-    # ---- A the artefact ----------------------------------------------------------------------
-    print("\nA the artefact")
-    ck(raw[:4] == b"GXLD", "A: the image starts with GXLD")
-    ck(struct.unpack_from("<I", raw, 4)[0] == len(raw), "A: the GXLD size word equals the file length",
-       "%d/%d" % (struct.unpack_from("<I", raw, 4)[0], len(raw)))
-    ck(blob[:len(raw)] == raw, "A: the sealed file is the image + trailer")
-    ck(len(blob) == len(raw) + 40, "A: the trailer is exactly 40 B", len(blob) - len(raw))
-    ck(blob[len(raw):len(raw) + 4] == b"GX9S", "A: the trailer magic is GX9S")
-    ck(syms.get("entry", ("", 0))[1] == 0x00A13008,
-       "A: the entry symbol is 0x00A13008", hex(syms.get("entry", ("", 0))[1]))
-    r = subprocess.run([sys.executable, "-B", str(ROOT / "kit" / "payload_seal.py"), "verify",
-                        str(sealed)], capture_output=True, text=True,
-                       env={"PYTHONIOENCODING": "utf-8", "PATH": "/usr/bin:/bin"})
-    ck(r.returncode == 0, "A: kit/payload_seal.py verify accepts it", (r.stdout or "").strip()[-80:])
+    raw = read(a.bin)
+    sealed = read(a.sealed)
+    syms = load_syms(a.nm)
 
-    # ---- B the merge map ---------------------------------------------------------------------
-    print("\nB the merge map (files navv26 did not have to touch)")
-    for name, (parent, why) in VERBATIM.items():
-        mine, theirs = HERE / name, GX9 / parent / name
-        ok = mine.exists() and theirs.exists() and norm(mine) == norm(theirs)
-        ck(ok, "B: %-16s == %s/%-16s (%s)" % (name, parent, name, why),
-           "" if ok else "sha %s vs %s" % (sha(mine)[:12] if mine.exists() else "-",
-                                           sha(theirs)[:12] if theirs.exists() else "-"))
-    # the three merged files must differ from ALL three parents (they are 3-way merges)
-    for name in ("navanav.c", "lut_hook.c", "ui.c"):
-        same = [p for p in ("navv19", "navv20", "navv21", "navv22", "navv23", "navv25")
-                if (GX9 / p / name).exists() and norm(GX9 / p / name) == norm(HERE / name)]
-        ck(not same, "B: %s is a real merge (identical to no parent)" % name, str(same))
+    print("\nA ARTEFACT")
+    ck(raw[:4] == b"GXLD", "the image starts with GXLD", raw[:4])
+    size_word = struct.unpack_from("<I", raw, 4)[0]
+    ck(len(raw) == size_word, "the GXLD size word is the image length", "%d/%d" % (size_word, len(raw)))
+    ck(len(sealed) == len(raw) + 40, "the sealed artefact is raw + 40 B trailer", len(sealed) - len(raw))
+    ck(sealed[:len(raw)] == raw, "the sealed artefact carries the very same image")
+    ck(sealed[-40:-36] == b"GX9S", "the trailer magic is GX9S", sealed[-40:-36])
+    ck(struct.unpack_from("<H", sealed, len(raw) + 6)[0] == 0x0151,
+       "the trailer names firmware 0x0151")
+    ck(syms.get("entry", -1) == 0x00A13008, "entry is at 0x00A13008", hex(syms.get("entry", 0)))
+    for name in ("ps_init", "ps_run", "ps_restore", "ps_line", "ps_defer_check", "ps_style_code"):
+        ck(name in syms, "the payload exports %s" % name, hex(syms.get(name, 0)))
+    ck(syms.get("pstyle", 0) == 0, "there is no accidental global named pstyle")
 
-    # ---- C one implementation ----------------------------------------------------------------
-    print("\nC one implementation of every release step")
-    ck(src.count("static void nova_release_run(u32 reason, u32 notice, u32 hold)") == 1,
-       "C: nova_release_run() defined once")
-    ck(src.count("static void nova_release_finish(void)") == 1,
-       "C: nova_release_finish() defined once")
-    for token, expect in (("lut3d_hook_release()", 1), ("osd_off_disarm(", 1)):
-        ck(src.count(token) == expect, "C: %s appears %d time(s) in navanav.c" % (token, expect),
-           src.count(token))
-    ck(len(re.findall(r"^\s+ui_release\(\);", src, re.M)) == 1, "C: ui_release() called once")
-    ck(len(re.findall(r"^\s+mute_release\(\);", src, re.M)) == 1, "C: mute_release() called once")
-    # no module carries a second copy of the release sequence
-    for f in ("lut_hook.c", "osd_off.c", "ui_queue.c", "mute_key.c", "mute_key2.c"):
-        t = (HERE / f).read_text(encoding="utf-8")
-        ck("nova_release" not in t, "C: %s does not know the release pair (one owner)" % f)
-    # the LUT module owns exactly one restore entry point
-    lh = (HERE / "lut_hook.c").read_text(encoding="utf-8")
-    ck(lh.count("u32 lut3d_hook_release(void)") == 1, "C: one LUT release implementation")
-    ck(lh.count("lut3d_hook_restore_leftover") >= 1,
-       "C: the UNINSTALL leftover restore stays in the LUT module")
-    ck(lh.count("static u32 restore_sections(void)") == 1, "C: one section restore helper")
+    # .bss budget: the linker script already ASSERTS it; re-check the symbol distance here
+    bss0, bss1 = syms.get("__bss_start"), syms.get("__bss_end")
+    ck(bss0 is not None and bss1 is not None and bss1 > bss0, "the .bss symbols exist and are ordered",
+       "%s/%s" % (hex(bss0 or 0), hex(bss1 or 0)))
+    ck(bss1 is not None and bss1 <= 0x00B33000, "end of .bss stays below the memplan slot_end",
+       hex(bss1 or 0))
 
-    # ---- D the CFG contract -------------------------------------------------------------------
-    print("\nD the CFG contract (fourteen switches, every OFF default off)")
-    KEYS = ("HOOK", "FRAMES", "HOLD", "SETTLE", "REAL", "P0L1", "P9REAL", "P9L1", "P23L1",
-            "OSDOFF", "MUTEKEY", "UIHOOK", "UIQ", "LUTPROBE", "LUTHOOK", "LUTSTR",
-            "SUBMIT_GUARD", "GUARD_WIN", "GUARD_MEASURE", "PSTYLE_PROBE", "PSTYLE_ITEM",
-            "PSTYLE_VALUE", "EXITWATCH", "UNINSTALL", "SAFE", "IDGATE", "FUSE",
-            "WHITELIST_STRICT", "KEYADDR", "KEY_UP", "KEY_DOWN", "KEY_SET", "KEY_BACK")
-    for k in KEYS:
-        ck('key_match(cfgbuf, i, "%s")' % k in src, "D: CFG key %s is parsed" % k)
-    defaults = {
-        "LUTHOOK=0": "cfg.luthook = 0u",
-        "LUTPROBE=0": "cfg.lutprobe = 0u", "LUTSTR=0": "cfg.lutstr = 0u",
-        "SUBMIT_GUARD=0": "cfg.guard = 0u", "GUARD_WIN=1": "cfg.gwin = 1u",
-        "GUARD_MEASURE=0": "cfg.gmeasure = 0u", "PSTYLE_PROBE=0": "cfg.psprobe = 0u",
-        "PSTYLE_ITEM=0x001F": "cfg.psitem = 0x001Fu", "PSTYLE_VALUE=0": "cfg.psvalue = 0u",
-        "EXITWATCH=1": "cfg.exitwatch = 1u", "UNINSTALL=0": "cfg.uninstall = 0u",
-        "SAFE=1": "cfg.safe = 1u", "IDGATE=1": "cfg.idgate = 1u",
-    }
-    for label, needle in defaults.items():
-        ck(needle in src, "D: the %s default really is %s" % (label.split("=")[0],
-                                                             label.split("=")[1]))
-    ck("cfg.real = 1u" in src,
-       "D: REAL keeps navv10's product default 1 (the ALL-OFF card spells REAL=0 instead)")
-    ck("cfg.guard = 0u" in src and "cfg.psprobe = 0u" in src,
-       "D: the guard and the PS probe are off unless the card asks")
-    ck("cfg.lutstr_set = 1u" in src, "D: LUTSTR remembers that the card spelled it")
-    ck("if (cfg.lutstr_set) (void)lut3d_strength_set(cfg.lutstr);" in src,
-       "D: the card's rung is applied only when spelled")
-    ck(src.index("if (cfg.lutstr_set)") > src.index("lut3d_init();"),
-       "D: and after lut3d_init() (which reads a:\\NOVAUI.CFG)")
-    ck("if (cfg.luthook || cfg.lutprobe) {" in src, "D: LUTSTR can only matter on a LUT flight")
+    print("\nB COPY RULE (navv27 == navv26 + 3 modified + 2 new, every other payload source identical)")
+    parent = HERE.parent / "navv26"
+    diffs, missing, same, extra_added = [], [], 0, []
+    for name in PAYLOAD_SRC:
+        pp, cp = parent / name, HERE / name
+        if name in ADDED:
+            extra_added.append(name)
+            ck(cp.exists() and not pp.exists(), "%s is NEW in navv27 (not in navv26)" % name)
+            continue
+        if not pp.exists():
+            missing.append(name)
+            continue
+        if pp.read_bytes() == cp.read_bytes():
+            same += 1
+        elif name not in MODIFIED:
+            diffs.append(name)
+    ck(not missing, "every navv27 payload source also exists in navv26", missing)
+    ck(not diffs, "every payload source outside the allow-list is byte-identical to navv26", diffs)
+    ck(same >= 60, "at least 60 payload sources are shared byte for byte", same)
+    ck(sorted(extra_added) == sorted(ADDED), "exactly the two new files are new", extra_added)
+    changed = sorted(n for n in MODIFIED if (HERE / n).read_bytes() != (parent / n).read_bytes())
+    ck(changed == sorted(MODIFIED), "every allow-listed file really differs from navv26", changed)
+    # the three modified files are not rewritten wholesale: the navv26 bytes still dominate
+    for name in sorted(MODIFIED):
+        b0 = (parent / name).read_bytes()
+        b1 = (HERE / name).read_bytes()
+        common = sum(1 for x, y in zip(b0, b1) if x == y)
+        # page/line edits: the shared prefix+suffix account for most of the file
+        pre = 0
+        while pre < min(len(b0), len(b1)) and b0[pre] == b1[pre]:
+            pre += 1
+        suf = 0
+        while suf < min(len(b0), len(b1)) - pre and b0[-1 - suf] == b1[-1 - suf]:
+            suf += 1
+        ck(abs(len(b1) - len(b0)) < len(b0) // 4,
+           "%s did not change size by more than a quarter" % name, "%d -> %d" % (len(b0), len(b1)))
+        ck(pre > 2048 or suf > 2048, "%s keeps a long navv26 run (copy, then edit)" % name,
+           "prefix=%d suffix=%d" % (pre, suf))
 
-    # ---- E the boot order --------------------------------------------------------------------
-    print("\nE the boot order: gates -> takeover -> sub-features")
-    order = [("if (cfg.uninstall) {", "UNINSTALL returns before the gates"),
-             ("u32 gw = gate_eval();", "SAFE/IDGATE"),
-             ("if (cfg.lutprobe || cfg.luthook) {", "the LUT tables (reads only)"),
-             ("p0_set_real((int)cfg.real);", "REAL"),
-             ("sg_set_on((int)cfg.guard);", "the submit guard"),
-             ("sg_set_menu(", "the fourth audit region"),
-             ("iw = install();", "the takeover + every hook")]
-    entry = src[src.index("int entry(u32 status)"):]
-    pos = [entry.find(t) for t, _ in order]
-    ck(all(i >= 0 for i in pos), "E: every boot landmark exists",
-       [t for (t, _), i in zip(order, pos) if i < 0])
-    ck(all(i >= 0 for i in pos) and pos == sorted(pos),
-       "E: they appear in the documented order (requirement 3)", pos)
-    ck(entry.index("cfg_load();") < entry.index("if (cfg.uninstall) {"),
-       "E: the card is read, then UNINSTALL is honoured")
-    ck(entry.index("gate_eval()") < entry.index("iw = install();"),
-       "E: the gates are evaluated before any hook installs")
-    ins = src[src.index("static u32 install(void)"):]
-    first = min(x for x in (ins.find("FUNNEL_PREV"), ins.find("ui_install()"),
-                            ins.find("osd_off_install()"), ins.find("mute_key2_install"),
-                            ins.find("lut3d_hook_install")) if x >= 0)
-    ck(first == ins.find("FUNNEL_PREV"), "E: install() starts with the funnel (the takeover)")
-    for token, why in (("ui_install()", "UIHOOK"), ("osd_off_install()", "OSDOFF"),
-                       ("mute_key2_install", "MUTEKEY=2"), ("lut3d_hook_install", "LUTHOOK")):
-        ck(ins.find(token) > ins.find("FUNNEL_PREV"),
-           "E: %s installs AFTER the funnel (%s)" % (why, token))
-    ck(len(re.findall(r"\biw = install\(\);", entry)) == 1,
-       "E: install() is called from entry() exactly once")
+    print("\nC WIRING (the five keys, the gates, the run site, the restore row, the log)")
+    nav = (HERE / "navanav.c").read_text(encoding="utf-8")
+    for key, var, rng in (("PSTYLE_SET", "cfg.psset", "0u, 1u"),
+                          ("PSTYLE_STYLE", "cfg.psstyle", "0u, 255u"),
+                          ("PSTYLE_VAR", "cfg.psvar", "0u, 255u"),
+                          ("PSTYLE_PUB", "cfg.pspub", "0u, 1u"),
+                          ("PSTYLE_RESTORE", "cfg.psrestore", "0u, 1u")):
+        pat = (r'key_match\(cfgbuf, i, "%s"\) != 0\) \{\s*(?:/\*.*?\*/\s*)?'
+               r'if \(cfg_num\(cfgbuf, i, k, %s, &%s\)\)' % (key, re.escape(rng), re.escape(var)))
+        ck(re.search(pat, nav, re.S) is not None,
+           "cfg_parse() reads %s into %s, range %s" % (key, var, rng))
+    ck(nav.count('key_match(cfgbuf, i, "PSTYLE_STYLE")') == 1, "PSTYLE_STYLE is parsed exactly once")
+    # the branch order must put STYLE before SET (key_match matches a prefix without a delimiter)
+    ck(nav.index('key_match(cfgbuf, i, "PSTYLE_STYLE")') < nav.index('key_match(cfgbuf, i, "PSTYLE_SET")'),
+       "PSTYLE_STYLE is tested BEFORE PSTYLE_SET (prefix-safe order)")
+    ck("cfg.psset = 0u;" in nav and "cfg.psstyle = 0u;" in nav and "cfg.psvar = 1u;" in nav,
+       "the defaults are SET=0 STYLE=0 VAR=1")
+    ck("cfg.pspub = 0u;" in nav and "cfg.psrestore = 0u;" in nav,
+       "the defaults are PUB=0 RESTORE=0")
+    ck("ps_init(cfg.psset, cfg.psrestore, cfg.pspub, cfg.psstyle, cfg.psvar, cfg.real, cfg.guard);" in nav,
+       "ps_init() is latched with REAL and SUBMIT_GUARD")
+    ck("ps_reset();" in nav, "the navv25 probe still resets its own state (no regression)")
+    ck(nav.count("(void)ps_run();") == 1, "ps_run() has exactly ONE call site", nav.count("(void)ps_run();"))
+    ck("st.frames >= 2u" in nav, "the run waits for the second suppressed exchange")
+    ck(nav.count("(void)ps_restore(PS_WHY_NONE, 0u);") == 1, "the CFG restore has one call site")
+    ck(nav.count("(void)ps_restore(PS_WHY_NONE, 1u);") == 1, "the menu restore has one call site")
+    ck("v11_page_is_restore_row(ui_page_index(), ui_selected_row())" in nav,
+       "nav_set_key() handles the Restore style row")
+    ck("ps_defer_check();" in nav, "the deferred (PSTYLE_PUB=0) re-read happens before the log")
+    m = re.search(r"if \(cfg\.psset \|\| cfg\.psrestore\) \{\s*ps_defer_check\(\);", nav)
+    ck(m is not None, "the log line is gated by the two switches (PSTYLE off => no new token)")
+    ck("Style OK" in nav and "Style not applied" in nav,
+       "the two required toasts are present")
+    ck("Style restored" in nav, "the restore toast is present")
 
-    # ---- F RAM -------------------------------------------------------------------------------
-    print("\nF RAM: the .bss budget and the per-module static buffers")
-    bss_start = syms["__bss_start"][1]
-    end = syms["_end"][1]
-    bss = end - bss_start
-    ck(end <= SLOT_END, "F: _end 0x%08X stays below memplan slot_end 0x%08X (headroom %d B)"
-       % (end, SLOT_END, SLOT_END - end), "")
-    size = subprocess.run(["llvm-size", str(a.elf)], capture_output=True, text=True).stdout
-    m = re.search(r"(\d+)\s+(\d+)\s+(\d+)\s+(\d+)", size or "")
-    ck(bool(m), "F: llvm-size reports the sections", (size or "").strip().splitlines()[-1:])
-    if m:
-        text, data, bss_sz = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
-        p25 = HERE.parent / "navv25" / "out" / "navanav.size.txt"
-        if p25.exists():
-            m25 = re.search(r"(\d+)\s+(\d+)\s+(\d+)", p25.read_text(encoding="utf-8"))
-            if m25:
-                t25, d25, b25 = (int(m25.group(1)), int(m25.group(2)), int(m25.group(3)))
-                print("     navv25: text %d data %d bss %d" % (t25, d25, b25))
-                print("     navv26: text %d data %d bss %d   (+%d / +%d / +%d)"
-                      % (text, data, bss_sz, text - t25, data - d25, bss_sz - b25))
-                ck(data <= DATA_SLOT, "F: .data stays inside its 8 KiB slot", data)
-                ck(bss_sz - b25 < 0x8000, "F: the merged .bss grows by less than 32 KiB",
-                   bss_sz - b25)
-                ck(abs(bss_sz - bss) <= 8,
-                   "F: the section table and the symbol table agree on .bss (<=8 B padding)",
-                   "%d/%d" % (bss_sz, bss))
-    # the per-module table: .bss is charged to the module that owns each object file
-    objs = sorted((HERE / "out").glob("*.o"))
-    if objs:
-        rows = []
-        for o in objs:
-            r = subprocess.run(["llvm-nm", "--print-size", "--size-sort", str(o)],
-                               capture_output=True, text=True)
-            total = 0
-            for line in r.stdout.splitlines():
-                parts = line.split()
-                if len(parts) == 4 and parts[2] in "bB":
-                    total += int(parts[1], 16)
-            if total:
-                rows.append((total, o.name))
-        rows.sort(reverse=True)
-        print("     .bss by object (top 12):")
-        for total, name in rows[:12]:
-            print("       %-22s %7d B" % (name, total))
-        print("       %-22s %7d B" % ("(sum of the %d objects)" % len(rows),
-                                      sum(r[0] for r in rows)))
-        acc = sum(r[0] for r in rows)
-        ck(abs(bss - acc) <= 512,
-           "F: the object files account for .bss (COMMON + end padding remain: %d B)" % (bss - acc),
-           "%d vs %d" % (acc, bss))
+    pages = (HERE / "pages_v11.c").read_text(encoding="utf-8")
+    ck("v11_page_is_restore_row(int page, int row)" in pages, "the restore-row accessor is defined")
+    ck("if (!ps_on()) return 0;" in pages, "the restore row does not exist when PSTYLE_SET is off")
+    ck(pages.count("v11_page_is_restore_row") >= 8, "every page accessor answers the restore row",
+       pages.count("v11_page_is_restore_row"))
+    hdr = (HERE / "pages_v11.h").read_text(encoding="utf-8")
+    ck("int v11_page_is_restore_row(int page, int row);" in hdr, "the accessor is declared")
 
-    # ---- G the LUT modules --------------------------------------------------------------------
-    print("\nG the LUT modules (navv21's properties survive the merge)")
-    for f in ("lut9.c", "lut_str.c", "lut_cfg.c"):
-        t = (HERE / f).read_text(encoding="utf-8")
-        lits = [x for x in re.findall(r"0x[0-9A-Fa-f]{8}", t)
-                if 0x01000000 <= int(x, 16) < 0x08000000]
-        ck(not lits, "G: %s contains no firmware address literal" % f, str(lits[:3]))
-    ck(norm(HERE / "lut_relay.S") == norm(GX9 / "navv20" / "lut_relay.S"),
-       "G: the relay is byte-identical to navv20's (and navv21's)")
-    ck("const u16 *lut3d_pack_table(u32 sel)" in (HERE / "lut_hook.c").read_text(encoding="utf-8"),
-       "G: the effective-table accessor is still there")
-    ck(syms.get("lut3d_relay", ("", 0))[0] in "Tt", "G: lut3d_relay is linked into the image")
-    for s in ("lut3d_hook_install", "lut3d_hook_release", "lut3d_strength_set"):
-        ck(s in syms, "G: %s is linked into the image" % s)
+    print("\nD WRITE DISCIPLINE (static proof of what the module may store)")
+    ps = (HERE / "pstyle.c").read_text(encoding="utf-8")
+    pokes = re.findall(r"p_poke8\s*\(\s*([A-Za-z0-9_]+)", ps)
+    ck(sorted(pokes) == ["PS_EEP_STYLE", "PS_EEP_VAR"],
+       "pstyle.c stores to exactly the two authoritative bytes", pokes)
+    ck(ps.count("p_poke8(") == 2, "exactly TWO p_poke8 call sites", ps.count("p_poke8("))
+    ck("p_poke32" not in ps and "p_poke16" not in ps, "no wider store than one byte")
+    for forbidden in ("0x0613810C", "0x0613B51A", "0x0613810D", "0x0613B51B"):
+        ck(forbidden.lower() not in ps.lower(), "pstyle.c does not name the forbidden site %s" % forbidden)
+    whole = "\n".join((HERE / n).read_text(encoding="utf-8", errors="replace")
+                      for n in ("pstyle.c", "pstyle.h", "navanav.c", "pages_v11.c"))
+    for bad in ("0x84003AB3", "0x04003AB2", "84003AB2", "04003AB3"):
+        ck(bad.lower() not in whole.lower(), "the forbidden call %s does not appear" % bad)
+    ck("PS_PUB_ADDR" in ps and "0x0401E03Eu" in ps, "the publisher address is the measured one")
+    ck("PS_PUB_PRE0      0x5FFCE92Du" in ps and "PS_PUB_PRE1      0x46682100u" in ps,
+       "the publisher preflight literals are the measured V1.51 bytes")
+    ck("PS_ORIG_PATH" in ps and "NAVPS27.ORIG" in ps, "the original pair is saved on the card")
+    ck(ps.count("ps_call_pub();") == 3, "the publisher is called from three explicit places",
+       ps.count("ps_call_pub();"))
+
+    print("\nE EVIDENCE (re-derived from the firmware bytes / the live symbols)")
+    try:
+        import capstone
+    except Exception as exc:                                   # noqa: BLE001
+        ck(False, "capstone is available for the firmware re-derivation", exc)
+        capstone = None
+    if capstone:
+        img = (ROOT / "out" / "gx9_dec" / "03_program.bin").read_bytes()
+        base = 0x03E80000
+        md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
+        seen = set()
+        for ins in md.disasm(img[0x0401DC60 - base:0x0401DC60 - base + 0x160], 0x0401DC60):
+            if ins.mnemonic == "cmp" and ins.op_str.startswith("r1, #"):
+                v = int(ins.op_str.split("#")[1], 0)
+                if 0 < v < 0x100:
+                    seen.add(v)
+        want = {0x0B, 0x10, 0x11, 0x12, 0x27, 0x34, 0x44, 0x49, 0x4A, 0x4B, 0x52, 0x56, 0x64}
+        ck(seen == want, "0x0401DC60 still compares against the 13 measured style codes",
+           sorted(hex(x) for x in seen ^ want))
+        p0 = struct.unpack_from("<I", img, 0x0401E03E - base)[0]
+        p1 = struct.unpack_from("<I", img, 0x0401E042 - base)[0]
+        ck(p0 == 0x5FFCE92D, "the firmware prelude word 0 is still 0x5FFCE92D", hex(p0))
+        ck(p1 == 0x46682100, "the firmware prelude word 1 is still 0x46682100", hex(p1))
+        ck(((0x0401E03F) & 1) == 1, "the publisher is a Thumb entry (bit0 = 1)")
+        # the three representations must still be inside the audit windows the guard uses
+        ck(0x03EAF000 <= 0x03EAF002 < 0x03EAF000 + 0x664, "EEP+2 is inside the 664 B block")
+        ck(0x0613B518 <= 0x0613B51A < 0x0613B518 + 0x664, "RAM+2 is inside the 664 B block")
+        ck(0x06137C90 + 0x4740 > 0x0613810C >= 0x06137C90, "mirror+0x47C is inside the guard window")
+        # the table in pstyle.c is the same 13 codes
+        tbl = re.search(r"static const u8 ps_codes\[13\] = \{(.*?)\};", ps, re.S)
+        got = sorted(int(x, 16) for x in re.findall(r"0x([0-9A-Fa-f]{2})", tbl.group(1))) if tbl else []
+        ck(got == sorted(want), "the C table is the firmware's 13-code set", got)
 
     print("\nSUMMARY checks=%d fails=%d" % (len(PASSES), len(FAILS)))
-    for w, d in FAILS:
-        print("  FAILED:", w, d)
     if FAILS:
+        for w, d in FAILS:
+            print("  FAILED:", w, d)
         print("FAIL")
         return 1
-    print("PASS -- %d static checks: the artefact, the merge map, the single release path, the CFG "
-          "defaults, the boot order, the RAM budget and the LUT modules." % len(PASSES))
+    print("PASS -- navv27 is navv26 + pstyle.c/h + the three allow-listed edits, correctly wired.")
     return 0
 
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# run_parents.sh -- every PARENT suite, unmodified, against the navv26 BIN.
+# run_parents.sh -- every PARENT suite, unmodified, against the navv27 BIN.
 #
 # Each suite keeps its own copy in its own directory (navv19..navv25); this script only runs them.
 # The two kinds are:
@@ -7,12 +7,12 @@
 #     watchdog needs; see run_inherited.py);
 #   * suites that are source/byte level and never boot the payload -> run directly.
 #
-# usage: sh run_parents.sh [BIN] [NM]      (defaults: out/navv26.sealed.bin, out/navanav.nm.txt)
+# usage: sh run_parents.sh [BIN] [NM]      (defaults: out/navv27.sealed.bin, out/navanav.nm.txt)
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 NOVA=$(cd "$HERE/../../.." && pwd)
 PY=${PY:-python}
-BIN=${1:-$HERE/out/navv26.sealed.bin}
+BIN=${1:-$HERE/out/navv27.sealed.bin}
 NM=${2:-$HERE/out/navanav.nm.txt}
 R="$PY -B $HERE/run_inherited.py"
 FAIL=0
@@ -27,12 +27,12 @@ echo "run_parents.sh: parents run against $BIN"
 echo
 
 # navv19's OWN static checker is deliberately NOT run: it asserts navv19's single LUT site and
-# its own CFG key set.  check_navv26.py covers this build; the parent BEHAVIOURAL suites below run.
+# its own CFG key set.  check_navv27.py covers this build; the parent BEHAVIOURAL suites below run.
 run "navv19 fixes (209)"                $R "$NOVA/port/gx9/navv19/test_navv19_fixes.py" --bin "$BIN" --nm "$NM"
 run "navv19 whitelist (392)"            $R "$NOVA/port/gx9/navv19/test_navv19_whitelist.py" --bin "$BIN" --nm "$NM"
 run "navv19 evidence (117)"             $R "$NOVA/port/gx9/navv19/test_navv19_evidence.py"
 run "navv19 equiv vs navv18 (75)"       $R "$NOVA/port/gx9/navv19/test_navv19_equiv.py" --bin "$BIN" --parent "$NOVA/out/GX9LDR_NAVV18.BIN"
-run "navv20 LUT LR split (157)"         $R "$NOVA/port/gx9/navv20/test_navv20_lutlr.py" --elf "$HERE/out/navv26.elf" --nm "$NM"
+run "navv20 LUT LR split (157)"         $R "$NOVA/port/gx9/navv20/test_navv20_lutlr.py" --elf "$HERE/out/navv27.elf" --nm "$NM"
 run "navv20 probe card (73)"            $R "$NOVA/port/gx9/navv20/test_navv20_probe.py" --bin "$BIN" --nm "$NM"
 run "navv21 lut9 vs upstream (129)"     "$PY" -B "$NOVA/port/gx9/navv21/test_navv21_lut9.py"
 run "navv21 rung rule (44)"             "$PY" -B "$NOVA/port/gx9/navv21/test_navv21_str.py"

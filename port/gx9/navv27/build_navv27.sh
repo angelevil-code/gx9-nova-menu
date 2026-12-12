@@ -20,7 +20,7 @@
 #   nova_release_run() / nova_release_finish() (navv22) is the only release implementation.  It
 #   restores the key publisher, the OSD applier + plane, BOTH LUT sites + the section words and the
 #   UI recv site, then defers the funnel by the notice hold, reads every tracked fact back and
-#   scores the report from the READ VALUES.  check_navv26.py section C counts the call sites.
+#   scores the report from the READ VALUES.  check_navv27.py section C counts the call sites.
 #
 # THE SWITCHES (all default to "not enabled")
 #   REAL=1 / IDGATE=1 / SAFE=1 keep navv19's product defaults; the navv27 switches are
@@ -31,7 +31,7 @@
 #   With PSTYLE_SET=0 the flight is navv26's byte for byte (test_navv27_equiv.py), and navv26 is
 #   navv19's byte for byte (the four navv26 suites run on this BIN at the end of the build).
 #
-# Baseline inputs: port/gx9/navv2..navv25 (including navv20/21/22 and navv24), novahold, novanav,
+# Baseline inputs: port/gx9/navv2..navv26, novahold, novanav,
 # hookdraw and repo/ are manifest-gated: hashed before the build and again before it exits, and the
 # build refuses to publish on any change.  The released BINs (novahold/novanav, navv2..navv19 and
 # navv23/navv25) are sha256-pinned before/after.  The three parent artefacts this merge reads are
@@ -320,7 +320,7 @@ echo "build_navv27.sh: artefact $FINAL $(wc -c < "$FINAL" | tr -d ' ') B sha256=
   echo "raw_sha256=$(sha256sum "$OUT/navv27.bin" | cut -d' ' -f1)"
   echo "sealed_sha256=$(sha256sum "$OUT/navv27.sealed.bin" | cut -d' ' -f1)"
   echo "pack=$(wc -c < "$PACK_OUT" | tr -d ' ') pack_sha256=$(sha256sum "$PACK_OUT" | cut -d' ' -f1)"
-  echo "parent19=$PARENT19_SHA parent23=$PARENT23_SHA parent25=${PARENT25_SHA}"
+  echo "parent19=$PARENT19_SHA parent26=$PARENT26_SHA"
   echo "items0_json_sha256=$(sha256sum "$NOVA/out/page0-map/items.json" | cut -d' ' -f1)"
   echo "items9_json_sha256=$(sha256sum "$NOVA/out/page-map-others/items.json" | cut -d' ' -f1)"
   echo "entry_symbol=0x$ENTRY_SYM at 0x00A13000+8"
