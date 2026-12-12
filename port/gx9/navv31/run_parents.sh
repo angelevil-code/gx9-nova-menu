@@ -9,7 +9,7 @@
 #   * port/gx9/navv28/test_navv28_away.py -- its A6/A6b/A7/A14 assertions encode navv28's Fn2
 #     semantics (the action happens on RELEASE, the hold exits without a notice).  navv31 changes
 #     exactly that on purpose, and test_navv31_away.py / test_navv31_fn2.py restate every still-valid
-#     part of it under the new rule (142 + 41 checks).
+#     part of it under the new rule (145 + 41 checks).
 #   * port/gx9/navv28/test_navv28_equiv.py -- superseded by test_navv31_equiv.py, which is the same
 #     fourteen scenarios with the parent switched to the released navv28 BIN (182 checks).
 #

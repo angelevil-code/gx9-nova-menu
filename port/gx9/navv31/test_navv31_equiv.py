@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test_navv31_equiv.py -- "AWAY=0" is navv26, byte for byte, in fourteen scenarios (parent: navv28).
+"""test_navv31_equiv.py -- "AWAY=0" is navv28, byte for byte, in fourteen scenarios.
 
 navv31 = navv28 + the Fn2 rebuild (the AWAY mode is navv28's).  The delivery rests on one property:
 
@@ -13,11 +13,11 @@ WHAT THIS PROVES, scenario by scenario
   E3  REAL=0, Fn2 (releases the hold)
   E4  REAL=1, camera page 10
   E5  REAL=1, a level-2 commit of a whitelisted page-9 row (a:\\NAVW10.LOG included)
-  E6  budget expiry (FRAMES=3) -- navv31 must keep navv26's budget on a non-AWAY card
+  E6  budget expiry (FRAMES=3) -- navv31 must keep navv28's budget on a non-AWAY card
   E7  SAFE refusal (a:\\GX9SAFE.TXT planted)
   E8  IDGATE refusal (a foreign funnel word)
   E9  install refusal (the funnel's neighbour is not what we analysed)
-  E10 the LITERAL all-off card (AWAY=0 AWAYKEY=0 AWAYDOT=0 spelled, plus navv26's ten switches)
+  E10 the LITERAL all-off card (AWAY=0 AWAYKEY=0 AWAYDOT=0 spelled, plus navv28's ten switches)
   E11 LUTHOOK=1 LUTSTR=4 + a:\\NOVALUT.BIN -- the LUT engine path, including a fired apply
   E12 LUTPROBE=1 + a:\\NOVALUT.BIN -- the observe-only path
   E13 OSDOFF=1 -- the OSD plane path
@@ -202,7 +202,7 @@ def main() -> int:
     nave = Path(a.bin).read_bytes()
     parent = Path(a.parent).read_bytes()
     ck(nave[:4] == b"GXLD" and parent[:4] == b"GXLD", "both images are GXLD payloads")
-    ck(len(parent) > 260000, "the parent image is the released navv26 (%d B)" % len(parent))
+    ck(len(parent) > 260000, "the parent image is the released navv28 (%d B)" % len(parent))
     lutbin = (ROOT / "out" / "lut-jpeg-test" / "NOVALUT.BIN").read_bytes()
     ck(len(lutbin) == 2948, "the inverted NOVALUT.BIN is the 2948 B test table", len(lutbin))
 
@@ -256,7 +256,7 @@ def main() -> int:
        "E9: both refuse the flight", "%s/%s" % (H.tok(a9, "verdict"), H.tok(b9, "verdict")))
 
     # ---- E10: the LITERAL all-off card -----------------------------------------------------
-    print("\nE10 the LITERAL all-off card (navv26's ten switches + navv31's three)")
+    print("\nE10 the LITERAL all-off card (navv28's ten switches + navv31's three)")
     off = dict(REAL=0, LUTHOOK=0, LUTPROBE=0, LUTSTR=0, SUBMIT_GUARD=0, GUARD_WIN=1,
                GUARD_MEASURE=0, PSTYLE_PROBE=0, PSTYLE_ITEM="0x001F", PSTYLE_VALUE="0x0000",
                UNINSTALL=0)
@@ -265,7 +265,7 @@ def main() -> int:
     ca3 = cfg_of(AWAY=0, AWAYKEY=0, AWAYDOT=0, **off)
     a10c, _ = scenario("E10b all-off + the three new keys", nave, parent, ca3, ca3, mask_cfg=True)
     na, nb = cfg_count(a10.logtext()), cfg_count(b10.logtext())
-    ck(na == nb, "E10: without the three new keys the recognised-key count is navv26's",
+    ck(na == nb, "E10: without the three new keys the recognised-key count is navv28's",
        "%d vs %d" % (na, nb))
     ck(cfg_count(a10c.logtext()) == na + 3,
        "E10b: AWAY + AWAYKEY + AWAYDOT are exactly three more recognised keys",
@@ -327,7 +327,7 @@ def main() -> int:
        "E14: the T_CTSK has the same shape (TA_ACT / exinf 0 / priority 200 / 4 KiB stack)",
        str([hex(x) for x in ta]))
 
-    # ---- X4: a direct hook_swap() call with AWAY=0 suppresses like navv26 --------------------
+    # ---- X4: a direct hook_swap() call with AWAY=0 suppresses like navv28 --------------------
     print("\nX4 hook_swap() with AWAY=0 suppresses exactly like navv28")
     msyms = H.load_syms(str(HERE / "out" / "navanav.nm.txt"))
     psyms = H.load_syms(a.parent_nm) if Path(a.parent_nm).exists() else None
@@ -356,7 +356,7 @@ def main() -> int:
     if FAILS:
         print("FAIL")
         return 1
-    print("PASS -- %d checks: with AWAY=0 a navv31 flight is the navv26 flight byte for byte "
+    print("PASS -- %d checks: with AWAY=0 a navv31 flight is the navv28 flight byte for byte "
           "(frame, log, patch words, stores, card files, I/O counters) in fourteen scenarios, and "
           "the three new keys cost nothing but cfg=." % len(PASSES))
     return 0
