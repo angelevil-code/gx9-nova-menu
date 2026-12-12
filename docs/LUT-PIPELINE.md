@@ -1,8 +1,11 @@
 # GX9 LUT 管线 · 权威参考手册
 
 > **适用对象**：Panasonic DC-GX9（MC282），固件 **V1.5 / 0x0151**，program 段载入基址 `0x03E80000` [A]。
-> **适用载荷线**：`port/gx9/navv28`（真机已验证"取景 + JPEG 都有 look"）与 `port/gx9/navv35`（签名 nonce / 真值日志，离线验证）[A/B]。
-> **依据**：2026-12-12 的七份报告（`reports/lut-capture|gx9-mirror-builder|lut-boot-timing|ps0c-lut|upstream-lut-deep|navv35|lut-library-*.md`）＋本手册编写时用 `out/gx9_dec/03_program.bin` 逐指令复核。
+> **适用载荷线**：`port/gx9/navv28`（真机已验证"取景 + JPEG 都有 look"）、`navv34`（Fn2/直通）、
+> `navv36`（青橙真 look 双端）为 LUT 数据通路的真机证据；`navv35`（签名 nonce / 真值日志）、
+> `navv39`/`navv40`/`navv41`（胶卷选择器与修复）为离线证据。菜单/OSD/按键/卡加载不在这条通路上，
+> 单列 **§11**，并逐条标注 GX80 源码结论 vs GX9 实测。
+> **依据**：2026-12-12 的七份报告（`reports/lut-capture|gx9-mirror-builder|lut-boot-timing|ps0c-lut|upstream-lut-deep|navv35|lut-library-*.md`）＋ 2026-12-13 的三份边界调查（`reports/research-ui2-2026-12-13.md`、`reports/nova-src-answers-2026-12-13.md`、`reports/fuchaz-osd-2026-12-13.md`，只用于 §11）＋本手册编写时用 `out/gx9_dec/03_program.bin` 逐指令复核。
 > **只读声明**：本手册只新增 `docs/LUT-PIPELINE.md`，没有改任何代码、台账、卡包或报告。
 > **复算工具**：`python out/lut-capture/gx9dis.py r <addr> <len>`；`kit/callsites.py`；`out/lut-boot-timing/gate_sim.py`。
 
@@ -48,7 +51,7 @@
 3. **不改 `0x041C7E80` 函数本体**：它是 HOT，每次 develop 都重建 section；只能在它之前/之后接继电器 [A/B]。
 4. **打补丁前必须验原字节**：两个 apply 站点的原字是 `fb 37 f7 ff` / `ff f7 eb b8`；不匹配就拒绝安装（fail-closed），绝不盲写 [A]。
 
-### 0.4 30 分钟阅读路线
+### 0.4 30–35 分钟阅读路线
 
 | 分钟 | 读什么 | 读完能做什么 |
 |---|---|---|
@@ -57,6 +60,7 @@
 | 15–22 | §4 + §5 + §6 | 能定位"写进去了但没上传"的 90% 情况 |
 | 22–27 | §7 + §8 | 知道拍照链为什么特殊、表怎么从 `.cube` 来 |
 | 27–30 | §9 | 拿到一张卡/一行日志时知道先看哪 5 个字段 |
+| 30–35 | §11 | 分清"LUT 没生效"和"菜单/OSD/按键/首启"这四类边界问题（GX80 源码结论 vs GX9 实测） |
 
 ### 0.5 如果你现在只想跑通一张卡
 
@@ -1399,6 +1403,147 @@ static void lut_pack_nodes(u16 *out, const u8 *lut)
 
 ---
 
+## 11. 边界：菜单 / OSD / 按键 / 卡加载（LUT 手册里最容易混进来的四件事）
+
+> 这一章不在 LUT 数据通路上，但每一件都会让人误判"LUT 坏了"。写它的目的只有两个：
+> ① 把**GX80 上游源码结论**与 **GX9 实测**分开，避免把别的机型的寄存器/位值抄进 GX9；
+> ② 把"界面成立 ≠ 功能成立"（navv40 的胶卷选择器）与"设计已定 ≠ 真机已验"写清楚。
+> 证据级沿用全书：**A** = GX9 可复算；**B** = 上游源码/真机日志明写、未在 GX9 独立复算；**C** = 未证。
+
+### 11.1 一页对照表（先看这张）
+
+| 主题 | GX80 上游（`repo/developer/src`） | GX9 实测 / 我们的代码 | 能不能照抄 |
+|---|---|---|---|
+| **相机 OSD 平面** | `disp.c`：接管整屏后把 `v[4..6]`（平面 A/B/C）强制清 0，UI 平面 `v[7]` 只在"模式未知"时按 `VIS_DMODE` 补；`v[8]/v[9]` **只读、从不写** | 显示影子块 `0x05EE5DE4 + idx*0x400`；`+0x1CC` / `+0x20C` 的 **bit0 = OSD 平面 A/B 使能**；`v[8]→+0x1CC`、`v[9]→+0x20C`；`v[7]` 是 **UI 平面（我们的帧）**，碰必黑 | **结构可抄，字段不能抄**：GX9 主关 `v[8]`（`+0x1CC`），`v[9]`（`+0x20C`）是超集；`v[7]` 绝不碰 |
+| **按键采样** | `fw.c`：把固件键扫描的 `bl` 改成 `key_tramp`，**每次扫描之后**读同一份键结构体，`pressed = raw & ~prev_raw` 压进 **`QN 32` 环形队列**；菜单开着把 `ks[0]/ks[1]` 清整字；短按组合键 **replay 8 次扫描** | 键字 `0x062191A8`（A）；我们的 `away_kp_press` 是**单个 latch**（A，navv40 日志）；navv42（在建）的源码才实现 32 深环（离线 B） | **结构全抄，地址/位值不能抄** |
+| **卡加载时序** | `fw.c:102` `CARD_SETTLE_MS 4000`（卡插入后 4 s 内不碰文件系统）；`FS_QUIET_MS 2000`；派发器**每次 mount 都被调**；`uh_run()<0` + `task_alive()` + `loadmark` 三道锁；**没有循环重试** | 2026-12-12 16:19 冷启动：拔电池 → 插卡 → 开机 → 等 60 s，**卡上零日志**（A）⇒ 载荷这一趟没跑；"没等够 4 s"是 **B 级推断** | **思路可抄**（等静默 + 每次 mount 重来），**地址/文件名/TCB 布局不能抄** |
+| **菜单持有** | `menu.c:785-817` 的 `menu_tick()` **没有任何 idle/超时分支**；退出只有快门半按 / Fn2 逐层 / 触摸 Close / 钩子判死；心跳 `>150` 次扫描 ≈ **1.5 s** | 我们的 **60 s 上限是自加的**，navv41 已删（`HOLDMAX` 默认 1,800,000 ms = 30 min，离线 B） | **"不做自动退出"可抄**；所有毫秒阈值要按 GX9 重测 |
+
+### 11.2 OSD：为什么只能"关平面"，不能"盖住"
+
+**GX9 的结构（字段 A / 叠层顺序 B+）**：相机 OSD 是一块**独立扫描平面**（控制字与 writer 是 A），
+在混合顺序里叠在**我们合成的 UI 平面之上**（B+：冻结帧上网格仍出现的真机现象 + 平面源独立）。
+所以"把菜单画满"盖不住对焦框/水平仪/直方图——只能关它的使能位。
+
+| 字段 | 落点 | 语义 | 级 |
+|---|---|---|---|
+| `v[8]` | `0x05EE5DE4 + idx*0x400 + 0x1CC` **bit0** | OSD 平面 A 使能（对焦框/网格等在这块） | A（11 份真机 dump 的平面 A 都是 `0x10001C41`） |
+| `v[9]` | 同块 `+0x20C` **bit0** | OSD 平面 B 使能；11 份 dump 里它**一直是关的**（`0x00001000`），清它是超集 | A |
+| `v[7]` | UI 平面模式 | **我们自己的帧**；`v[7]=0` 会让我们的画面黑 | A（`osd-deep` 已证明） |
+
+- 写点：可见性 applier `0x0407F9AA`（4 B B.W → 28 B 跳板）；叶子 `0x04066622` 用 `bfi` 把
+  `v[8]→+0x1CC`、`v[9]→+0x20C`。**不要裸写 `0x05EE5DE4+0x1CC`**：相机自己的 builder 会按当时
+  状态重建记录再压回来。
+- **GX80 与 GX9 不一样**：上游清的是 `v[4..6]`（平面 A/B/C），`v[8]/v[9]` 在上游**从未被写**。
+  所以"GX9 写 `v[8]=0`"是**我们新增的行为**，证据只有 GX9 dump + 离线仿真，不能记在"照抄上游"账上。
+- **两种范围**：
+  - **菜单级**（navv38 `OSDMENU=1`）：安装时只打补丁不武装；菜单占屏时由看门狗驱动**一次** pass，
+    把两块 OSD 平面 bit0 清零；菜单消失先解除武装再驱动一次恢复。优点是取景里保留相机指示；
+    缺点是**第一帧可能仍带框**（先合成、后关）。
+  - **整会话**（navv4 legacy `OSDOFF=1`）：install 时 patch + arm + replay，filter 常驻，整趟都关。
+    **2026-12-13 决定改回这一条**：上游 NOVA 在接管屏幕期间整段关相机叠层（GX80 用 `v[4..6]`），
+    队友 FuchaZ 在 GX9 上用整会话 `OSDOFF=1`（真机日志 `osd0=0x10001C40`（bit0=0）→ 释放
+    `0x10001C41`（bit0=1））。**旧卡在 AWAY 直通 + `OSDOFF=1` 时 `osdskip=1`，等于一次都没装过**（navv28 起）。
+    **代价（用户已同意）**：取景里没有相机的电池 / 快门 / 对焦框 / 水平仪 / 直方图。
+    **状态**：决定已下；我们自己的整会话卡**还没上机**。
+- 回退：`OSDOFF=0` 回到相机 OSD；`OSDOFF=0 + OSDMENU=0` 完全不关。用法见
+  [`docs/USAGE.md`](USAGE.md) §4.5。
+
+**对 LUT 管线的影响**：没有。LUT 写的是 section、走 apply→committer；OSD 是显示层。
+但"菜单里看到对焦框"与"LUT 没生效"是**两个独立问题**，别混在一趟里归因。
+
+### 11.3 按键：为什么"连按几次才翻页"
+
+**GX9 的实测（A）**：navv40 那趟真机，84 次交换 / 15.455 s（≈184 ms/次）；我们的
+`away_kp_press` 是**一个 latch，不是队列** ⇒ 两次点按挤在两次交换之间时只剩一个事件。
+日志形状：`ui=Film rows=12 sel=8 ... frames=85 held_ms=15455`（同一趟还有 LUT 回归 `apbl=0`，见 §11.6）。
+
+**GX80 上游的正解（B，`fw.c`）**：
+
+```
+KEY_SITE 0x1651da 的 bl → key_tramp
+  key_tramp: 先让固件自己的扫描跑完，再 key_after(ks)
+  key_after: pressed = raw & ~prev_raw;   // 只认 0→1 沿
+             if (pressed) q_push(pressed); // QN = 32 深 SPSC 环形队列
+             prev_raw = raw;               // 每次扫描无条件更新
+             菜单开着: ks[0] = ks[1] = 0;  // 整字清零，相机一个键都收不到
+             短按组合键被扣下的那一下: replay_scans = 8;  // ≈80 ms（按 ~10 ms/扫描）
+```
+
+**我们的实现（navv42，在建，离线 B）**：`AWAY_KPQ_N 32`，采样器（或 KEYPOLL=0 时的看门狗）是**唯一生产者**，
+每次与上一次扫描比较、只压 0→1 位图；`prev` 每次无条件更新；**不合成 release**；消费者每次交换
+`pop` 一条；队列满**丢最新**并记 `awayqdrop=`。另有"按住 400 ms 后每 90 ms 重复方向键"。
+**真机未验。**
+
+> 为什么"采样更快"不够：快采样只降低漏采概率；**单 latch 的容量是 1**，两次事件挤在一起必丢。
+> 队列才是结构解。**也不能靠"合成一个 release"去凑**——上游明文禁止（会变成两次事件）。
+
+### 11.4 卡加载：4000 ms 静默期，不是"重试"
+
+**GX80 上游（B，`fw.c:99-114`）**：
+
+```c
+#define CARD_SETTLE_MS 4000u
+if (!card) { ... return 0; }
+if (!fs_card_was) { fs_card_was = 1; fs_card_back = now; ... }
+if (fs_card_back && now - fs_card_back < CARD_SETTLE_MS) return 0;  /* 4 s 内一律不许碰文件系统 */
+```
+
+- 派发器（2 KiB，`fwdisp.c`）在**每次卡挂载**时被调；`uh_run() < 0`（活着的 NOVA 任务）就
+  **什么都不加载**；payload 侧再用 `task_alive()` + `.loadmark` 的 `'LOAD'` 字判断"这次是不是真的
+  被重新拷进 RAM"。**重试不写在代码里**——拔插卡/切模式重挂载，系统层面自然"再试一次"。
+- 录制期间/之后还有 `FS_QUIET_MS 2000`（录制时文件调用会卡在固件文件系统里）。
+
+**GX9 侧（A + B）**：2026-12-12 16:19 冷启动（拔电池 → 插卡 → 开机 → 等 60 s）**卡上零日志**，
+说明载荷这一趟根本没跑；别的场次"第二次开机 3 秒出效果"。⇒ **"插卡后第一次开机不加载"很可能是
+没等够 4 秒**（B），不是卡坏。**它与"卡文件系统 `Full Repair Needed`"是两件事**：机内格式化后
+首启不加载仍然复现（第 5 次）。
+**绕法**：热插卡（开机后再插）、或二次开机；**别**在这一趟上继续堆变量。详见
+[`docs/KNOWN-ISSUES.md`](KNOWN-ISSUES.md) KI-01。
+
+### 11.5 菜单持有：上游没有 idle 计时器
+
+- 上游 `menu.c:785-817` 的 `menu_tick()` 里**没有任何"开太久了"的分支**；`menu_open` 记的
+  `opened_at` 只用于开场动画。退出只有：快门半按（`K_HALF`）、Fn2 逐层 `pop()`、触摸 Close、
+  钩子判死后的 `menu_close()`。
+- 安全网是**看门狗**，不是计时器：`++S.heartbeat > 150` 次扫描 ≈ **1.5 s** → 关菜单、清状态、
+  还屏；显示 dead-man `DISP_DEAD_MS 3000`；交接兜底 `DISP_REL_TIMEOUT_MS 1500`。
+- **我们的 60 s 上限是自加的**，navv41 已删：`HOLDMAX=`（默认 **1,800,000 ms = 30 min**）作为
+  `HOLD=` 的上限；`HOLD_CEIL_MS=86400000` 只是解析边界。离线 B，真机未验。
+  旧卡仍按各自 CFG 的 `HOLD`/`FRAMES` 释放——看到"菜单挂一会儿自己退出"先查卡上的值。
+
+### 11.6 与本书其余部分的关系（边界声明）
+
+- **不改变任何一个 LUT 地址**：本章的 `+0x1CC` / `0x062191A8` 等是显示/按键层，不是 `image+0x14E4`、
+  `0x0403E990`、`0x0403E87E`、`0x06359738`。
+- **不把 GX80 的位值当 GX9**：`v[4..6]`、`KEY_SITE 0x1651da`、`K_*` 位值、TCB 布局、SCR_W=720
+  都是 GX80 的；GX9 用本章的字段/地址。
+- **界面 ≠ 功能**：navv40 的胶卷选择器是反例——`ui=Film rows=12` 证明界面成立，`apbl=0` 证明
+  功能没成立（CFG 511 B 截断）。判"能不能用"永远看功能字段（`apbl`/`luton`/`lutsig`），不看画面
+  有没有格子。
+
+### 11.7 English summary
+
+- **OSD**: the camera OSD is a **separate scan-out plane above our UI plane**. On GX9 the enable bits are
+  `+0x1CC` / `+0x20C` (written from `v[8]` / `v[9]`); `v[7]` is **our frame — never touch it**. Upstream
+  GX80 clears `v[4..6]` (planes A/B/C) instead — **copy the structure, not the fields**. Whole-session
+  `OSDOFF=1` is the 2026-12-13 decision (camera icons disappear; the user agreed); our own card has not
+  run it yet. An `AWAY` card with `OSDOFF=1` used to take `osdskip=1`, i.e. it never installed the filter.
+- **Keys**: a single latch drops taps (navv40 hardware log: 84 exchanges / 15.455 s). Upstream uses a
+  **32-deep ring + 0→1 edges only + whole-word clear while the menu is open + replay 8 scans**; navv42
+  (in progress) implements that shape offline. Its addresses and `K_*` bit values are GX80’s — do not copy them.
+- **Card load**: upstream waits **4000 ms of silence** after a card is inserted (`CARD_SETTLE_MS`) before
+  touching the file system, and “retries” by entering again on every mount — there is no retry loop. Our
+  GX9 cold boot wrote zero log, so “the first boot after insertion does not load” is **most likely
+  “did not wait 4 s”** (grade B), not a bad card.
+- **Menu hold**: upstream has **no idle timer**; our 60 s cap was self-added and is removed in navv41
+  (`HOLDMAX`, default 30 min, offline).
+- **UI ≠ function**: navv40’s picker drew 12 cells (`ui=Film rows=12`) but the LUT stayed off
+  (`apbl=0`, CFG truncated at 511 B). Always judge by the function fields (`apbl`, `luton`, `lutsig`),
+  not by “the grid is visible”.
+
+---
+
 ## 附录 A：地址索引（按用途）
 
 | 地址 | 名字/用途 | 级 |
@@ -1516,7 +1661,12 @@ LUT 相关键：`AWAY=1`、`LUTHOOK=1`、`LUTSTR=0..4`、`LUTPROBE=1`（只读�
 ## 附录 D：本手册的边界
 
 - **固件版本**：只对 V1.5（`0x0151`）的 `out/gx9_dec/03_program.bin` 负责；换固件后所有地址、原字节、门闸分支都要重新验。
-- **我们自己的真机覆盖**：navv28 卡（取景 + JPEG 带 look）是本手册引用的**真机成功证据**；navv34 也在真机上跑过（不在本手册取证范围）；navv35（nonce/真值日志）与 navv29（仪表）**未上机** [B/C]。
+- **我们自己的真机覆盖**：navv28 卡（取景 + JPEG 带 look）、navv34（Fn2/直通）、navv36（青橙真 look
+  取景 + JPEG）是本手册引用的**真机成功证据**；navv40 上机证明了**胶卷选择器界面**成立、同时暴露
+  LUT 回归（`apbl=0`，CFG 截断，§11.6）。navv35（nonce/真值日志）、navv29（仪表）、navv39/41、
+  整会话 `OSDOFF=1` 与按键队列**未上机** [B/C]。
+- **§11 的边界**：该章只写菜单/OSD/按键/卡加载的结论与证据级；它**不改变**本手册的 LUT 地址表，
+  也不把 GX80 的位值/地址升级成 GX9 事实。
 - **第三方结论**：novax9/Muyky/FuchaZ 的内容只作为旁证标 B/C；本手册不把 release note 当事实。
 - **不做的事**：本手册不提供绕过签名/安装门的做法；所有补丁都要求原字节校验 + fail-closed。
 - **勘误入口**：如果真机结果与本书冲突，以**固件字节 + 可重跑脚本**为准；先把冲突写进 `reports/`，再改本手册。

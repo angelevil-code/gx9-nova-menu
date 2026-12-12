@@ -1,6 +1,9 @@
 # 使用手册：把实时 LUT 用起来
 
-> **适用**：Panasonic Lumix DC-GX9（固件 1.5x），卡载荷 **`navv34`**（2026-12-12 真机上跑过的那一版）。
+> **适用**：Panasonic Lumix DC-GX9（固件 1.5x），卡载荷 **`navv34`**（2026-12-12 真机跑过的稳定版）。
+> **胶卷选择器**（12 格，navv39 起）见 **§5A**；**整会话 OSD 全关**（取景里没有相机图标）见 **§4.5**。
+> 这两条一个"界面真机成立、功能回归待修"，一个"已决定、我们自己的卡未上机"，正文都写明了。
+>
 > **先读**：根目录 [`README.md`](../README.md) 的「⚠️ 已知限制（务必先读）」和救回手册
 > [`reports/recovery.md`](../reports/recovery.md)。**只在你自己的机器上用，自担风险。**
 >
@@ -22,6 +25,8 @@
 | **进菜单** | 直通下**点一下 Fn2** | 菜单占屏，停在 `Interface` 页 |
 | **调强度** | 菜单 → `Looks` 页 → `LUT strength` → `SET` → ↑/↓ → `SET` | 回取景立刻变化 |
 | **换 look** | 换卡根目录的 `NOVALUT.BIN` → 重新上卡 | 新 look；日志 `lutcard=1` |
+| **选胶卷（12 格）** | 菜单 → `Film` 页（标题 FILM，右上 `7/9`；代码里 `page=6`）→ 方向键选 → `SET` | 画面当场变；`LUTSEL` 记住（§5A；navv40 该功能回归待修） |
+| **取景里没有相机图标** | 正常：整会话 `OSDOFF=1` 关了相机 OSD（§4.5） | 不是故障；电池/快门/对焦框都不显示 |
 | **回原厂** | **按住 Fn2 2 秒** → 关机 → 拔电池 ≥2 分钟 → 取卡 → 不带卡开机 | `Restored: OK`；之后就是原厂相机 |
 | **卡住了 / 菜单乱** | **BACK + AF/AE 一起按住 2 秒**（硬退出），或直接拔电池 | 回到取景；必要时拔电池 ≥2 分钟 |
 | **相机反复重启 + 咔哒声** | **立刻断电：先拔电池，再拔卡** | 见 §11，两样都要拿掉 |
@@ -34,10 +39,11 @@
 
 | 文件 | 大小 | 必填 | 作用 |
 |---|---:|:--:|---|
-| `GX9LDR.BIN` | 270,824 B | ✅ | `navv34` sealed 载荷；sha256 前 8 位 `ac918b7d` |
-| `NOVAHOLD.CFG` | ≤511 B | ✅ | 开关（见下表）；超过 511 B 会被截断 |
+| `GX9LDR.BIN` | 270,824 B（navv34） | ✅ | sealed 载荷；版本不同大小不同（navv40 = 280,708 B，navv41 = 280,532 B），以发布报告为准 |
+| `NOVAHOLD.CFG` | ≤511 B（navv40 及更早） | ✅ | 开关（见下表）；**navv41 起读 2048 B**，超限打 `cfgtrunc=1`。旧版超过 511 B 会**静默丢尾部键**（这正是 navv40 的 LUT 回归根因，见 §5A.4） |
 | `NOVALUT.BIN` | 2,948 B | ✅* | 你要的 look；32 B 头 + 729 节点 × 4 B |
-| `NOVALANG.BIN` | 75,008 B | 可选 | 中文语言包（菜单行名仍回退英文，见 README 已知限制） |
+| `NOVALU0..11.BIN` | 每张 2,948 B | 可选 | 12 格选择器用的 12 条表（§5A）；`NOVALUT.BIN` 是开机默认那张 |
+| `NOVALANG.BIN` | 75,008 B（navv34 原包）/ 80,736 B（navv39–41）/ 95,744 B（145 条包） | 可选 | 中文语言包；三份包没有合并，屏上会中英混（见 README「已知限制」） |
 
 \* `LUTHOOK=0` 的对照卡可以不放 `NOVALUT.BIN`。
 
@@ -121,6 +127,41 @@ GX9 开机早期，loader 在文件系统完全就绪前读卡；这一趟读不
 **如果按不出来**：短按可能落在两次采样之间而整次丢失（§10 第 6 条）。**再点一次**即可；
 连续几次都不行，就长按 2 秒退出再重来，或者用硬退出。
 
+### 4.5 画面为什么没有相机图标了（OSD 全关）
+
+**如果你用的卡是"整会话 `OSDOFF=1`"（2026-12-13 之后按这个决定出的卡）**：相机自己的对焦框、水平仪、
+直方图、网格、电池/快门/对焦指示都不再出现。**这是我们主动关的**，不是相机坏了、也不是取景坏了。
+旧卡（navv34 / navv36 / navv40 / navv41 的默认配置）仍是 `OSDOFF=0`，还会看到这些图标。
+
+**为什么关**：
+
+- 相机 OSD 是**独立扫描平面，叠在我们的 UI 平面之上**（字段 A；叠层顺序 B+，依据是冻结帧上网格仍出现）。
+  GX9 实测：显示影子块
+  `0x05EE5DE4 + idx*0x400` 里有 `+0x1CC` / `+0x20C` 两个控制字，**`bit0` = 该平面使能**；
+  叶子 `0x04066622` 把 `v[8]` 写 `+0x1CC`、`v[9]` 写 `+0x20C`。`v[7]` 是 **UI 平面（我们自己的帧）**，
+  **碰它必黑屏**。
+- 只在菜单占屏时关（navv38 的 `OSDMENU=1`），菜单出现的**第一帧**仍可能带对焦框（先合成、后关）。
+  上游 NOVA 在接管屏幕期间**整段**把相机叠层关掉（GX80 用 `v[4..6]`）；队友 FuchaZ 在 GX9 上用
+  **整个会话 `OSDOFF=1`**。FuchaZ 的 GX9 真机日志：
+  武装时 `osd0=0x10001C40`（bit0=0），释放后 `0x10001C41`（bit0=1）。
+- 我们以前在 AWAY 直通 + `OSDOFF=1` 时**跳过**了这件事（`osdskip=1`，navv28 起）——这些卡等于**一次都没装过**；
+  现在改回整会话。
+
+**代价（用户已同意）**：取景里看不到相机的**电池、快门速度、对焦框**等指示。要读这些，进相机自己的
+播放/菜单界面（我们释放或让位时会走恢复路径）。
+
+**怎么回退**（改卡上 `NOVAHOLD.CFG`，改完重新上卡）：
+
+| 想要 | 配置 | 说明 |
+|---|---|---|
+| 整会话关（推荐、与上游一致） | `OSDOFF=1` | 相机 OSD 全程不显示 |
+| 只在菜单里关 | `OSDOFF=0` + `OSDMENU=1` | navv38 起的菜单级方案；第一帧可能仍带框 |
+| 完全不关 | `OSDOFF=0` + `OSDMENU=0` | 画面与 navv39 基线一致 |
+
+> **不要直接写 `0x05EE5DE4+0x1CC`**：相机自己的 builder 会按它当时的状态重建记录，裸写会被盖回来。
+> 我们只走可见性 applier `0x0407F9AA` + 固件自己的重放，并且 `v[7]` 一个字节都不碰。
+> 状态：这是 2026-12-13 的决定；**我们自己的整会话卡真机未验**（FuchaZ 的 GX9 记录是旁证）。
+
 ---
 
 ## 5. 换 look
@@ -142,6 +183,56 @@ GX9 开机早期，loader 在文件系统完全就绪前读卡；这一趟读不
 - CFG 写 `LUTSLOT=0..7` 选开机槽；菜单第 4 行 `LUT slot` 当场切。
 - 槽号不持久化：重启回到 CFG 的 `LUTSLOT`。
 - **🧪 只有离线证据（navv32/navv33 的断言）**，真机一次都没跑过。要用请自己先小步验证。
+
+> §5.2 的 8 槽位（navv32/33）与 §5A 的 12 格选择器（navv39 起）是**两条不同的路**，不要混用：
+> 12 格读的是 `NOVALU0..11.BIN`，8 槽位读的是 `NOVALUT.BIN` + `NOVALU0..6.BIN`，页面也不同。
+
+---
+
+## 5A. 胶卷选择器怎么用（navv39 起）
+
+`Looks` 页从三行文字变成 **4×3 = 12 个胶卷筒**：每格上半是这条 look 自己的颜色烘表（4 个探针色 +
+11 级灰楔），下边是名字。**看图选，不用先换卡。**
+
+### 5A.1 界面与按键
+
+| 动作 | 键 | 结果 |
+|---|---|---|
+| 移动选中格 | ← / →（左右一格）、↑ / ↓（上下跳 4 格） | 琥珀框移到相邻格；到边界不循环 |
+| 应用这张 look | `SET` | 立刻把 `NOVALU<n>.BIN` 写进 LUT section（画面当场变），**留在菜单里**，可以接着选 |
+| 回取景 | `Fn2` | 回实时取景；刚选的 look 保持 |
+| 退出 | 按住 Fn2 约 2 秒 | `Restored: OK`（§8） |
+
+> **这张表是 navv41 的离线契约**：真机上目前只验证了 navv40 的**界面**（12 格画出来、方向键能移），
+> `SET` 换表与 `LUTSEL` 记住**还没在真机上成立**（navv40 那趟 LUT 没开，见 §5A.4）。
+
+- 12 格 = `NOVALU0.BIN` … `NOVALU11.BIN`；**`NOVALUT.BIN` 是开机默认那张**（发布卡里通常与某一格同字节）。
+- 名字读卡根 `NOVALU.TXT`（一行一个）；没有就用载荷里烘死的名字。
+- 页面上的色卡是**离线用真实 9³ 表算好、烘进载荷的**，运行期没有图像解码/插值；没有 `NOVASW.BIN` 也能画。
+
+### 5A.2 记住选择
+
+`SET` 成功后写卡根 `NOVAUI.CFG` 的 `LUTSEL=n`（同时写 `LUTSTR=4`），**关机再开仍停在这条**：
+开机 arm 先读 `LUTSEL`，有 `0..11` 就应用 `NOVALU<n>.BIN`；读不到/越界才回落 `NOVALUT.BIN`。
+（这一条是 navv39/navv41 的**离线断言**；真机未验。）
+
+### 5A.3 缺表 / 坏表怎么回退
+
+| 情况 | 行为 |
+|---|---|
+| 该格 `NOVALU<n>.BIN` 缺失 / 太短 / CRC 错 / 节点越界 | **section 与 `NOVAUI.CFG` 一个字节都不改**，底部提示"没有胶片表 / 未应用"；选择停在原处 |
+| 开机时 `LUTSEL` 指的文件缺失/坏 | 回落 `NOVALUT.BIN` 的 arm 路径（画面仍有默认 look） |
+| 连 `NOVALUT.BIN` 都没有 | 回落恒等表（= 没有 LUT）；菜单仍能用 |
+| 没有 `NOVAUI.CFG` | 照常画格子，默认高亮来自 `SEL`/第 0 格；`SET` 时新建该文件 |
+
+### 5A.4 当前状态（务必先看）
+
+- **界面在真机上成立**：2026-12-12 22:35 navv40，日志 `ui=Film rows=12 sel=8`（12 格真的画出来了）。
+- **但 navv40 的 LUT 是关的**：同一行 `apbl=0`（`lutf=926`），画面不会变。根因已定位：卡上
+  `NOVAHOLD.CFG` **616 B** 超过旧读缓冲 **511 B**，`AWAY=1` 被截断丢弃。navv41 已离线修好
+  （缓冲 2048 B / 超限打 `cfgtrunc=1` / arm 门 `AWAY|LUTARM` / 三档表回落），**真机未跑**。
+- **一句话：界面做出来了，功能回归待修。** navv41 真机通过之前，日常换 look 请仍用 §5.1
+  （换卡上的 `NOVALUT.BIN`）。
 
 ---
 
@@ -250,6 +341,11 @@ away=1 awaystate=menu awaytap=1 awayseen=1 awayfn2=214 awaykp=5 awaykptask=1
 | 10 | 卡上日志只有一行 / 看不出哪一趟 | 截断写：`final` 覆盖了 `install` | 看 `when=` | 下次先电源开关关机再取卡；或只看最后一次 |
 | 11 | 换卡后提示/什么都按不动 | 上次会话没退出，补丁留在 RAM，身份闸门拒绝新卡 | 日志 `REFUSE why=0x35` | 先 Fn2，再拔电池 ≥2 分钟 |
 | 12 | 菜单里直接关机了 | 软开关不清 RAM | — | 下次开机照常可用；养成“先 Fn2 再关机”的习惯 |
+| 13 | **连按几次才翻页 / 单击丢** | 我们的按键事件是**一个 latch，不是队列**（KI-03）；navv40 那趟 84 次交换 / 15.455 s（≈184 ms/次），两次点按挤在一起就只剩一个事件 | `awaytap` 涨了但菜单没动，多半是这类 | 按慢一点、按住再松；方向键长按可连发；navv42（在建）的 32 深环**真机未验** |
+| 14 | **取景/菜单里没有相机的电池、快门、对焦框** | 正常：整会话 `OSDOFF=1` 把相机 OSD 关了（§4.5） | 把 `OSDOFF=0` 改回来就出现 | 不用修；只想菜单里关 → 见 §4.5 的回退表 |
+| 15 | 菜单挂一会儿自己退回取景 | 旧卡的 `HOLD=` / `FRAMES=` 预算（自加的 60 s 上限是历史）；navv41 起 `HOLDMAX` 默认 30 min | 日志 `held_ms` / `exit=` | 改大 `HOLD`（navv41 受 `HOLDMAX` 约束）或升级 |
+| 16 | **卡插电脑提示“需要修复” / 相机插卡卡死（写卡符号常转、画面冻结）** | exFAT 文件系统损坏（Windows 报 `OperationalStatus: Full Repair Needed`） | Windows 侧检查；相机端卡死只能拔电池 | **机内格式化**（先备份照片）；**拔卡前一定“安全弹出”**；卡死时 关机 → 拔电池 → 拔卡 |
+| 17 | **选胶卷按 `SET` 了但画面不变** | 用的是 navv40 卡：该版 LUT 回归（`apbl=0`，KI-02） | 日志 `apbl=`；`cfg=30` 说明 CFG 被截断 | 换 navv36 卡；或等 navv41；或把 CFG 减到 <511 B |
 
 ---
 
@@ -290,6 +386,48 @@ probe=0
 判读：`awaystate=menu` + `suppressed=133` = 菜单真的占屏 133 次交换；`awaytap=1 awayfn2=214` = 抓到一次
 214 ms 的点按；`lutf=995 apbl=995 apfix=0` = LUT 一直走 dispatcher 路径；`rel=0` = 这一趟还没释放。
 
+### 12.1b 2026-12-12 20:35 青橙（navv36）真机日志（全文）
+
+工作区 `out/hwlog-2026-12-12-navv36-teal-jpeg.log`（不在 git 里，所以全文抄在这里）：
+
+```
+NOVA-GX9 NOVANAV-EDIT v1 gxld=0x00042A28 seal=0 refuse=- when=final verdict=HOOKED-THEN-RELEASED why=0x00000000 cfg=39 cfgfile=1 site=0x0480A442 slot=0x03E9F098 stub=48 cleaned=0 rel=0 sitew=0xB5704A40 wd=1 exit=hard released=1 restore=ok rsite=2 rbad=0 osd=0/0 lutrb=1404415865/1404415865
+site=0480A442:B5704A40/B5704A40
+site=0403F31E:FB37F7FF/FB37F7FF
+rec=0x07F98198 surf=0x0977A200 idx=1 idxflips=0 w=1280 h=720 stride=5120 front=0x09DB0800 back=0x09A2C800 mfb=0x09DB0800/0x09A2C800
+frames=4069 suppressed=1779 passed=2290 skip=0 eglw=1779 rerenders=2 intact=215/215 repairs=0 rep_bands=0 composed=1 panelw=864 waited=0 held_ms=319621 band0=0x7294CA0F
+ui=Looks rows=3 sel=2 tw=1130
+nav keyaddr=0x062191A8 keybad=0 keys=77 sel=2 fullsel=2 fullval=0 page=6 pages=9 fullpage=6 pagesw=8 pageblocked=0 scrolls=9 osdreq=1 osdoff=0 osdarm=0 osdst=0 osd0=0x00000000 osdsite=0x00000000 osdrel=0 mutereq=0 mute=0 mutest=0x00000000 muteq=0 mutel=0
+lutprobe=0 luthook=1 lutst=0 luton=0 lutsel=1 lutcard=1 lutw=10 lutf=18588 lutr=18574 apbl=18574 apfix=14 lutobs=0 lutrel=0 lutflags=0x52 lutmode=1404415865 lutunit=3821887476 lutsig=0xCD7A344C4D58334C lutshadow=0x0000000000000000 lutshadowok=1 lutnonce=0x2AD70DCD lutnstep=0 lutlr0=0x0403F322 lutnonceon=1 t_install_ms=3775 lutstr=0 lutstrp=0 lutstrsrc=0 lutstrset=5 lutcfgw=4 lutlive=1
+away=1 awaystate=off awaysw=8 apass=2290 asupp=1779 awayent=5 awayex=4 awaybad=0 awaylut=1 awaylutw=0 awaydot=1 awaydots=2286 awaykey=0x00000080 awaytap=8 awayseen=8 awayfn2=2036 awaypix=0x16 awaydb=0 awayboth=1 awaylog=0 awaykp=5 awaykptask=235 awaykpset=1 awayktcb=4 awayktlive=0 awayktask=0 awaywdpoll=0 awaywdfed=0 awaypoll=0 awayhit=0 awayedge=0 awayfed=0 awaykwn=0 osdskip=1 smpcfg=1 actlr=0x00006040 smpbit=1 smpsync=8 smplock=8 smplocal=0 keyreads=4021 redraws=25 navbands=120 mode=NAV val=0 edits=9 editbands=81 modebands=52 hintbands=12 toasts=11 m_up=0x00000008 m_down=0x00000010 m_set=0x00001000 m_back=0x00000480 m_afae=0x00000400 m_prev=0x00000040 m_next=0x00000020
+bands=10 h0=7294CA0F h1=EEC6ABA4 h2=E3343CB9 h3=0353DE5D h4=A11636B3 h5=6551E70A h6=FD9A3D4B h7=09BF2BC9 h8=A6EE0DBB h9=88DE760E
+probe=0
+```
+
+**判读与边界**：`apbl=18574`（不是安装行的 1）证明 LUT 引擎在整个会话里一直在写 section；
+但这是**释放瞬间的 final 摘要**——`lutstr=0 lutstrp=0 lutstrset=5` 说明整趟调过 5 次强度、释放时停在 0%。
+"取景看到青橙、照片也带青橙"来自**操作者 20:33 的目视**（三张照片在工作区
+`out/teal-jpeg-photos/`），不是从这一行字段推出来的。两条证据要一起看。
+
+### 12.1c 2026-12-12 22:40 navv40 胶卷选择器真机日志（全文）
+
+工作区 `out/hwlog-2026-12-12-navv40-film.log`：
+
+```
+NOVA-GX9 NOVANAV-EDIT v1 gxld=0x0004485C seal=0 refuse=- when=final verdict=HOOKED-THEN-RELEASED why=0x00000000 cfg=30 cfgfile=1 site=0x0480A442 slot=0x03E9F098 stub=48 cleaned=1 rel=0 sitew=0xB5704A40
+rec=0x07F98198 surf=0x0977A200 idx=1 idxflips=0 w=1280 h=720 stride=5120 front=0x09DB0800 back=0x09A2C800 mfb=0x09DB0800/0x09A2C800
+frames=85 suppressed=84 passed=1 skip=0 eglw=84 rerenders=0 intact=10/10 repairs=0 rep_bands=0 composed=1 panelw=864 waited=0 held_ms=15455 band0=0x855808E4
+ui=Film rows=12 sel=8 tw=938
+nav keyaddr=0x062191A8 keybad=0 keys=17 sel=8 fullsel=8 fullval=0 page=6 pages=9 fullpage=6 pagesw=5 pageblocked=0 scrolls=0 osdreq=0 osdoff=0 osdarm=0 osdst=0 osd0=0x00000000 osdsite=0x00000000 osdrel=0 mutereq=0 mute=0 mutest=0x00000000 muteq=0 mutel=0
+lutprobe=0 luthook=1 lutst=0 luton=0 lutsel=0 lutcard=1 lutw=0 lutf=926 lutr=0 apbl=0 apfix=0 lutobs=0 lutrel=0 lutflags=0x07 lutmode=7 lutstr=4 lutstrp=100 lutstrsrc=1 lutstrset=1 lutcfgw=0 lutlive=1 smpcfg=1 actlr=0x00006040 smpbit=1 smpsync=8 smplock=8 smplocal=0 keyreads=84 redraws=0 navbands=0 mode=NAV val=0 edits=0 editbands=0 modebands=0 hintbands=1 toasts=1 m_up=0x00000008 m_down=0x00000010 m_set=0x00001000 m_back=0x00000480 m_afae=0x00000400 m_prev=0x00000040 m_next=0x00000020
+bands=10 h0=855808E4 h1=7BFDA0A3 h2=1C8090AC h3=066B83C0 h4=863CCAD9 h5=68821B79 h6=B55EC058 h7=003B59F9 h8=2EA4824C h9=62AFEAB9
+probe=0
+```
+
+**判读**：`ui=Film rows=12 sel=8` = 12 格界面真在屏上（代码 `page=6`，即右上 `7/9`；选中第 8 格）；`apbl=0` = LUT 一次都没写；
+`cfg=30` = 只解析到 30 个键（616 B 的 CFG 被截在 511 B，`AWAY=1` 丢失）；`held_ms=15455` = 15.5 秒后
+被 `HOLD` 预算释放。这四项合起来就是 KI-02。
+
 ### 12.2 已归档的真机日志
 
 | 日志 | 日期 | 证明了什么 | 在哪 |
@@ -297,6 +435,8 @@ probe=0
 | `hwlog-2026-12-12-navv28-away-lut.log` | 12-12 | 取景 + JPEG 带 LUT（122 行，行首 `awaylut=1`） | 仓库 [`docs/hwlogs/`](hwlogs/) |
 | `hwlog-2026-12-11-navv18-coldboot.log` 等 4 份 | 12-11 | 菜单线 10 项（满屏 864 / 9 页 / 8 键位 / `0x0016` 真写…） | 仓库 [`docs/hwlogs/`](hwlogs/) |
 | `hwlog-2026-12-12-navv34-away-menu.log` | 12-12 | Fn2 进菜单 + 直通 LUT（全文见 §12.1） | 工作区 `out/`（**不在 git 里**，所以全文抄在上面） |
+| `hwlog-2026-12-12-navv36-teal-jpeg.log` | 12-12 | **青橙真 look** 取景 + JPEG（`apbl=18574`；全文见 §12.1b） | 工作区 `out/`（**不在 git 里**，全文见 §12.1b） |
+| `hwlog-2026-12-12-navv40-film.log` | 12-12 | 胶卷选择器界面成立 + LUT 回归（`ui=Film rows=12` / `apbl=0`；全文见 §12.1c） | 工作区 `out/`（**不在 git 里**，全文见 §12.1c） |
 
 ### 12.3 每条结论的出处
 
@@ -311,6 +451,14 @@ probe=0
 | 拔卡看门狗 2 s × 2 | 🧪 离线；真机未验 | 同上；`EXIT_WD_PROBE_MS=2000`、`EXIT_WD_FAILS=2` |
 | 硬退出 = BACK + AF/AE 2 s | 🧪 离线 | `EXIT_HARD_MS=2000`，navv22 / navv31 断言 |
 | Fn2 短按采样不稳 | ✅ 真机现象 + 🧪 机制 | [`reports/navv34-2026-12-12.md`](../reports/navv34-2026-12-12.md) §2.1 / §2.4 |
+| **按键单击丢的真因 = 单 latch 不是队列** | ✅ 真机日志 + 🧪 上游源码 | navv40 日志 `frames=85 held_ms=15455`（84 次交换/15.455 s）；上游 `repo/developer/src/fw.c` `QN 32` 环形队列、`pressed = raw & ~prev_raw` |
+| **青橙真 look 取景 + JPEG 双端成立** | ✅ 真机 2026-12-12 20:33 | 日志 `out/hwlog-2026-12-12-navv36-teal-jpeg.log`（`lutf=18588 apbl=18574`）；照片 `out/teal-jpeg-photos/`（不在 git）；卡表 sha256 `fd1daa9b…3937` |
+| **胶卷选择器 12 格界面在真机上画出来了** | ✅ 真机 2026-12-12 22:35 | `out/hwlog-2026-12-12-navv40-film.log`：`ui=Film rows=12 sel=8` |
+| **navv40 的 LUT 回归（`apbl=0`）** | ✅ 真机现象 + 🧪 根因（离线复现） | 同上日志 `apbl=0`；`reports/navv41-2026-12-12.md` §1.2（CFG 616 B 截在 511 B，`AWAY=1` 丢失） |
+| **整会话 OSD 关闭等价物（队友 GX9 真机）** | ✅ 真机（队友） | FuchaZ `OSDOFF=1` 日志 `osd0=0x10001C40` → 释放 `0x10001C41`；`reports/fuchaz-osd-2026-12-13.md` |
+| GX9 OSD 平面字段 `+0x1CC` / `+0x20C` | ✅（A，真机 dump 11 份 + 固件字节） | `reports/navv38-2026-12-12.md` §1.1、[`reports/osd-deep-2026-12-08.md`](../reports/osd-deep-2026-12-08.md) |
+| 上游"插卡后 4000 ms 静默" | 🧪 GX80 源码（B） | `repo/developer/src/fw.c:102` `CARD_SETTLE_MS 4000u`；GX9 侧只是推断 |
+| 上游"菜单没有 idle 计时器" | 🧪 GX80 源码（B） | `repo/developer/src/menu.c:785-817`；`fw.c:201` 心跳 150 次扫描 ≈1.5 s |
 | `LUTSTR=0` 等于没有 LUT | 🧪 离线（A） | `port/gx9/navv34/lut_str.c`：rung 0 = 0% 混合 = 恒等表 |
 | 菜单强度改完存 `NOVAUI.CFG`，卡上 `LUTSTR` 优先 | 🧪 离线 | `navanav.c`（`lut_cfg_stats` / `cfg.lutstr_set` 覆盖 `NOVAUI.CFG`） |
 | 一张卡 8 槽位 | 🧪 离线，真机未验 | navv32/navv33 报告与断言 |
@@ -319,10 +467,14 @@ probe=0
 
 ### 12.4 还没证的（别当成能用）
 
-- 12 条 film look 在真机上的**颜色**；RAW 不带 LUT（预期，未证）；
+- 12 条 film look 在真机上的**颜色准确性**（青橙只有"看得到"，没有色度判据）；RAW 不带 LUT（预期，未证）；
+- **12 格选择器的换表功能**：界面真机成立，但 navv40 那趟 LUT 没开（`apbl=0`）；navv41 的修复只有离线；
+- **整会话 OSD 全关**：我们自己的卡还没上机（只有队友 FuchaZ 的 GX9 记录与上游设计）；
+- **按键队列**（32 深环 + 0→1 + replay 8）：上游源码 + 我们 navv42（在建）的离线实现，真机未验；
 - 菜单里改强度、8 槽位切换、回放分流：**只有离线证据**；
 - `navv35` 的“第一次开机就生效”（每趟换签名）：**只有离线证据**；
-- 冷启动失败的**具体归因**（载荷没跑 / 走了 fixed-image / 门闸判已加载）——现象确认，机制未定案；
+- 冷启动失败的**具体归因**（没等够 4 s / 载荷没跑 / 走了 fixed-image / 门闸判已加载）——现象确认，
+  "4000 ms 静默"是 GX80 源码给的解释（B），GX9 未定案；
 - 拔卡看门狗、硬退出：离线断言有，真机没跑过；
 - “按住 2 秒退出”目前只有**一次**真机飞行，样本还不够。
 
@@ -330,8 +482,10 @@ probe=0
 
 # English · User manual: getting the real-time LUT working
 
-> **Applies to**: Panasonic Lumix DC-GX9 (firmware 1.5x) with the card payload **`navv34`** (the version
-> that ran on hardware on 2026-12-12).
+> **Applies to**: Panasonic Lumix DC-GX9 (firmware 1.5x) with the card payload **`navv34`** (the stable
+> version that ran on hardware on 2026-12-12). **Film picker** (12 cells, since navv39) is §5A;
+> **whole-session OSD off** (no camera icons in the live view) is §4.5. Both sections state their status:
+> one is “UI on hardware, function regressed”, the other is “decided, our own card not run yet”.
 > **Read first**: “⚠️ Known limitations (read this first)” in [`README.md`](../README.md) and the recovery
 > manual [`reports/recovery.md`](../reports/recovery.md). **Use it only on hardware you own, at your own
 > risk.**
@@ -354,6 +508,8 @@ back to stock.**
 | **Open the menu** | in pass-through, **tap Fn2 once** | the menu takes the screen, starting on `Interface` |
 | **Change strength** | menu → `Looks` page → `LUT strength` → `SET` → ↑/↓ → `SET` | the live view changes immediately |
 | **Change the look** | overwrite `NOVALUT.BIN` in the card root → insert again | the new look; log `lutcard=1` |
+| **Pick a film (12 cells)** | menu → `Film` page (title FILM, header `7/9`; `page=6` in code) → arrows → `SET` | the picture changes at once; `LUTSEL` remembers (§5A; navv40’s function regressed) |
+| **No camera icons in the live view** | normal: whole-session `OSDOFF=1` turns the camera OSD off (§4.5) | not a fault; battery/shutter/focus indicators are gone |
 | **Back to stock** | **hold Fn2 2 s** → power off → pull the battery ≥2 min → remove the card → boot without it | `Restored: OK`; afterwards it is a stock camera |
 | **The menu is stuck** | **hold BACK + AF/AE together for 2 s** (hard exit), or pull the battery | back to the live view; pull the battery ≥2 min if needed |
 | **The camera keeps rebooting with a click** | **cut power now: battery first, then the card** | see §11; both have to come out |
@@ -366,10 +522,11 @@ Card root (8.3 names, **no subdirectories**):
 
 | File | Size | Required | Role |
 |---|---:|:--:|---|
-| `GX9LDR.BIN` | 270,824 B | ✅ | the navv34 sealed payload; sha256 starts with `ac918b7d` |
-| `NOVAHOLD.CFG` | ≤511 B | ✅ | switches (below); anything longer is truncated |
+| `GX9LDR.BIN` | 270,824 B (navv34) | ✅ | the navv34 sealed payload; other versions differ (navv40 = 280,708 B, navv41 = 280,532 B) — use the release report |
+| `NOVAHOLD.CFG` | ≤511 B (navv40 and earlier) | ✅ | switches (below); **navv41 reads 2048 B** and prints `cfgtrunc=1`. Older builds **silently drop the tail keys** past 511 B (that is the navv40 LUT regression, §5A.4) |
 | `NOVALUT.BIN` | 2,948 B | ✅* | the look you want; 32 B header + 729 nodes × 4 B |
-| `NOVALANG.BIN` | 75,008 B | optional | Chinese language pack (the menu row names still fall back to English) |
+| `NOVALU0..11.BIN` | 2,948 B each | optional | the twelve tables used by the picker (§5A); `NOVALUT.BIN` is the boot default |
+| `NOVALANG.BIN` | 75,008 B (navv34) / 80,736 B (navv39–41) / 95,744 B (145-entry pack) | optional | Chinese language pack; the three packs were never merged, so some rows are mixed Chinese/English (README “Known limitations”) |
 
 \* a `LUTHOOK=0` control card needs no `NOVALUT.BIN`.
 
@@ -459,6 +616,43 @@ refreshing (that is what “taking the screen” means).
 **If it will not open**: a short tap can fall between two samples and be lost entirely (§10 item 6).
 **Tap again**; if several tries fail, hold 2 s to exit and start over, or use the hard exit.
 
+### 4.5 Why are the camera icons gone? (system OSD fully off)
+
+**If your card is “whole-session `OSDOFF=1`”** (the decision of 2026-12-13): the camera’s own focus frame,
+level gauge, histogram, grid, battery / shutter / focus indicators are all gone. **We turned them off on
+purpose** — the camera is not broken and the live view is not broken. Older cards (navv34 / navv36 /
+navv40 / navv41 default) still ship `OSDOFF=0` and still show them.
+
+**Why**:
+
+- The camera OSD is a **separate scan-out plane composited above our UI plane** (fields A; stacking
+  order B+, based on the grid still showing on a frozen frame). On GX9: the display
+  shadow block `0x05EE5DE4 + idx*0x400` has two control words, `+0x1CC` / `+0x20C`, with **`bit0` =
+  plane enable**; the leaf `0x04066622` writes `v[8]` into `+0x1CC` and `v[9]` into `+0x20C`.
+  `v[7]` is the **UI plane (our own frame)** — **touch it and the screen goes black**.
+- Closing it only while the menu is up (navv38’s `OSDMENU=1`) can still leave the focus frame on the
+  **first frame** (we compose, then hide). Upstream NOVA keeps the camera overlay planes off for the whole
+  time it owns the screen (GX80 uses `v[4..6]`); teammate FuchaZ uses **whole-session `OSDOFF=1`** on GX9.
+  His GX9 hardware log: `osd0=0x10001C40` (bit0=0) while armed, `0x10001C41` (bit0=1) after release.
+- We used to **skip** this under `AWAY=1` + `OSDOFF=1` (`osdskip=1`, since navv28) — those cards never
+  installed the filter at all. We are switching back to whole-session now.
+
+**Cost (the operator agreed)**: no camera **battery / shutter speed / focus frame** in the live view.
+Use the camera’s own playback/menu screen to read them (the release path restores visibility).
+
+**How to revert** (edit `NOVAHOLD.CFG` on the card, then re-insert):
+
+| Want | Config | Note |
+|---|---|---|
+| off for the whole session (recommended, matches upstream) | `OSDOFF=1` | camera OSD never shown |
+| only inside the menu | `OSDOFF=0` + `OSDMENU=1` | navv38 menu-scoped path; first frame may still show it |
+| never off | `OSDOFF=0` + `OSDMENU=0` | same picture as the navv39 baseline |
+
+> **Do not write `0x05EE5DE4+0x1CC` directly** — the camera’s own builder rebuilds the record and will
+> overwrite it. We go through the visibility applier `0x0407F9AA` + the firmware’s own replay, and never
+> touch `v[7]`. Status: decided 2026-12-13; **our own whole-session card has not been on hardware**
+> (FuchaZ’s GX9 record is the supporting evidence).
+
 ---
 
 ## 5. Changing the look
@@ -483,6 +677,51 @@ would skip the upload).
 - The slot number is not persisted: a reboot returns to the CFG’s `LUTSLOT`.
 - **🧪 Offline evidence only** (navv32/navv33 assertions); never run on hardware. Verify in small steps
   first.
+
+> The 8 slots of §5.2 (navv32/33) and the 12-cell picker of §5A (since navv39) are **two different
+> paths**: the picker reads `NOVALU0..11.BIN`, the slots read `NOVALUT.BIN` + `NOVALU0..6.BIN`.
+
+---
+
+## 5A. How to use the film picker (since navv39)
+
+The `Looks` page becomes **4×3 = 12 film canisters**; the top of each cell is that look’s baked colour
+chart (4 probe colours + an 11-step grey wedge), the name is below. **Pick by eye, no card swap.**
+
+| Action | Key | Result |
+|---|---|---|
+| move the selection | ← / → (one cell), ↑ / ↓ (four cells) | amber frame moves; no wrap at the edges |
+| apply this look | `SET` | writes `NOVALU<n>.BIN` into the LUT section at once (picture changes), **stays in the menu** |
+| back to the live view | `Fn2` | returns; the selected look stays |
+| exit | hold Fn2 ~2 s | `Restored: OK` (§8) |
+
+> **This table is navv41’s offline contract.** On hardware only navv40’s **UI** has been verified (the
+> 12 cells draw, the arrows move). `SET` switching and remembering `LUTSEL` are **not hardware-proven
+> yet** (navv40’s LUT was off, §5A.4).
+
+- Twelve cells = `NOVALU0.BIN` … `NOVALU11.BIN`; **`NOVALUT.BIN` is the boot default**.
+- Names come from `NOVALU.TXT` (one per line); without it, the names baked into the payload are used.
+- The colour charts are **pre-computed offline from the real 9³ tables and baked into the payload**;
+  there is no image decode or interpolation at runtime, and `NOVASW.BIN` is not read.
+
+**Remembering the choice**: a successful `SET` writes `LUTSEL=n` (and `LUTSTR=4`) into `NOVAUI.CFG`;
+the next boot arms with `LUTSEL` and applies `NOVALU<n>.BIN`. Missing / out-of-range `LUTSEL` falls back
+to `NOVALUT.BIN`. (This is navv39/navv41 **offline** evidence; not hardware-verified.)
+
+**Fallbacks**: if the selected `NOVALU<n>.BIN` is missing / short / bad CRC / out of range, **neither the
+section nor `NOVAUI.CFG` changes**; the hint row says “no film table / not applied”. At boot, a missing
+`LUTSEL` target falls back to `NOVALUT.BIN`; with no `NOVALUT.BIN` at all it falls back to the identity
+table (no LUT). Without `NOVAUI.CFG` the grid still draws and `SET` creates the file.
+
+**Status (read this first)**:
+
+- **The UI is real on hardware**: 2026-12-12 22:35, navv40, log `ui=Film rows=12 sel=8`.
+- **But navv40’s LUT was off**: same line, `apbl=0` (`lutf=926`), the picture could not change. Root
+  cause: the card’s `NOVAHOLD.CFG` is **616 B**, past the old **511 B** read buffer, so `AWAY=1` was
+  truncated away. navv41 fixes it offline (2048 B buffer / `cfgtrunc=1` / arm gate `AWAY|LUTARM` /
+  three-tier fallback), **not on hardware**.
+- **In one line: the UI exists, the function is a regression awaiting the fix.** Until navv41 passes on
+  hardware, change looks with §5.1 (replace `NOVALUT.BIN`).
 
 ---
 
@@ -647,6 +886,8 @@ dispatcher path; `rel=0` = this session had not released yet.
 | `hwlog-2026-12-12-navv28-away-lut.log` | 12-12 | live view + JPEG carry the LUT (`awaylut=1`) | repo [`docs/hwlogs/`](hwlogs/) |
 | `hwlog-2026-12-11-navv18-coldboot.log` and 3 more | 12-11 | the menu line’s 10 items (full 864 width / 9 pages / 8 keys / a real `0x0016` write…) | repo [`docs/hwlogs/`](hwlogs/) |
 | `hwlog-2026-12-12-navv34-away-menu.log` | 12-12 | Fn2 opens the menu + pass-through LUT (full text in §12.1) | workspace `out/` (**not in git**, hence the copy above) |
+| `hwlog-2026-12-12-navv36-teal-jpeg.log` | 12-12 | **teal-orange real look** in the live view + JPEG (`apbl=18574`; full text in §12.1b) | workspace `out/` (**not in git**, copy in §12.1b) |
+| `hwlog-2026-12-12-navv40-film.log` | 12-12 | film-picker UI works + LUT regression (`ui=Film rows=12` / `apbl=0`; full text in §12.1c) | workspace `out/` (**not in git**, copy in §12.1c) |
 
 ### 12.3 Where every claim comes from
 
@@ -661,6 +902,14 @@ dispatcher path; `rel=0` = this session had not released yet.
 | Card-gone watchdog: 2 s × 2 | 🧪 offline; not on hardware | same; `EXIT_WD_PROBE_MS=2000`, `EXIT_WD_FAILS=2` |
 | Hard exit = BACK + AF/AE for 2 s | 🧪 offline | `EXIT_HARD_MS=2000`, navv22 / navv31 assertions |
 | Fn2 short-press sampling is unreliable | ✅ hardware symptom + 🧪 mechanism | [`reports/navv34-2026-12-12.md`](../reports/navv34-2026-12-12.md) §2.1 / §2.4 |
+| **A lost single tap = one latch, not a queue** | ✅ hardware log + 🧪 upstream source | navv40 log `frames=85 held_ms=15455` (84 exchanges / 15.455 s); upstream `repo/developer/src/fw.c` `QN 32` ring, `pressed = raw & ~prev_raw` |
+| **Teal-orange real look in the live view + JPEG** | ✅ hardware, 2026-12-12 20:33 | `out/hwlog-2026-12-12-navv36-teal-jpeg.log` (`lutf=18588 apbl=18574`); photos in `out/teal-jpeg-photos/` (not in git); table sha256 `fd1daa9b…3937` |
+| **Film-picker 12-cell UI drew on hardware** | ✅ hardware, 2026-12-12 22:35 | `out/hwlog-2026-12-12-navv40-film.log`: `ui=Film rows=12 sel=8` |
+| **navv40 LUT regression (`apbl=0`)** | ✅ hardware symptom + 🧪 root cause (offline) | same log `apbl=0`; `reports/navv41-2026-12-12.md` §1.2 (CFG 616 B cut at 511 B, `AWAY=1` lost) |
+| **Whole-session OSD-off equivalent (teammate’s GX9)** | ✅ hardware (teammate) | FuchaZ `OSDOFF=1` log `osd0=0x10001C40` → release `0x10001C41`; `reports/fuchaz-osd-2026-12-13.md` |
+| GX9 OSD plane fields `+0x1CC` / `+0x20C` | ✅ (A: 11 hardware dumps + firmware bytes) | `reports/navv38-2026-12-12.md` §1.1, [`reports/osd-deep-2026-12-08.md`](../reports/osd-deep-2026-12-08.md) |
+| Upstream “4000 ms of silence after insertion” | 🧪 GX80 source (B) | `repo/developer/src/fw.c:102` `CARD_SETTLE_MS 4000u`; the GX9 side is an inference |
+| Upstream “the menu has no idle timer” | 🧪 GX80 source (B) | `repo/developer/src/menu.c:785-817`; `fw.c:201` heartbeat 150 scans ≈1.5 s |
 | `LUTSTR=0` means no LUT | 🧪 offline (A) | `port/gx9/navv34/lut_str.c`: rung 0 = a 0% blend = the identity table |
 | Menu strength is saved to `NOVAUI.CFG`, the card’s `LUTSTR` wins | 🧪 offline | `navanav.c` (`lut_cfg_stats` / `cfg.lutstr_set` overriding `NOVAUI.CFG`) |
 | 8 slots on one card | 🧪 offline, never on hardware | navv32/navv33 reports and assertions |
@@ -669,10 +918,18 @@ dispatcher path; `rel=0` = this session had not released yet.
 
 ### 12.4 Not proven yet (do not treat as usable)
 
-- The **colours** of the 12 film looks on hardware; RAW carrying no LUT (expected, unproven).
+- The **colour accuracy** of the 12 film looks on hardware (teal-orange is only “visible”, with no
+  colorimetric criterion); RAW carrying no LUT (expected, unproven).
+- **The 12-cell picker’s switching function**: the UI is hardware-proven, but navv40’s LUT was off
+  (`apbl=0`); navv41’s fix is offline only.
+- **Whole-session OSD off**: our own card has not run it (only teammate FuchaZ’s GX9 record and the
+  upstream design).
+- **The key queue** (32-deep ring + 0→1 + replay 8): upstream source + our navv42 (in progress) offline
+  implementation; not on hardware.
 - Changing strength in the menu, the 8-slot switch, the playback split: **offline evidence only**.
 - navv35’s “first boot just works” (a fresh signature per boot): **offline evidence only**.
-- The **cause** of the cold-start failure (payload never ran / fixed-image path / gate thought it was
-  loaded) — the symptom is confirmed, the mechanism is not settled.
+- The **cause** of the cold-start failure (did not wait 4 s / payload never ran / fixed-image path / gate
+  thought it was loaded) — the symptom is confirmed; “4000 ms of silence” is the GX80 source’s
+  explanation (B), not settled on GX9.
 - The card-gone watchdog and the hard exit: offline assertions exist, never run on hardware.
 - “Hold 2 s to exit” has exactly **one** hardware flight so far; not enough samples.

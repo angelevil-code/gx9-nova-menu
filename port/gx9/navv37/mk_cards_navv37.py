@@ -41,12 +41,12 @@ BIN = OUT / "GX9LDR_NAVV37.BIN"
 PACK = OUT / "NOVALANG_NAVV37.BIN"
 PACK_LEN = 75008
 PACK_SHA = "7a5365ddbfe3e0af16aaef0f54019302056936efe5754f8178d4f1df9c51fc1f"
-LUTSRC = ROOT / "out" / "lut-jpeg-test" / "NOVALUT.BIN"
+LUTSRC = ROOT / "out" / "luts" / "teal-orange" / "NOVALUT.BIN"
 LUT_LEN = 2948
-LUT_SHA = "6cbcb8adf831fc1e98487cf766de462169bf1311022e4171da099f599d189408"
+LUT_SHA = "fd1daa9b40fad5f4f25ddbc1180ea087670f1467b62d369b3e493529c2673937"
 TRAILER = 40
 
-CFG = """# navv37 AWAY card (unspelled keys keep the payload default)
+CFG = """# navv37 teal-orange
 HOOK=1
 PROBE=0
 FRAMES=6000
@@ -86,104 +86,99 @@ AWAYBOTH=1
 AWAYLOG=1
 AWAYDOT=1
 KEYPOLL=5
+LUTPRE=1
 """
 
 SIX_KEYS = ("KEY_UP=0x08", "KEY_PREV=0x40", "KEY_DOWN=0x10", "KEY_NEXT=0x20",
             "KEY_SET=0x1000", "KEY_BACK=0x480")
 
 CARDS = [
-    dict(name="GX9卡-navv37-反相", profile="lut", luthook=1,
-         line="AWAY=1 LUTHOOK=1 LUTSTR=4 KEYPOLL=5 AWAYDOT=1 REAL=0 AWAYBOTH=1 AWAYLOG=1（NOVALUT.BIN = 反相表）",
-         what="看到的就是 LUT：取景画面应当整幅反相（白纸变黑、黑字变白），菜单不占屏；"
+    dict(name="GX9卡-navv37-青橙", profile="lut", luthook=1,
+         line="AWAY=1 LUTHOOK=1 LUTSTR=4 KEYPOLL=5 AWAYDOT=1 LUTPRE=1 REAL=0 AWAYBOTH=1 AWAYLOG=1"
+              "（NOVALUT.BIN = teal-orange）",
+         what="看到的就是 LUT：取景画面应当明显偏青橙（阴影偏青、肤色/高光偏橙），菜单不占屏；"
               "Fn2 点一下进菜单、再点一下回取景、按住 2 秒退出"),
-    dict(name="GX9卡-navv37-反相-无LUT", profile="lutoff", luthook=0,
-         line="AWAY=1 LUTHOOK=0（对照卡：同样的直通路径，不装 LUT 引擎）",
-         what="取景画面应当完全正常（不反相），这是“画面变了”到底是不是 LUT 造成的唯一对照"),
 ]
 
-CARD_TAIL = """════ navv37：LUT 直通（AWAY）—— 这次 LUT 是在取景画面里看见的 ════
+CARD_TAIL = """════ navv37：LUT 直通（AWAY）+ 两个真机缺陷的修法 ════
   本卡：{what}
   CFG：{line}
 
 【AWAY 是什么】
-  以前每一版载荷都会“抢屏”：把相机要显示的那一帧按住不换，改成画我们的菜单。
-  于是固件自己画的那一帧根本不上屏 —— LUT 明明写进了显示链的 section，用户却在取景画面里
-  永远看不到它（reports/lut-jpeg-test-2026-12-12.md §0 第 1 条）。
-  AWAY=1 就是反过来：钩子照样装着（Fn2 要用它，LUT 的两个 apply 站点也要它），
-  但每一帧都放行 —— 相机自己的取景画面正常上屏，固件按 section 里的表算出来的 LUT 就在画面上。
-  我们一个像素都不画、一帧都不冻、索引也不改写。
+  以前每一版载荷都会“抢屏”：把相机要显示的那一帧按住不换，改成画我们的菜单，于是固件按
+  section 里的表算出来的 LUT 永远不会出现在取景画面里。AWAY=1 反过来：钩子照样装着（Fn2 要用
+  它，LUT 的两个 apply 站点也要它），但每一帧都放行 —— 相机自己的取景画面正常上屏，LUT 就在
+  画面上。我们一个像素都不画、一帧都不冻、索引也不改写。
 
-【插卡后应该看到什么】（这是验收判据）
-  1) 开机后取景画面 = 相机自己的实时取景（不是我们的菜单，也不是冻结的一帧）。
-     屏幕上不该出现我们的界面；画面应当会随镜头移动而实时变化。
-  2) 本卡的 NOVALUT.BIN 是“反相表”（Y' = 63 - Y，颜色不动）：
-     · 直通卡（GX9卡-navv37-反相）：取景应当是【整幅负片】—— 白纸变黑、黑字变白；
-     · 无 LUT 对照卡（GX9卡-navv37-反相-无LUT）：取景应当【完全正常】。
-     两张卡必须是“明显不同”的两种画面。若两张一样正常 → LUT 没有作用到取景链（见第 5 节）。
-  3) 相机自己的 OSD（对焦框/参数/网格）应当照常显示 —— 本卡虽然写了 OSDOFF=1，
-     但 AWAY 下我们故意不碰 OSD 平面（日志 osdskip=1），这一条同时也在回答
-     “LUT 会不会依赖关掉 OSD 才生效”。
-  4) **Fn2 点一下（按下即生效，不用等松开）= 切到我们的菜单**（这时才抢屏）；
-     **再点一下 = 回到取景**（菜单里 LUT 照常生效，退出菜单 LUT 继续）。
-  5) 菜单里第 6 页（Looks）可以改 LUT 强度：改完确认，回到取景立刻能看到变化。
+【插卡后应该看到什么】（验收判据）
+  1) 开机后取景 = 相机自己的实时取景（不是菜单、不是冻结帧），画面随镜头实时变化。
+  2) 本卡 NOVALUT.BIN 是 teal-orange 表：取景应当【明显偏青橙】（阴影偏青、肤色与高光偏橙）。
+     和出厂画面并排看差异很大；这就是“LUT 真的作用到取景链”的唯一判据。
+  3) 相机自己的 OSD（对焦框/参数）照常显示（AWAY 下我们故意不碰 OSD 平面，日志 osdskip=1）。
+  4) **Fn2 点一下 = 进菜单**（按下即生效），**再点一下 = 回取景**，**按住约 2 秒 = 退出并还原**。
+  5) 菜单第 6 页（Looks）可以改 LUT 强度，确认后回到取景立刻能看到变化。
+
+【本版修的两个真机缺陷（请按这两条验收）】
+  A 5 ms 采样任务真的跑起来了（上一版 acre_tsk 返回 235/TCB 校验通过，但任务一次都没被调度）
+    · 上一版的根因：任务优先级 200/210 被内核“接受”却排不进调度；而且两个任务都是先睡再干活，
+      所以一旦只被调度一次，日志里连一条证据都没有。
+    · 本版：采样任务优先级 120、看门狗 125（上游 GX9 卡加载器里**真机在跑**的后台任务就是 120），
+      并且**先采样再睡**。日志新增：
+          awaykpri=120 wdpri=125 wdrc=<acre_tsk 原始返回值> wdtcb=<0..4> wdruns=<看门狗 tick 数>
+      **判据**：飞行十几秒后 awayktask / awaywdpoll 必须 > 0；wdruns 必须一直在涨。
+      若 awayktask=0 而 wdruns>0 → 任务被调度过但卡在 dly_tsk；若 wdruns=0 → 看门狗任务根本没跑。
+  B 首启不生效、二次启动才生效（今晚第 3 次）
+    · 旧版每次开机都把 a:\\NOVAHOLD.LOG 整文件截断重写，**失败那一趟的日志被下一趟覆盖**，
+      所以永远看不到失败现场。
+    · 本版：AWAY 卡按启动序号轮转写 4 个槽位 —— a:\\NOVAHOLD.LOG / NOVAHOL1.LOG /
+      NOVAHOL2.LOG / NOVAHOL3.LOG，序号存在 a:\\NOVABOOT.DAT；每行开头是
+      `boot#N t_entry=<ms>`，所以 3 趟开机就留 3 份可区分的日志，失败那趟不会再被冲掉。
+    · 每趟在读完 CFG 后**立刻**写一行 `when=boot` 的最早信标（早于门禁、SETTLE、install）：
+      只要卡上出现这一行，就说明载荷“跑了”；一行都没有才是“根本没跑”。
+    · 另外把两处首启竞态做了**有界重试**（只在失败时重试，成功路径一次都不多读）：
+      a:\\NOVAHOLD.CFG（cfgretry=）与 a:\\NOVALUT.BIN（lutretry=）。
+    · LUTPRE=1：在 SETTLE 之前先把校验过的表写进 section 一次（lutpre=1），install 时照常再写；
+      若引擎钩子最终没装上，会把 section 回滚到关闭态（lutpre=3），不留半套状态。
 
 【怎么操作】
   · 插卡 -> 开机（约 3 秒 settle）-> 看取景画面。
-  · **点一下 Fn2**：进菜单（按下就切；navv37 起，直通里按键由 5 ms 的采样任务抓，
-    **不再依赖“恰好被某一帧看到”**——上一版就是在这里漏掉的）。菜单里可以照常用上下/确认；
-    **再点一下 Fn2** 回到取景。
-  · **按住 Fn2 约 2 秒**：退出载荷，屏幕显示 Restored: OK，然后回到相机标准状态。
-  · 也可以直接拔卡：看门狗会在两秒左右把一切还原。
+  · **点一下 Fn2** 进菜单（5 ms 采样任务抓按下沿，不依赖“恰好被某一帧看到”）；
+    **再点一下 Fn2** 回取景；**按住 Fn2 约 2 秒**退出并显示 Restored: OK。
+  · 也可以直接拔卡：看门狗两秒左右把一切还原。
   · 完全清空 RAM：拔电池 >= 2 分钟（GX9 关机并不清 RAM）。
 
-【日志怎么看】（卡根目录 a:\\NOVAHOLD.LOG）
-  装好（when=install）之后应当有：
+【日志怎么看】
+  · 先找**最新的一趟**：看 boot#N 最大的那个文件（NOVAHLD0..3 里 N 最大、或 mtime 最新）。
+  · 装好（when=install）之后应当有：
+      boot#N t_entry=<ms> ... when=install verdict=HOOKED
       away=1 awaystate=pass awaylut=1 awaykey=0x00000080 osdskip=1
-      luthook=1 lutst=1 lutcard=1 lutstr=4 lutf=<会增长> apbl=<会增长>
-      awaytap=0 awayseen=0 awaypix=0x00 awaydb=0 awayboth=1 awaylog=1
-      awaykp=5 awaykptask=1 awaypoll=<会增长> awayhit=<按一下会增长> awayedge=<按下沿数>
-      awayfed=<被钩子用掉的按下沿数> awaykwn=1 awaykw=0x00000480
-  · lutf/apbl 是固件每调用一次 LUT apply 就 +1 的计数；只要它在长，
-    就证明我们的钩子在“不抢屏”的前提下仍然被固件调用（这是本卡最关键的一行）。
-  · 直通期间每隔 200 次交换，载荷会自己把摘要重写一次（when=final）——
-    navv28 在直通里一行都不写，所以“按了没反应”和“钩子没跑”在卡上分不出来。
-  · **keys=**：navv37 起，直通里按下 Fn2 也会让 keys= 增长（上一版 AWAY 路径从不加这个计数，
-    所以卡上永远 keys=0 —— 那不代表没收到键，只代表没人统计）。**这是本卡最该看的一行。**
-  · **awaykp / awaykptask / awaypoll / awayhit / awayedge / awayfed / awaykw** 是 navv37 新增的
-    证据，专门回答“Fn2 到底有没有被看见、看见的是什么字”：
-        awaykp    = KEYPOLL 的值（5 = 每 5 ms 采一次键字；0 = 关掉采样，退回上一版行为）
-        awaykptask= 1 表示内核真的把采样任务建起来了（0 = 没建成，改由看门狗 250 ms 采）
-        awaypoll  = 采样次数（飞行期间应当一直在长）
-        awayhit   = 其中“按键位真的置起来”的次数（0 = 那个键字里根本没有 Fn2 这一位）
-        awayedge  = 按下沿的个数（按一下 +1，按住不重复）
-        awayfed   = 被交换钩子用掉的按下沿个数
-        awaykw    = 采样任务真正读到的非零键字（最多 4 个）—— 若 awayhit=0，看这里就知道
-                    Fn2 按下去时键字到底是什么值，下一版用 AWAYKEY= 直接指定
-  · **awaytap / awayseen / awayfn2 / awaypix** 是 navv31 起就有的四个数：
-        seen=按下沿被看见的次数（含安装时就按住的，那种不算事件）
-        tap =真正变成“切菜单”的次数
-        fn2 =上一次按住的毫秒数（<2000 = 点按，>=2000 = 长按退出）
-        pix =切换那一帧，安装期像素体检对它给出的判决（0x00 = 会通过；
-              非 0 = navv28 会因此拒绝画菜单、把这次点按吞掉，navv37 只记录、照样画）
-  · 每次状态变化，看门狗任务还会把一行写进卡根目录的 **a:\\NAVAWAY.LOG**（AWAYLOG=1 时），
-    例如 `NAVV37 away=1 state=menu tap=1 seen=1 ent=1 ex=0 bad=0 fn2ms=0 pix=0x00 keyreads=1 poll=1 hit=1 ...`。
-    拔卡前最后一件事是什么，这个文件一定记得住。
-  · awaystate=menu 表示现在菜单占着屏（点过 Fn2）；回到取景会变回 pass；退出后是 off。
+      luthook=1 lutst=1 lutcard=1 lutstr=4 lutpre=1 lutf=<会增长> apbl=<会增长>
+      awaykp=5 awaykptask=<acre_tsk 原始返回> awaykpset=1 awayktcb=4
+      awayktask=<会增长> awaywdpoll=<会增长> wdruns=<会增长> awaykpri=120 wdpri=125
+      wdrc=<同 awaykptask> wdtcb=4
+      awaytap / awayseen / awayfpix / awaykw 等见下
+  · **lutf/apbl** 是固件每次调用 LUT apply 就 +1 的计数。只要它在长，就证明钩子在“不抢屏”
+    的前提下仍被固件调用（本卡最关键的一行）。
+  · **awayktask / awaywdpoll / wdruns**（本版新增）：见上面验收判据 A。
+  · **awaytap / awayseen / awayfn2 / awaypix**：seen=按下沿被看见的次数，tap=真正切成菜单的次数，
+    fn2=上次按住的毫秒数，pix=像素体检的判决（只记录、不执行）。
+  · **awaykw** 记录采样任务真正读到的非零键字（最多 4 个）：awayhit=0 时看这里就知道
+    Fn2 按下去时键字是什么，下一版可用 AWAYKEY= 直接指定。
+  · 每次状态变化，看门狗还会写一行 a:\\NAVAWAY.LOG（AWAYLOG=1），记最后一次状态变化。
   · 退出后：exit=hard（或 menu/card）、released=1、restore=ok、两个 LUT 站点字回到原值。
 
 【不要做的事】
   · 不要用 v1.51 以外的固件（载荷有身份门禁，会直接拒绝，不会写任何东西）。
-  · 不要同时拷两张卡的文件到同一张卡：一张卡只放一套。
+  · 不要在一张卡上混两套文件。
   · 一张卡只改一个变量（实验纪律）。
 
 【文件清单】
   GX9LDR.BIN   {bin_len} B  载荷本体（sealed GXLD，{raw_len} + {trailer} trailer）
   NOVAHOLD.CFG {cfg_len} B  开关文件（上面那些键）
-  NOVALUT.BIN  {lut_len} B  3D LUT 表（本卡是反相表）
+  NOVALUT.BIN  {lut_len} B  3D LUT 表（本卡是 teal-orange）
   NOVALANG.BIN {pack_len} B 语言包（navv19 的，逐字节相同）
   怎么做.txt    本文件
 """
-
 
 def sha(p) -> str:
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
@@ -219,6 +214,20 @@ def verify_cards(blob: bytes, lutbin: bytes, cases) -> int:
                            tok("awaykp") == "5" and tok("awaykpset") == "1"))
             checks.append(("navv37: the TCB check found the kernel's own record (awayktcb=4)",
                            tok("awayktcb") == "4"))
+            # navv37 (defect 1): the task is created in a range the scheduler really runs, and the
+            # WATCHDOG's own creation record is logged next to the sampler's.
+            checks.append(("navv37: the sampler's priority is 120 and the watchdog's 125",
+                           tok("awaykpri") == "120" and tok("wdpri") == "125"))
+            checks.append(("navv37: the watchdog's raw return / TCB verdict / tick count are logged",
+                           tok("wdrc") == tok("awaykptask") and tok("wdtcb") == "4"
+                           and tok("wdruns") == "0"))
+            # navv37 (defect 2): the boot number leads the line and the counter file exists.
+            checks.append(("navv37: the log line leads with boot#1 t_entry=",
+                           log.startswith("boot#1 t_entry=")))
+            checks.append(("navv37: a:\\\\NOVABOOT.DAT was created (the boot counter)",
+                           b"a:\\NOVABOOT.DAT" in m.files))
+            checks.append(("navv37: LUTPRE=1 armed the section before settle (lutpre=1)",
+                           tok("lutpre") == "1"))
             checks.append(("the detector starts idle (awaytap=0 awayseen=0 keys=0)",
                            tok("awaytap") == "0" and tok("awayseen") == "0"
                            and tok("keys") == "0"))

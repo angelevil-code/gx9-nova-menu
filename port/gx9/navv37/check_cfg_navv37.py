@@ -68,6 +68,7 @@ KNOWN = {
     # navv37: the fast key sampler's period in ms (0 = the sampler is not created: navv31's
     # once-per-exchange poll only).  The payload clamps it to AWAY_KP_MAX_MS = 50.
     "KEYPOLL": (0, 50),
+    "LUTPRE": (0, 1),
 }
 
 # a key a card may leave unspelled: the payload's own default decides, and it must be the value the

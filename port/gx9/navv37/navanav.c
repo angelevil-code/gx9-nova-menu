@@ -808,8 +808,8 @@ typedef struct {
      * ("log wdruns=") and never printed. */
     u32 wd_rc, wd_tcb;
     /* navv37 (defect 2): LUTPRE outcome -- 0 = not asked/not done, 1 = the early section write
-     * succeeded, 2 = it succeeded and the read-back matched, 3 = it was rolled back because the
-     * engine hook did not install. */
+     * succeeded, 2 = the early write failed (no section byte changed), 3 = it was rolled back
+     * because the engine hook did not install (the section is back in its standard off state). */
     u32 lutpre;
 } hstate;
 
@@ -2403,8 +2403,12 @@ static void nova_wd_start(void)
     id = acre_tsk(&wd_ct);
     st.wd_rc = (u32)id;                  /* navv37: the RAW signed return (log wdrc=)            */
     st.wdtask = (id > 0) ? (u32)id : 0u;
-    st.wd_tcb = task_tcb_state(st.wdtask, (u32)(void (*)(u32))nova_wd_task,
-                               cfg.away ? EXIT_WD_PRIO : 200u);
+    /* navv37: the watchdog's TCB verdict is an AWAY-flight field (it is printed in the away=
+     * block).  Computing it on an AWAY=0 flight would read the kernel's task table -- memory an
+     * older-machine test harness does not map, and a read navv36 never made.  Gated, exactly like
+     * the loop order and the priority. */
+    if (cfg.away) st.wd_tcb = task_tcb_state(st.wdtask, (u32)(void (*)(u32))nova_wd_task,
+                                             EXIT_WD_PRIO);
     st.wdreq = cfg.exitwatch_set;
 }
 
@@ -3298,6 +3302,10 @@ static void log_emit(u32 mode)
     if (st.late) sb_s(&s, " late=1");
     sb_s(&s, " cfg="); sb_d(&s, cfg.keys);
     sb_s(&s, " cfgfile="); sb_d(&s, cfg.file);
+    /* navv37 (defect 2): printed ONLY when the first card read failed, so a card that reads its
+     * config on the first attempt prints exactly navv36's line (every equivalence scenario does
+     * that) while a first-boot race is visible even on a card that fell back to the defaults. */
+    if (cfg.cfgretry) { sb_s(&s, " cfgretry="); sb_d(&s, cfg.cfgretry); }
     sb_s(&s, " site=0x"); sb_x8(&s, FUNNEL);
     sb_s(&s, " slot=0x"); sb_x8(&s, STUB_SLOT);
     sb_s(&s, " stub="); sb_d(&s, st.stub_len);
@@ -3565,7 +3573,6 @@ static void log_emit(u32 mode)
         sb_s(&s, " wdrc="); sb_i(&s, (int)st.wd_rc);
         sb_s(&s, " wdtcb="); sb_d(&s, st.wd_tcb);
         sb_s(&s, " wdruns="); sb_d(&s, st.wdruns);
-        sb_s(&s, " cfgretry="); sb_d(&s, cfg.cfgretry);
         sb_s(&s, " lutretry="); sb_d(&s, cfg.lutretry);
         sb_s(&s, " lutpre="); sb_d(&s, st.lutpre);
         sb_s(&s, " awaywdpoll="); sb_d(&s, st.away_kp_wd);

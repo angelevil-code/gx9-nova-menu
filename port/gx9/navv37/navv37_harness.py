@@ -126,12 +126,17 @@ class Machine(G.GuardMachine):
         self.acre = []
         super().__init__(payload, cfg, **kw)
         uc = self.uc
-        for base in (FAKE_TBL, FAKE_TCB):
-            try:
-                uc.mem_map(base, 0x2000)
-                uc.mem_write(base, bytes(0x2000))
-            except Exception:                                  # noqa: BLE001 -- already mapped
-                pass
+        # navv37: the card's acre_tsk() returned id 235, so the fake TCB area must hold 512 ids
+        # (0x144 each) -- navv36's 0x2000 window only reached id ~14 and the fix1 suite plants 235.
+        # page by page: a parent machine already maps part of 0x0620xxxx, and one overlapping
+        # region would make the whole mem_map() fail (that is what faulted on id 235).
+        for base, size in ((FAKE_TBL, 0x2000), (FAKE_TCB, TCB_STRIDE * 512 + 0x1000)):
+            for off in range(0, size, 0x1000):
+                try:
+                    uc.mem_map(base + off, 0x1000)
+                    uc.mem_write(base + off, bytes(0x1000))
+                except Exception:                              # noqa: BLE001 -- already mapped
+                    pass
         uc.mem_write(TASK_TBL_PTR, struct.pack("<I", FAKE_TBL))
         self.shadow_mapped = ensure_shadow(uc)
         if lut_slots:

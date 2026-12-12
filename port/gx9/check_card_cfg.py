@@ -73,7 +73,7 @@ RANGES = {
     "OFFSET": (0x40000000, 0x470BFFFF), "LEN": (1, 0x01000000),
 }
 DEFAULTS = {"FRAMES": 300, "HOLD": 15000, "OSDOFF": 0, "SETTLE": 3000, "PROBE": 1, "DRAW": 1, "INTACT": 1, "L2SET": 0}
-MAX_SIZE = 512
+MAX_SIZE = 1023        # navv41: the payload reads 2047 B; a CARD is capped at 1023 so a clipped read is impossible by construction
 
 
 def is_probe_mode(seen):
@@ -90,7 +90,8 @@ def main() -> int:
     print(f"  {path}\n  {len(raw)} B（上限 {MAX_SIZE}）")
     bad = 0
     if len(raw) > MAX_SIZE:
-        print(f"  ✗ 超过 {MAX_SIZE} B：固件会静默截断"); bad += 1
+        print(f"  ✗ 超过 {MAX_SIZE} B：载荷的读缓冲是 2048 B，超过 1023 B 的卡按策略不接受"
+              "（超额时 navv41 会拒绝安装并打 cfgtrunc=1/cfglen=，不再静默截断）"); bad += 1
     seen = set()
     for line in raw.decode("utf-8", "replace").splitlines():
         line = line.strip()

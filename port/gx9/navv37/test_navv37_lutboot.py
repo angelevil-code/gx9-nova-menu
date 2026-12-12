@@ -43,6 +43,7 @@ exit 0 = every assertion passed.
 from __future__ import annotations
 
 import argparse
+import re
 import struct
 import sys
 from pathlib import Path
@@ -426,6 +427,11 @@ def main() -> int:
 
     # =====================================================================================
     print("\nL10 the boot beacon (when=boot, written right after cfg_load)")
+
+    def tok37(text, key):
+        mm = re.search(re.escape(key) + r"([0-9]+)", text)
+        return mm.group(1) if mm else None
+
     # (a) the beacon itself: call the one writer on a booted machine and read the file it leaves.
     m_bcn = boot(blob, away_cfg(), lutbin, clock=2500)
     H.call(m_bcn, syms, "boot_beacon_write")
@@ -437,8 +443,13 @@ def main() -> int:
     ck("t_boot_ms=5500" in lg and "cfg=" in lg and "settle=3000" in lg,
        "L10: the beacon names the boot tick, the recognised-key count and the settle",
        lg.splitlines()[0][:140])
-    ck(lg.splitlines()[0].startswith("NOVA-GX9 NOVANAV-EDIT v1 gxld=0x"),
-       "L10: the beacon is one line in the SAME report format (same file, same first token)")
+    # navv37: every line leads with boot#N / t_entry= (defect 2), then the report's identity token.
+    ck(lg.splitlines()[0].startswith("boot#1 t_entry=") and
+       "NOVA-GX9 NOVANAV-EDIT v1 gxld=0x" in lg.splitlines()[0],
+       "L10: the beacon leads with the navv37 boot marker and keeps the report's identity token",
+       lg.splitlines()[0][:80])
+    ck(tok37(lg, "boot#") == "1", "L10: and the boot number is the one the counter handed out")
+    ck("t_entry=" in lg, "L10: the entry tick is preserved for the later (final) line")
     ck("a:\\NAVAWAY.LOG" not in lg, "L10: the beacon is not the AWAY state beacon")
     # (b) an AWAY flight writes the log TWICE: the beacon, then the install line that truncates it.
     ck(m35._io(LOG_PATH, "write") == 2,

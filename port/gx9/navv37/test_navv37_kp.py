@@ -2,7 +2,7 @@
 """test_navv37_kp.py -- the pass-flight KEY SAMPLER of navv37, measured in unicorn.
 
 WHAT THIS PROVES (README 2, reports/navv37-2026-12-12.md 3)
-  K1  an AWAY card creates the sampler task at install: T_CTSK = TA_ACT / exinf 0 / priority 210 /
+  K1  an AWAY card creates the sampler task at install: T_CTSK = TA_ACT / exinf 0 / priority 120 /
       1 KiB stack, KEYPOLL=5 latched, awaykptask=1; KEYPOLL=0, KEYADDR=0 and AWAY=0 create NO task
   K2  ONE sample costs ONE load of 0x062191A8 and nothing else: no write to the key word, no store
       in the framebuffer window, no file opened, no eglWaitClient, no composition, no state change
@@ -157,10 +157,13 @@ def main() -> int:
     ck(len(m.acre) == 2, "K1: TWO tasks were created (the sampler and the watchdog)", len(m.acre))
     if len(m.acre) == 2:
         by = {tctsk(m, i)[3]: tctsk(m, i) for i in range(2)}
-        ck(sorted(by) == [200, 210],
-           "K1: the watchdog keeps priority 200 and the sampler runs at 210 (below it)",
+        # navv37 (defect 1): 210/200 were ACCEPTED by acre_tsk() and never scheduled (the
+        # 2026-12-12 card: awayktcb=4 = valid TCB, awayktask=0 = no heartbeat).  Both tasks now use
+        # the range upstream's hardware-proven GX9 loader uses: 120 (sampler) and 125 (watchdog).
+        ck(sorted(by) == [120, 125],
+           "K1: the sampler runs at 120 and the watchdog at 125 (a scheduled range)",
            str(sorted(by)))
-        s, w = by.get(210, (0,) * 6), by.get(200, (0,) * 6)
+        s, w = by.get(120, (0,) * 6), by.get(125, (0,) * 6)
         ck(s[0] == 0x2, "K1: the sampler's T_CTSK is TA_ACT", hex(s[0]))
         ck(s[1] == 0, "K1: exinf is 0")
         ck(s[4] == 1024, "K1: the stack is the 1 KiB kp_stack", s[4])
@@ -169,6 +172,13 @@ def main() -> int:
            hex(s[2]))
         ck(w[4] == 4096, "K1: the watchdog keeps its 4 KiB stack (it does the file I/O)", w[4])
         ck(w[5] != 0, "K1: and its own wd_stack")
+    ck(tok(m, "awaykpri") == "120", "K1: the log says which priority the sampler got (awaykpri=)",
+       tok(m, "awaykpri"))
+    ck(tok(m, "wdpri") == "125", "K1: and the watchdog's (wdpri=)", tok(m, "wdpri"))
+    ck(tok(m, "wdrc") == "7", "K1: wdrc= is the RAW acre_tsk return for the watchdog", tok(m, "wdrc"))
+    ck(tok(m, "wdtcb") == "4", "K1: wdtcb=4 -- the watchdog's TCB is verified too", tok(m, "wdtcb"))
+    ck(tok(m, "wdruns") == "0", "K1: wdruns= counts real ticks (0: unicorn has no kernel)",
+       tok(m, "wdruns"))
     ck(tok(m, "awaypoll") == "0", "K1: no sample has been taken yet (unicorn has no kernel)")
     ck(tok(m, "awayhit") == "0" and tok(m, "awayedge") == "0", "K1: no hit, no edge")
     ck(tok(m, "keyreads") == "0", "K1: and the per-exchange poll has not run yet")

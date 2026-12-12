@@ -13,6 +13,7 @@
 | 你想知道 | 先读 |
 |---|---|
 | 现在到底做到哪、哪些没上机 | 根目录 [`README.md`](../README.md) 的「真机验证到了什么」+「已知限制」+ [`CURRENT.md`](../CURRENT.md) |
+| **现在有哪些已知问题、每条的根因和临时绕法** | [`docs/KNOWN-ISSUES.md`](KNOWN-ISSUES.md)（首启不加载 / navv40 LUT 回归 / 按键连按 / 中英混 / 旧 60 s 上限 + 卡卫生） |
 | 我们怎么判断一条结论是真的 | [`docs/QUALITY.md`](QUALITY.md)（四层验证 / 结论时效 / 借鉴五步 / 思维三问） |
 | 红队推翻了什么、现在改成了什么 | [`README.md`](../README.md) 的「红队与自我纠错」→ [redteam-navv11](../reports/redteam-navv11-2026-12-09.md) + [redteam-claims](../reports/redteam-claims-2026-12-09.md) |
 | 固件里这个地址是干嘛的、证据多硬 | [firmware-map-2026-12-09.md](../reports/firmware-map-2026-12-09.md) |

@@ -1,15 +1,16 @@
-# navv36 — navv34（按键 / Fn2）+ navv35（LUT 签名 nonce）+ **修好"采样任务没建起来"**
+# navv37 — navv36 + **修两个真机确认的缺陷**（5 ms 采样任务没跑 / 首启不生效）
 
-> 2026-12-12 · 交付目录 `port/gx9/navv36/` · 发布物 `out/GX9LDR_NAVV36.BIN`
-> （**272 976 B**，sha256 `8004795d62a5ebc15cd9439ce896cb06870f06f0ba82eae6bd74cb5423e72bc6`；
-> 两次独立链接 + 两次封装均逐字节相同）
-> 基线：**navv34**（`out/GX9LDR_NAVV34.BIN`，sha256 `ac918b7d…fa6320`）**整目录复制**；再把
-> **navv35 的五个 LUT 模块**（`lut_hook.c/.h`、`lut3d_lite.c/.h`、`lut_relay.S`）**原样并入**，
-> 并在 `navanav.c` 里做两件事：**nonce 武装**（navv35 F1/F3）与**看门狗兜底采样**（本版新增）。
-> navv2..navv35、`repo/`、`_todo.json`、`CURRENT.md`、`verify_all.sh`、其他卡包**一个字节都没改**
-> （构建对受保护树 + 39 个已发布 BIN 做前后 sha256 校验）。
-> **真机未跑**：结论来自真固件字节（A）、已发布 navv34 BIN 的 unicorn 等价（A）、代码（A）；
-> 未证项见 §7 与 `reports/navv36-2026-12-12.md` §8。
+> 2026-12-12 · 交付目录 `port/gx9/navv37/` · 发布物 `out/GX9LDR_NAVV37.BIN`
+> **274 144 B**（GXLD 镜像 274 104 B + 40 B GX9S trailer），
+> sha256 `f0f0d3c6f014fdd9d404d80f484f770c63288b85a91f30767d2a2a592c87a942`
+> （两次独立链接 + 两次封装逐字节相同；`build_navv37.sh` 用 sha256 钉住）。
+> 基线：**navv36**（`out/GX9LDR_NAVV36.BIN`，272 976 B，
+> sha256 `8004795d62a5ebc15cd9439ce896cb06870f06f0ba82eae6bd74cb5423e72bc6`）**整目录复制**。
+> navv2..navv36、`repo/`、`_todo.json`、`CURRENT.md`、`verify_all.sh`、其他卡包**一个字节都没改**
+> （构建对受保护树 + 40 个已发布 BIN 做前后 sha256 校验，并把 navv36 目录与 BIN 纳入保护）。
+> **真机未跑**：本版所有"已修"的结论都是**离线可复算**的（真机日志字段的释义 = A；已发布 BIN 的
+> unicorn 等价/仿真 = A；固件字节与内核反汇编 = A；上游同型卡加载器源码 = A）。**哪一条仍待真机**，
+> 见 §7，一处不含糊。
 
 ---
 
@@ -17,190 +18,247 @@
 
 | 问题 | 答案 |
 |---|---|
-| 这一版做什么？ | 把 navv34 的按键直通与 navv35 的 LUT 开机修复**合成一张卡**，并修掉 navv34 真机日志里的 **`awaykptask=1` 但 `awaypoll=0`**：采样任务**被内核应了、却一次都没跑**，而 navv34 的兜底**恰好以"acre_tsk 返回 ≤0"为条件** —— 于是在需要它的那一趟里**完全没开**。 |
-| `acre_tsk` 为什么没成？ | **不是地址错，也不是负返回被忽略。** ① 地址 `0x03FC2820` 是对的：`out/gx9_dec/03_program.bin`（基址 `0x03E80000`）在 `0x3FC2818` 是 `00 00` 填充、`0x3FC2820` 是 `push {r4-r8,lr}`；Ghidra 的 `gx9_b3e8/03fc2820.c` 是 **192 B**、与 GX80 的 `acre_tsk`（`0x2cc70`）**逐条同构**（同样的 `param_1[2]!=0` / `param_1[4]>199` / `param_1[3]-1<0x1ff` / `*param_1>>2==0` 四道校验）。`out/ghidra/gx9/04142820.c` 只是**同一个函数**在"比真机高 0x180000"的错基址镜像里的标签（`0x04142820-0x03FC2820=0x180000`），不是第二个实现。② 我们的 `T_CTSK` **满足全部四条校验**（task≠0、stksz=1024≥200、pri=210∈1..511、tskatr=TA_ACT=2 ⇒ `>>2==0`），所以它返回的 **`id=1` 是成功码，不是错误码**。③ 那个 id 来自内核**任务指针表**的第一个空槽：`acre_tsk` 内部 `FUN_04265560(table，max)` 从头扫 `table[i]==0` 并返回 `i+1`，表指针在 `0x03FC28E8`（镜像里就是 `0x062107F4`），TCB 在 `0x061FDC00+id*0x144`。**返回 1 ⇒ 它看到的是空表**，而相机自己明明有几十个任务在跑 —— 也就是说这次调用是**在 loader 上下文**里被"另一份内核视图"答的：它"建"了一个我们永远等不到的任务。④ 真机证据完全符合：16.6 s 里钩子跑了 **401 帧**（`frames=401 keyreads=400`），采样任务却 **0 次**（`awaypoll=0 awayhit=0 awayedge=0 awayfed=0`），`a:\NAWAY…` 信标也没被写过。**结论：`acre_tsk` 的返回值不能当作"任务存在"的证据。** |
-| 兜底怎么做？ | **不再问返回值，改成无条件采样 + 自己量活。**① **看门狗任务每个 tick 都采一次**（`if (kwwok && st.away && !st.released) away_kp_note(kww, AWAY_KP_SRC_WD);`），**不再**用 `!st.away_kptask` 门控 —— 那个任务是我们**已经证明在跑**的（它写 `a:\NAWAY…` 信标、做拔卡探测、做硬退兜底）；② AWAY=1 时看门狗 tick 从 **250 ms 降到 10 ms**（`EXIT_WD_TICK_MS_AWAY`），拔卡探测/宽限/信标各自仍有自己的节流，**唯一变化是键字被读得更勤**；AWAY=0 仍是 **250 ms**（这是 AWAY=0 逐字节等价的一部分）；③ **一个 tick 只读一次键字**（新读的那个字同时供硬退检查用，`kww = p_peek32(...)` 只出现一次）；④ 采样本身**只做** `p_peek32(cfg.keyaddr)` + 按下沿闩锁，**零文件 I/O、零像素、零合成、零 EGL、零释放**；⑤ 任务仍按 5 ms 建（`KEYPOLL=5`），但**两路共用一个电平**，所以一次按下**只有一个沿**、只出一个 tap；⑥ 新增 **`awayktcb=`（对 TCB 逐字段核对：`'THRD'` 魔术 / 函数入口 / 优先级）、`awayktlive=`（心跳是否在 250 ms 内出现）、`awayktask=`、`awaywdpoll=`、`awaywdfed=`**，下次上机就能一眼看出"任务真的在跑 / 是幽灵 id / 内核直接拒绝"。 |
-| navv35 的 nonce 进来了吗？ | **原样并入，逐字节**（`check_navv36.py` B/G 段：五个 LUT 模块与 `navv35/` 的 sha256 相同）。`entry()` 在 `lut3d_init()` 之前调 `lut3d_set_nonce(cfg.away ? 1u : 0u)`：AWAY=1 ⇒ 读两个 unit 的影子、把卡表 serial 的低 24 bit 换成**本趟 nonce**、撞影子就 `+1`，**强制首帧重传**；AWAY=0 ⇒ **不读影子、nonce=0、serial 与 navv34 完全相同**。 |
-| AWAY=0 还是 navv34 吗？ | **是，逐字节**（帧 / 整空间 store 审计 / 日志 / 固件补丁字 / 卡文件 / I/O 计数）。`test_navv36_equiv.py` 对**已发布 navv34 BIN** 跑 14 场景 **182 条**。新增的日志字段、boot beacon、LUT 真值字段**全部 AWAY 门控**，AWAY=0 一个字符都不多。 |
-| 断言多少条？ | 本版自有 **1 048 条**：静态 **337** + AWAY=0 等价 **182** + AWAY **145** + Fn2 **41** + 采样器 **126** + **兜底 93（新增）** + LUT 开机 **84** + navv31↔navv36 对照 **40**；外加两张卡的自检（`mk_cards_navv36.py`）与父套件（`run_parents.sh`，navv19..navv26 原文件未改，**2 527 条**）。 |
-| 上机一句话？ | 插桌面 `GX9卡-navv36-反相`：**第一次开机**取景整幅反相、右上角一个 2×2 品红点；**点一下 Fn2 进菜单、再点回取景**（短按也抓得到，兜底那一路保证）、**按住 2 秒 → `Restored: OK` 并还原**；卡上 `NOVAHOLD.LOG` 看 `awaywdpoll/awayktcb/awayktlive` 三个字段就能判定采样到底走通了没有。 |
+| 这一版做什么？ | 只修 2026-12-12 20:07 真机日志暴露的两个缺陷：**① 5 ms 采样任务仍然没跑**（`awaykptask=235 awayktcb=4` 但 `awayktask=0 awaywdpoll=0`）；**② 首启不生效、二次启动才生效**（失败那趟的日志被下一趟整文件覆盖，看不到现场）。 |
+| `awaywdpoll=0` 的根因？ | **看门狗任务也一次没跑**，不是采样条件写错。navv36 的兜底是**无条件**的（每 tick 一次一字节读），只要 `nova_wd_tick()` 执行过一次，`awaywdpoll` 就 ≥1；它等于 0 只可能是一个原因：**这个任务从来没有被调度**（和 5 ms 采样任务用同一个 `acre_tsk`，同一种死法）。再往下一层：两个任务都用优先级 **200/210** 创建，而**上游同型 GX9 卡加载器里真机在跑的后台任务用的是 120**；而且两个任务循环都是**先 `dly_tsk` 再干活**，所以即使只被调度一次也不会留任何证据。 |
+| `acre_tsk=235` 是什么意思？ | **是一个合法的任务 id，不是错误码**。`acre_tsk` 从任务指针表里找第一个空槽并返回 `index+1`；235 说明表里前 234 个槽都被占着（相机自己确实有那么多任务）。`awayktcb=4` 是**校验通过**的值（`'THRD'` 魔术 + 我们自己的入口 + 我们自己的优先级三项全对），不是失败。**navv36 报告里"返回 1 ⇒ 空表"的结论是错的**：navv34 的日志字段当时打印的是 `id>0` 的折叠位，不是 id 本身 —— 本版报告 §2 正式勘误。 |
+| 怎么修的①？ | ① 采样任务优先级 **210 → 120**，看门狗 **200 → 125**（都在"真机证明能跑"的范围内；AWAY=0 时看门狗**仍用 200**，保证等价）；② 两个任务循环改成**先采样/先 tick，再睡**：一次调度 = 一个心跳 + 一个样本，`awayktask/wdruns` 立刻可见；③ 新增 `awaykpri=/wdpri=/wdrc=/wdtcb=/wdruns=` 五个字段，把"建没建成""跑没跑""卡在哪"分开回答。 |
+| 怎么修的②？ | ① **日志轮转 + 启动序号**：AWAY 卡写 `a:\NOVAHOLD.LOG / NOVAHOL1.LOG / NOVAHOL2.LOG / NOVAHOL3.LOG` 四槽，序号存在 `a:\NOVABOOT.DAT`，**每行开头 `boot#N t_entry=<ms>`** —— 三趟开机留三份可区分日志，失败那趟不会再被冲掉；② 读完 CFG **立刻**写一行 `when=boot` 的最早信标（早于门禁/SETTLE/install），区分"根本没跑"与"跑了没生效"；③ CFG 与 `NOVALUT.BIN` 两处**首启读竞态**做有界重试（只在失败时重试，成功路径一次都不多读）；④ `LUTPRE=1` 在 SETTLE 之前先把表写进 section 一次（失败自动回滚）。 |
+| AWAY=0 还是 navv36 吗？ | **是，逐字节**（帧 / 整空间 store 审计 / 日志字节 / 固件补丁字 / 卡文件 / I/O 计数 / T_CTSK 形状）。`test_navv37_equiv.py` 对**已发布 navv36 BIN** 跑 14 场景 **182 条**。新字段、新文件、新重试、新优先级**全部 AWAY 门控**。 |
+| 断言多少条？ | 本版自有 **1 181 条**：静态 **340** + AWAY=0 等价 **182** + AWAY **145** + Fn2 **41** + 采样器 **131** + 兜底 **93** + LUT 开机 **86** + 根因对照 **40** + **缺陷1 专项 57** + **缺陷2 专项 66**；另有父套件（navv19..navv26 原文件未改）**2 220 条**。合计 **3 401 条，0 失败**（`out/build-full.log` 的 29 个套件）。 |
+| 上机一句话？ | 插桌面 `GX9卡-navv37-青橙`：取景应当**明显偏青橙**、相机 OSD 正常、Fn2 点一下进菜单再点一下回取景；卡根目录会多出 `boot#1 …` 开头的日志。**看三个数就能判定缺陷1修没修**：`awayktask`（采样任务心跳）与 `awaywdpoll`（看门狗采样）必须**在涨**，`wdruns`（看门狗 tick）必须**一直在涨**。 |
 
 ---
 
-## 1. 两张卡（桌面，直接拷到 SD 卡根目录）
+## 1. 缺陷 1：5 ms 采样任务还是没跑 —— 现场、根因、修法
+
+### 1.1 真机那一行（`out/hwlog-2026-12-12-navv36-rbswap.log`，1947 B）
+
+```
+verdict=HOOKED frames=1200 ... keyreads=1200 keys=0
+away=1 awaystate=pass awaydot=1 awaydots=1200
+awaykp=5 awaykptask=235 awaykpset=1 awayktcb=4 awayktlive=0 awayktask=0
+awaywdpoll=0 awaywdfed=0 awaypoll=0 awayhit=0 awayedge=0
+```
+
+逐字读：
+
+| 字段 | 值 | 含义 |
+|---|---|---|
+| `awaykptask` | `235` | `acre_tsk()` 的**原始有符号返回值** = 合法 id（不是 1，也不是负数） |
+| `awaykpset` | `1` | `id > 0`，内核答应了 |
+| `awayktcb` | `4` | **TCB 校验通过**：表项在 RAM 内、`'THRD'` 魔术对、入口 = `away_kp_task`、优先级 = 我们设的 |
+| `awayktask` | `0` | 采样任务自己的**心跳计数**（不是 id！）—— 一次循环都没跑 |
+| `awayktlive` | `0` | 心跳在 250 ms 内没出现过 ⇒ 按规则判定为死 |
+| `awaywdpoll` | `0` | **看门狗**每 tick 的无条件采样次数 —— 一次都没有 |
+| `awaywdfed`/`awaypoll`/`awayhit`/`awayedge` | `0` | 没有任何闩锁、没有一次采样看见按键位 |
+
+`frames=1200` 是**钩子**跑了 1200 次（约 52 秒，≈23 Hz）。也就是说：**钩子活着、相机活着、
+`acre_tsk` 成功、TCB 正确，唯独我们建的两个任务一次都没执行。**
+
+### 1.2 `awaywdpoll=0` 的根因
+
+navv36 的兜底是**无条件**的（`if (kwwok && st.away && !st.released) away_kp_note(kww, AWAY_KP_SRC_WD);`），
+`kwwok` 只要求 `cfg.away && cfg.keyaddr` —— 两者在这次飞行里都成立（`away=1`，`keyreads=1200`
+说明 `cfg.keyaddr=0x062191A8` 被正常读着）。所以 **`awaywdpoll=0` 只有一个解释：`nova_wd_tick()`
+一次都没被执行**。
+
+而 `nova_wd_task()` 的循环是：
+
+```c
+for (;;) { dly_tsk(10); nova_wd_tick(); }   /* navv34..36 */
+```
+
+两种可能，**都指向同一个结论**：
+
+* **看门狗任务根本没被创建**（第二次 `acre_tsk` 被拒）—— 日志当时没有任何字段能回答（navv36 只打印
+  `wd=` 且仅在卡上写了 `EXITWATCH` 时；这张卡没写）；
+* **创建了但从未被调度 / 或者调度到一次就卡在第一个 `dly_tsk`** —— 因为**先睡后干活**，连一条证据都不会留。
+
+本版把两者都堵死：**先干活再睡**（一次调度 = 一次 tick）+ **把看门狗的原始返回值 / TCB 判定 /
+tick 计数写进日志**（`wdrc=/wdtcb=/wdruns=`）。
+
+### 1.3 为什么 200/210 会被"接受却不调度"
+
+`acre_tsk`（`0x03FC2820`）自己的校验是 `1 <= itskpri <= 511`（Ghidra `gx9_b3e8/03fc2820.c`），
+所以 200/210 一定通过 —— 它返回 235 也证明它确实把 TCB 建好了。但**"API 接受"不等于"调度器会跑"**：
+内核的调度范围比 API 窄，200/210 落在了不调度的那一段。
+
+证据不在我们的猜测里，在**同一台相机上真机在跑的代码**里：
+`out/muyky-audit/src/poc/gx9_ldr.c:1563-1573` 是第三方 GX9 卡加载器的后台任务 —— 它做 SD 卡 I/O、
+写文件、跑状态机，**真机验证过**，它的 `T_CTSK` 是：
+
+```c
+pk.tskatr = TA_ACT; pk.exinf = 0; pk.task = gx9_bg_task;
+pk.itskpri = 120u;  pk.stksz = sizeof(g_task_stack); pk.stk = g_task_stack;
+```
+
+而且它的循环是 **先干活再睡**（`gx9_ldr_step(); dly_tsk(20);`）。navv37 照抄这两个事实：
+**采样任务 120、看门狗 125、先干活再睡**。
+
+> **诚实标注**：优先级 120 能跑是"上游真机代码用过"的 A 级旁证，**不是本机实测**；
+> 本机实测要等下一趟卡（`awayktask/awaywdpoll/wdruns` 三个数在涨 = 成立）。
+
+### 1.4 修法（代码位置）
+
+| 改动 | 位置 | 说明 |
+|---|---|---|
+| 采样任务优先级 210 → **120** | `navanav.c: #define AWAY_KP_PRIO 120` | 上游真机任务同值 |
+| 看门狗优先级 200 → **125**（仅 AWAY） | `nova_wd_start()`：`wd_ct.itskpri = cfg.away ? EXIT_WD_PRIO : 200u;` | AWAY=0 仍是 200，T_CTSK 逐字等价 |
+| 采样任务**先干活再睡** | `away_kp_task()` | 心跳 + 采样在 `dly_tsk` 之前 |
+| 看门狗**先 tick 再睡**（仅 AWAY） | `nova_wd_task()` | `if (cfg.away) nova_wd_tick(); dly_tsk(...); if (!cfg.away) nova_wd_tick();`（AWAY=0 顺序完全不变） |
+| 新增 5 个证据字段 | away 日志块 | `awaykpri=120 wdpri=125 wdrc=<raw> wdtcb=<0..4> wdruns=<tick 数>` |
+| 勘误 navv36 的错误结论 | 代码注释 + 报告 §2 | "返回 1 ⇒ 空表"不成立（那是折叠位） |
+
+**新增字段怎么读**（下一次上机照这个判）：
+
+| 组合 | 结论 |
+|---|---|
+| `wdruns>0` 且 `awayktask>0` | 两个任务都在跑 ✅ 缺陷 1 修好 |
+| `wdruns=0` | 看门狗任务**根本没被调度**（或没建成）→ 看 `wdrc/wdtcb` |
+| `wdruns>0` 但 `awayktask=0` | 采样任务被调度过但**卡在 `dly_tsk`**（睡眠永不返回） |
+| `wdtcb=1/2/3` | 看门狗的 id 是幽灵/别人的槽，`acre_tsk` 的返回值不可信 |
+
+---
+
+## 2. `acre_tsk=235` 是什么意思（并勘误 navv36）
+
+* **235 是合法 id。** `acre_tsk` 内部 `FUN_04265560(table, max)` = `while (table[i]) i++; return i+1;`
+  （表指针在 `0x03FC28E8`，运行时值 `0x062107F4`）。235 ⇒ 表里前 234 槽都非空。相机自己确实有
+  两百多个任务对象，这不是异常。
+* **TCB 位置合法。** TCB 由 `FUN_03fc2a24(id, pk)` 建在 `TCB(id)` 上（id 索引、`0x144` 步长），
+  写 `'THRD'@+0`、`task@+0xD8`、`itskpri@+0xDC`；`away_kp_tcb_state()` 只读、且**先做 RAM 窗口
+  范围检查**再解引用（`AWAY_RAM_LO..HI = 0x05000000..0x09000000`）。
+* **`awayktcb=4` 是"通过"，不是"失败"**（0 = 没 id / 1 = 表里没这项 / 2 = 不是 TCB / 3 = 是 TCB
+  但不是我们的 / **4 = 内核记录里就是本趟这个任务**）。真机日志 `awayktcb=4` ⇒ 三字段全对。
+* **所以 `acre_tsk` 这次是成功的**：id 合法、TCB 正确。**问题不在创建，在调度。**
+* **勘误**：navv36 报告 §2.2 写「返回 1 ⇒ 表第 0 项是 NULL ⇒ 空表/loader 视图」——**这条撤回**。
+  navv34 的日志字段当时打印的是 `(id > 0) ? 1 : 0` 的**折叠位**，不是 id；`1` 只表示"大于 0"。
+  navv36 把字段改成打印原始值后，真机第一次就给出 **235**，正好证伪了旧结论。**TCB 也是真的，
+  不是幽灵**；真正没发生的事是"调度"。
+
+---
+
+## 3. 缺陷 2：首启不生效、二次启动才生效
+
+### 3.1 为什么以前查不出来
+
+`p_file_write()` = `fs_open(mode 1,1)`，**整文件截断**。每一趟开机都从 0 字节重写
+`a:\NOVAHOLD.LOG`，于是：
+
+* **失败那一趟的日志被成功那一趟覆盖**，卡上永远只剩最后一趟；
+* `boot_beacon_write()`（navv35 F3 就有）虽然"最早"写，但随后 install 的日志会把它**覆盖**掉，
+  只有"死在 install 之前"的趟才看得到它 —— 而那正是最难复现的一趟。
+
+### 3.2 修法：轮转 + 启动序号 + 最早信标
+
+| 机制 | 实现 | 证据/字段 |
+|---|---|---|
+| **轮转** | 四个 8.3 槽：`a:\NOVAHOLD.LOG`（0 号，保留历史名）/ `NOVAHOL1.LOG` / `NOVAHOL2.LOG` / `NOVAHOL3.LOG`；槽 = `(boot#-1) % 4` | 三趟开机 → 三份**不同**文件；第五趟回绕到 0 号并写 `boot#5` |
+| **启动序号** | 8 字节计数文件 `a:\NOVABOOT.DAT`（magic `NBT1` + u32 LE）；读失败/撕裂就从 `boot#1` 重来 | `boot#N` 单调、文件自描述 |
+| **每行带序号** | 所有日志行以 `boot#N t_entry=<ms>` 开头（`t_entry` 是 entry 进入配置阶段的 tick） | 后续 install/final 覆写后 `t_entry` 仍在 |
+| **最早信标** | `log_path_select()` 之后立刻 `boot_beacon_write()`：一行 `when=boot`，**早于门禁、SETTLE、install** | 卡上出现该行 = "跑了"；一行都没有 = "根本没跑" |
+
+**为什么槽 0 保留 `NOVAHOLD.LOG`**：所有既有读日志的脚本/习惯/本仓库的测试桩都认这个路径；
+第一趟仍然写它，第二趟起才有新文件。这样"第一趟失败"的那份**不会**被第二趟覆盖。
+
+### 3.3 首启竞态的另外两处（有界重试）
+
+载荷从**卡挂载回调**里跑，和文件系统就绪**没有顺序保证**（同一原因，scan-out 记录是轮询而不是
+一次读死）。navv36 在这两处都只有**一次**读：
+
+1. `a:\NOVAHOLD.CFG`（`cfg_load()`）：读不到就整趟走**默认值**（`AWAY=0 LUTHOOK=0`）——**表现正是
+   "这趟卡什么都没干"**。navv37：失败后最多再试 3 次（200 ms 间隔），并把次数写进日志
+   `cfgretry=`（**只在 >0 时打印**，所以成功路径的日志与 navv36 逐字节相同）。
+2. `a:\NOVALUT.BIN`（`lut3d_init()` → `parse_card()`）：读不到就 `lutcard=0`、**不装表**
+   （`awaylut=0`）—— 同样表现为"这趟没生效"。navv37：失败后最多再试 10 次（100 ms），
+   新增 `lut3d_card_reload()`；次数写进 `lutretry=`。
+
+### 3.4 `LUTPRE=1`：在 SETTLE 之前先写一次表
+
+`t_install_ms=3732`（真机）说明 install 发生在开机约 3.7 s；如果第一趟的显示管线**在 install 之后**
+才完成自己的初始化，我们写进去的表就会被它盖掉。`LUTPRE=1`（本卡已开）在**读完表、SETTLE 之前**
+就先写一次 section，install 时照常再写一次：
+
+* 表有效才写（`lut3d_card_ok()`），失败 `lutpre=2`；
+* 引擎钩子最终没装上 → **回滚到关闭态**（`lut3d_menu_apply(0,0)`，`lutpre=3`），不留半套状态；
+* 不写任何新文件，AWAY=0 完全不走这条路。
+
+---
+
+## 4. 改动清单（只三份源码）
+
+| 文件 | 相对 navv36 的变化 |
+|---|---|
+| `navanav.c` | 缺陷1：优先级 120/125、两个任务先干活再睡、`awaykpri/wdpri/wdrc/wdtcb/wdruns` 字段、`task_tcb_state()` 抽出共用、勘误注释。缺陷2：`g_logpath`/`boot_counter_read/write`/`log_path_select`/`boot#N t_entry=` 头、CFG 重试（`cfgretry=`）、LUT 重试（`lutretry=`）、`LUTPRE` 键与回滚（`lutpre=`）。 |
+| `lut_hook.c` | 新增 `lut3d_card_reload()`（重跑 `parse_card()` 并刷新 rung 的 pack/签名）。其它一行未动。 |
+| `lut_hook.h` | 该函数的一行声明。 |
+| 其余 40+ 个 `.c/.h/.S` | **与 navv36 逐字节相同**（`check_navv37.py` B/G 段逐文件 sha256 校验）。 |
+
+AWAY 门控（逐条）：日志轮转/`boot#`/计数器文件、CFG 与 LUT 的重试（`cfg.away`）、`LUTPRE`、
+看门狗的 125 与"先 tick 再睡"、`wd_tcb` 计算 —— **AWAY=0 一律不执行**，因此等价断言里连
+T_CTSK 的 `itskpri=200`、文件集合、I/O 计数、日志字节都完全一致。
+
+---
+
+## 5. 验证（29 个套件，3 401 条断言，0 失败）
+
+| 套件 | 条数 | 证明什么 |
+|---|---|---|
+| `check_navv37.py` | **340** | 产物形状（GXLD/seal/entry）、**只有三份源码不同于 navv36**、释放路径唯一、日志块与字段、优先级/循环顺序/重试/`LUTPRE` 的结构性断言 |
+| `test_navv37_equiv.py` | **182** | **AWAY=0 对已发布 navv36 BIN 逐字节等价**：14 场景 ×（帧 / 整空间 store / 补丁字 / 日志 / 卡文件 / I/O 计数 / T_CTSK 形状） |
+| `test_navv37_away.py` | 145 | 直通、LUT 活着、按下沿切换、像素启发式只记录不执行、双缓冲绘制、提示与释放 |
+| `test_navv37_fn2.py` | 41 | Fn2 边沿/去抖/长按/掩码位/不需要释放 |
+| `test_navv37_kp.py` | 131 | 采样任务只在 AWAY 卡建、每样本一次 load、接线到按键检测、`awayktask/awaywdpoll` 语义 |
+| `test_navv37_fallback.py` | 93 | `acre_tsk` 拒绝/说谎/真 TCB 三态、**兜底每 tick 都采**、短于一次交换的按键仍成一次 tap、两生产者一个沿、零文件/像素/EGL |
+| `test_navv37_lutboot.py` | 86 | nonce 强制首帧重传、真值日志、boot beacon 早于门禁、释放幂等 |
+| `test_navv37_rootcause.py` | 40 | 以已发布 navv31 BIN 为对照：23 Hz 轮询会丢的按键，本版不丢，且不伪造抑制 |
+| **`test_navv37_fix1.py`（本版新增）** | **57** | **缺陷1 专项**：235/TCB=4 的语义、120/125、`wdrc/wdtcb/wdruns`、**一个 10 ms tick 的按键也能闩锁成一次 tap**、双生产者一个沿、闩锁幂等、AWAY=0 不建采样任务且 T_CTSK 仍 200 |
+| **`test_navv37_fix2.py`（本版新增）** | **66** | **缺陷2 专项**：3 趟 → 3 份可区分日志、`boot#5` 回绕、撕裂计数器回 1、每行 `t_entry`、信标早于门禁、AWAY=0 不轮转/不建计数器、CFG 与 LUT 重试（瞬时错误 1 次恢复 / 缺文件 3 与 10 次封顶）、`LUTPRE` 生效与失败回滚 |
+| 父套件 `run_parents.sh`（navv19..navv26 原文件未改） | **2 220** | 老版本不回归 |
+| **合计** | **3 401** | `out/build-full.log` 里 29 个套件（27 个 SUMMARY + 2 个 checks 行）全 0 失败；构建末 `EXIT=0` |
+
+**构建自带的不变量检查**（`build_navv37.sh`）：受保护树 + 40 个已发布 BIN 前后 sha256 一致
+（含 `navv36/` 与 `out/GX9LDR_NAVV36.BIN`）；两次独立链接逐字节相同；两次封装逐字节相同；
+entry 符号 = `0x00a13008`；`kit/payload_seal.py verify` 通过。
+
+---
+
+## 6. 桌面卡（1 张）
 
 | 卡 | CFG | 应该看到什么 |
 |---|---|---|
-| `GX9卡-navv36-反相` | `AWAY=1 LUTHOOK=1 LUTSTR=4 KEYPOLL=5 AWAYDOT=1 REAL=0 AWAYBOTH=1 AWAYLOG=1` + 反相 `NOVALUT.BIN` | **第一次开机**取景整幅反相；右上角 **2×2 品红点**（`AWAYDOT=1`，证明载荷真的跑到 install）；相机 OSD 照常；Fn2 进/出菜单、长按 2 s 释放并 `Restored: OK` |
-| `GX9卡-navv36-反相-无LUT` | 同卡，唯一差别 `LUTHOOK=0` | 取景**完全正常**（对照：证明"画面变了"是 LUT 造成的） |
+| `GX9卡-navv37-青橙` | `AWAY=1 LUTHOOK=1 LUTSTR=4 KEYPOLL=5 AWAYDOT=1 LUTPRE=1 REAL=0 AWAYBOTH=1 AWAYLOG=1` + `NOVALUT.BIN`（teal-orange, 2 948 B, serial 来自内容哈希） | 第一次开机取景就**明显偏青橙**（阴影偏青、肤色/高光偏橙）；右上角 2×2 品红点；相机 OSD 照常；Fn2 点一下进菜单、再点一下回取景、按住 2 s 释放并 `Restored: OK` |
 
-两张卡各 5 个文件：`GX9LDR.BIN`（= `out/GX9LDR_NAVV36.BIN`）、`NOVAHOLD.CFG`、`NOVALUT.BIN`
-（反相表 2 948 B，serial `0x5449564E`）、`NOVALANG.BIN`（navv19 语言包 75 008 B）、`怎么做.txt`。
-8.3 安全名、无子目录（PAYLOAD-RULES 6）。两张卡**只差 `LUTHOOK` 一行**（构建里是硬检查）。
+卡内 5 个文件（8.3 安全名、无子目录，PAYLOAD-RULES 6）：`GX9LDR.BIN`（= `out/GX9LDR_NAVV37.BIN`）、
+`NOVAHOLD.CFG`（475 B）、`NOVALUT.BIN`（2 948 B，sha256 `fd1daa9b…3937`）、
+`NOVALANG.BIN`（navv19 的语言包 75 008 B，逐字节相同）、`怎么做.txt`。
+卡由 `mk_cards_navv37.py` 生成，生成前会把卡在 unicorn 里跑一遍（直通 / LUT 已装 / 签名 / Fn2 /
+长按释放 / 新字段），全 PASS 才写盘。
 
 ---
 
-## 2. 本版修的第一个东西：`acre_tsk` 说了 yes，任务却没跑（证据链）
+## 7. 未证 / 真机待验（一条不含糊）
 
-### 2.1 现场那一行
+1. **优先级 120/125 是否真的能跑** —— 上游同型卡加载器的真机代码用的是 120，这是目前最强的
+   间接证据；**本机未经实测**。下一趟卡看 `awayktask / awaywdpoll / wdruns` 三个数是否在涨即可判定。
+2. **`awaywdpoll=0` 的两种可能**（看门狗没建成 / 建成没跑）本版**不在离线阶段二选一**：
+   `wdrc/wdtcb/wdruns` 三个字段就是为下一次上机分的类。
+3. **首启不生效的真正触发点**（CFG 读竞态 / LUT 读竞态 / 显示管线晚于 install / 载荷根本没跑）
+   本版**都能在第一趟的日志里看到**，但哪一条是主因要等真机第一趟的日志：
+   `when=boot` 行在不在、`cfgretry/lutretry/lutpre` 是多少、`awayktask/awaywdpoll` 是否在涨。
+4. **`LUTPRE` 能不能救首启**：取决于"显示管线初始化是否晚于 install 且会覆盖 section"，
+   **未证**；即使无效，它也只多写一次 section（并且失败会回滚），不会让画面更糟。
+5. **teal-orange 表在真机取景里的观感**（偏色幅度）未测；表本身由 `out/luts/teal-orange/` 生成，
+   与 navv36 交付的反相表同一打包器、同一 CRC 校验。
 
-`out/hwlog-2026-12-12-navv34-away-menu.log`（navv34 BIN，真机 18:29）：
+---
 
+## 8. 怎么复现
+
+```sh
+cd port/gx9/navv37
+sh build_navv37.sh                 # 编译 + 双重链接 + 封装 + 29 个套件（约 10 分钟）
+python mk_cards_navv37.py --force  # 生成桌面卡（会先在 unicorn 里自检）
 ```
-verdict=HOOKED rel=0 frames=401 suppressed=133 passed=268 keys=1 keyreads=400
-away=1 awaystate=menu awaytap=1 awaykp=5 awaykptask=1 awaypoll=0 awayhit=0 awayedge=0 awayfed=0
-```
-
-* 钩子在跑（`frames=401`、`keyreads=400`），按键也进了菜单（`awaytap=1`）——但那是**每帧一次**的
-  采样抓到的，**不是** navv34 新加的 5 ms 任务（`awayfed=0`：从来没有任何闩锁喂给检测器）。
-* `awaykptask=1` 说明 `acre_tsk()` **返回了正值**（navv34 的那一栏打印的是"id>0 ⇒ 1"）。
-* `awaypoll=0` 说明 16.6 s 里那个任务**一次循环都没执行**。
-
-### 2.2 为什么"返回值 1"不代表任务存在
-
-1. **地址没错。** `out/gx9_dec/03_program.bin`（基址 `0x03E80000`）：
-   `0x3FC2818..0x3FC281F = a1f9002070bd0000`（`0x3FC281E` 起的 `00 00` 是填充），
-   `0x3FC2820 = 2de9f041 0400…` ⇒ `push {r4-r8,lr}` / `mov r4,r0`，是真入口。
-   Ghidra `gx9_b3e8/03fc2820.c`：**192 B**，四道校验与 GX80 `0x2cc70` 的同名函数**同构**。
-   `out/ghidra/gx9/04142820.c` 是同一函数在 `+0x180000` 错基址镜像里的标签
-   （`reports/HANDOVER-2026-12-06.md`：「`out/ghidra/gx9/` 按 `0x04000000` 加载，标签比真机高 `0x180000`」）。
-2. **参数合规。** `T_CTSK = {tskatr=TA_ACT(2), exinf=0, task, itskpri=210, stksz=1024, stk}` 满足
-   `pk->task != 0 && pk->stksz > 199 && 1 <= pk->itskpri <= 511 && (pk->tskatr >> 2) == 0`。
-   所以它不会返回 `E_PAR(-17)`；返回 `1` 是**成功 id**。
-3. **id 的来历**：`acre_tsk` 先在任务指针表里找第一个空槽
-   （`FUN_04265560(table, *max)`：`while(table[i]) i++; return i+1`），再 `FUN_03fc2a24` 填 TCB
-   （`TCB = 0x061FDC00 + id*0x144`，`'THRD'` 魔术写在 TCB+0，我们传的 `task` 写在 TCB+0xD8、
-   `itskpri` 写在 TCB+0xDC），最后 `FUN_03fa3158` 交给内核的线程创建。
-   表指针在 `0x03FC28E8`（镜像里就是 `0x062107F4`）。**返回 1 ⇒ 表第 0 项是 NULL**。
-   而相机此刻显然有几十个任务在跑 —— 说明这次调用拿到的**不是那份装着相机任务的表**。
-   这正是"在 loader 上下文里调用内核 API"的典型形态：调用被答了，任务对象落在了一个
-   **不会被调度**的地方。
-4. **结论（写进代码注释）**：`acre_tsk()` 的返回值**不能**作为"任务存在"的证据；
-   任务是否在跑**只能自己量**（心跳）或**对着内核的记录核对**（TCB 表）。
-
-### 2.3 navv34 的兜底为什么没救到
-
-navv34 的兜底写在 `nova_wd_tick()` 里，条件是 **`cfg.away && !st.away_kptask`**，
-而 `st.away_kptask` 由**返回值**置位（`(id > 0) ? id : 0`）。返回 1 ⇒ 兜底**永远不执行** ——
-**恰好在需要它的那一趟里被关掉了**。这就是本版要修的东西。
-
----
-
-## 3. 修法：无条件兜底 + 量活（全部 AWAY 门控）
-
-```
-nova_wd_task():                                     nova_wd_tick():
-  dly_tsk(cfg.away                                ┌─ kww = p_peek32(KEYADDR)      ← 一个 tick 只读一次
-            ? EXIT_WD_TICK_MS_AWAY(10)            │  （AWAY=1 才读；AWAY=0 保持 navv34 的路径）
-            : EXIT_WD_TICK_MS(250));              ├─ 硬退检查复用 kww（不再单独读）
-  nova_wd_tick();                                 ├─ if (kwwok && st.away && !released)
-                                                  │     away_kp_note(kww, SRC_WD)  ← 无条件采样
-away_kp_task():                                   ├─ awayktlive = 心跳是否新鲜（<=250 ms）
-  for(;;){ dly_tsk(KEYPOLL=5);                    └─ 信标/拔卡/宽限 照旧
-           away_kp_taskpoll++; away_kp_last=ticks();
-           away_kp_sample(SRC_TASK); }             两路共用 away_kp_lvl ⇒ 一次按下只有一个沿
-```
-
-* **采样成本**：一个 `p_peek32` + 一次掩码判位 + （仅在**新**非零字时）环形缓冲最多 4 次比较；
-  **不写**键字、**不碰**帧缓冲、**不开**文件、**不调** `eglWaitClient`、**不做**合成、**不走**释放。
-* **决策仍然只在 `hook_swap()`**：采样任务/看门狗只置一个闩锁，钩子把它**合成一次高电平**喂给原有的
-  按下沿检测器 ⇒ 恰好一个 tap；下一帧真实采样（位已清）只是重新武装。
-* **两路去重**：`away_kp_lvl` 是共享电平，谁先看到沿谁闩锁并把 `away_kp_src` 记成自己，
-  钩子消费时按来源分别记 `awayfed=» 全部` / `awaywdfed=» 看门狗来的`。
-* **量活**：`away_kp_taskpoll` 只由任务自己的循环 +1（看门狗动不了它），`away_kp_last` 是心跳时刻；
-  `awayktlive=1` 当且仅当心跳在 `AWAY_KP_LIVE_MS=250 ms` 内出现过。
-* **核对**：`away_kp_tcb_state(id)` 读 `0x03FC28E8` 指向的表、取 `table[id-1]`、判
-  `'THRD'` 魔术（+0）、入口（+0xD8）、优先级（+0xDC），**逐字段**给出
-  `awayktcb= 0/1/2/3/4`（0 无 id / 1 表里没有这项 / 2 不是 TCB / 3 是别人的槽 / 4 就是本趟这个任务）。
-  所有地址先做 RAM 窗口范围检查，**只读**。
-
-### 3.1 新增/改变的日志字段
-
-| 字段 | 含义 |
-|---|---|
-| `awaykptask=` | **`acre_tsk()` 的原始带符号返回码**（`-1/-17/-33/0/1/7…`）。navv34 打的是"id>0⇒1"，本版改成**原码**，因为正是这个数掩盖了问题 |
-| `awaykpset=` | 1 = 返回了正 id（创建"看起来"成功） |
-| `awayktcb=` | 0 无 id / 1 表里没有这个 id / 2 不是 TCB / 3 是别人的任务 / 4 = **内核记录里就是本趟这个采样任务** |
-| `awayktlive=` | 1 = 采样任务心跳在 250 ms 内出现过；**建了却没跑的任务在这里永远是 0** |
-| `awayktask=` | 采样任务自己采了多少次（心跳计数） |
-| `awaywdpoll=` | **看门狗兜底采了多少次**（= tick 数）—— 0 就说明连看门狗都没跑 |
-| `awaywdfed=` | 兜底抓到的沿被钩子消费的次数（"这次进菜单是兜底救的"） |
-| `awaypoll/awayhit/awayedge/awayfed/awaykw` | navv34 的字段全部保留（`awaypoll` 现在是两路合计） |
-| `lutsig/lutshadow/lutshadowok/lutnonce/lutnstep/lutlr0/lutnonceon/lutunit/t_install_ms` | navv35 F3 的真值字段（**仅 AWAY=1**；AWAY=0 保持 navv34 的常量打印，逐字节等价） |
-
----
-
-## 4. 并入的 navv35 东西（F1 / F3）
-
-| 项 | 内容 | 在 navv36 里 |
-|---|---|---|
-| F1 nonce | `lut3d_init()` 先读两个 unit 的影子 `0x06359738[unit*8]`，把卡表 serial 的**低 24 bit** 换成本趟 `nonce = mix(p_ticks())`，撞影子就 `+1`（最多 3 次），只动 byte0..2，`'L'`/`u16@4`/`"3L"` 全部保留 | 原样（`lut_hook.c`、`lut3d_lite.c/.h` 与 navv35 **sha256 相同**） |
-| 武装 | `entry()` 在 `lut3d_init()` 前 `lut3d_set_nonce(cfg.away ? 1u : 0u)` | 新增，**唯一**武装点 |
-| F3 真值日志 | `lutflags/lutmode` 从"编译期常量"改成"section 现读值"，并加 8 个证据字段 | 新增，**AWAY 门控**（AWAY=0 仍打 navv34 的常量，保证逐字节） |
-| F3 boot beacon | `cfg_load()` 之后、任何门/install 之前写一行 `when=boot` 到 `a:\NOVAHOLD.LOG` | 新增，**AWAY=1 且非 UNINSTALL** 才写 |
-| F3 first-LR latch | `lut_relay.S` 记第一次 apply 的 LR（`lutlr0=`） | 原样 |
-| `g_logbuf` | beacon 与报表共用一个 4 KiB 缓冲（省 .bss） | 原样 |
-
-**没有并进来的**：navv35 的 AWAY=0 真值日志（会打破"AWAY=0 逐字节等价"这条硬要求）。
-
----
-
-## 5. 验证（`sh build_navv36.sh` 全跑）
-
-| 套件 | 条数 | 断言什么 |
-|---|---:|---|
-| `check_navv36.py` | **337** | 6 个源码变了（`navanav.c` + navv35 五件，且五件与 navv35 逐字节）；release 路径唯一；七个 AWAY 键；按下沿/位判定/去抖；像素判据只记录；两缓冲；notice；信标；**采样器：一次采样一次 load、零文件/零像素/零合成/零释放、闩锁只在直通与菜单合并、两路共用一个电平**；**兜底：无条件、一个 tick 一次 load、10 ms tick、TCB 逐字段核对、量活**；nonce：比较规则（byte3 忽略）、先读影子后定签名、唯一武装点、只在 AWAY 武装 |
-| `test_navv36_equiv.py` | **182** | **AWAY=0 与已发布 navv34 BIN 逐字节等价**（14 场景：帧 / 整空间 store / 日志 / 补丁字 / 卡文件 / I/O 计数；含 `acre_tsk` 调用数相同） |
-| `test_navv36_away.py` | **145** | 直通不抢屏、LUT 在直通里活着、按下沿切菜单、长按 `Restored: OK`、两缓冲、信标、UNINSTALL 优先、签名仍然"是我们的"（按固件比较规则判，nonce 在低 24 bit） |
-| `test_navv36_fn2.py` | **41** | 检测器：按下沿 / 位判定 / 去抖 / 松开不是事件 / 长按 |
-| `test_navv36_kp.py` | **126** | 采样任务只为 AWAY 建；一次采样=一次 load 且零副作用；**A/B 对照（KEYPOLL=5 出菜单，0 丢失）**；`keys=` 增长；不伪造抑制；tap/hold 语义不变；**K8：拒绝 / 幽灵 id / 真任务三种情况兜底都工作**、两路只出一个沿；键字环 |
-| **`test_navv36_fallback.py`** | **93** | **本版的核心**：F1 `acre_tsk` 拒绝（−1/−17/−33）返回码带符号、兜底照采样；**F2 幽灵 id（真机那一趟）→ 菜单仍然打开、`awaywdfed=1`、一次 tap**；F3 TCB 字段不对 → `awayktcb=3/2`；F4 真 TCB → `awayktcb=4`；F5 兜底速率=tick 速率、每个 tick 恰好一次 load、AWAY=0 不采；**F6 短按（只存在一个 10 ms tick）也能 tap**；F7 两路一沿；F8 200 次采样零写/零像素/零 EGL；F9 AWAY=0 日志里没有任何兜底字段；F10 释放路径唯一且幂等 |
-| `test_navv36_lutboot.py` | **80** | **门闸仿真**（真固件 `0x0403E87E` 的指令流）：修复前"影子=签名→不传"、修复后"签名不同→上传"（unit 0/1、比较器字段规则、影子命中 `+1`、连续开机、nonce 公式复算）；F3 真值/字段/LR/beacon；AWAY=0 不打 nonce/真值字段（等价性要求）；`t_install_ms=` |
-| `test_navv36_rootcause.py` | **40** | 已发布 navv31 与本 BIN 的对照：navv31 没有采样器字段、navv36 有；两者都每帧读键（否证"直通不轮询"） |
-| `mk_cards_navv36.py` | 两张卡自检 | 卡上 CFG、LUT 武装、F1/F3 字段、`AWAYDOT` 点、Fn2、长按、还原 |
-| `run_parents.sh` | **2 527** | navv19..navv26 的 15 个父套件，**原文件未改**跑在本 BIN 上 |
-
-**合计本版自有 1 048 条**（要求 ≥400）。
-
----
-
-## 6. 上机读什么（下一趟 30 秒判定表）
-
-| 现象 | 读哪 | 含义 / 下一步 |
-|---|---|---|
-| 反相 + 品红点 | `verdict=HOOKED`、`lutf/apbl>0` | 正常，收工 |
-| 短按 Fn2 出不了菜单 | `awaywdpoll=` | **>0** ⇒ 兜底在工作，看 `awayhit/awaykw`（键字里有没有那一位）；**=0** ⇒ 连看门狗都没跑（下一个要修的是看门狗任务的存活） |
-| `awaykptask` 还是 1、`awaypoll` 还是 0 | `awayktcb=` / `awayktlive=` | `awayktcb=1` + `awayktlive=0` ⇒ **幽灵 id 得到真机确认**（本文 §2 的结论）；此时功能应已由 `awaywdpoll>0` 顶上 |
-| `awayktcb=4` 且 `awayktlive=1` | `awayktask=` 增长 | 任务这一次真的建起来了（说明 loader 上下文与内核视图在不同启动路径上不一样，值得单独追） |
-| 看不到反相 | `when=boot` 那行、`lutsig/lutshadow/lutnstep` | navv35 F1/F3 的判据原样可用 |
-
----
-
-## 7. 未证（真机未跑）
-
-1. **看门狗任务在本卡的 10 ms tick 上是否真的按 10 ms 跑**：`dly_tsk` 的粒度是内核常量，真机未测；
-   即使按 10 ms 取整也仍是 **100 Hz**（navv34 的每帧 ≈24 Hz 的 4 倍）。
-2. **`acre_tsk` 在本载荷上下文里为什么被"另一份内核视图"答**：本文给出的是**由返回值/表/TCB 推出的
-   机制**，不是断点实证；`awayktcb=`/`awayktlive=` 就是下一次上机用来证实/否证它的两个字段。
-3. **10 ms tick 对取景/功耗的影响**：离线只能证明它每个 tick 只多一次 load + 若干比较，无文件、
-   无像素、无 EGL；真机流畅度未测。
-4. **navv35 门闸仿真用到的固件常量**（`0x0403E87E`、`0x05ECE76C`、`0x06359738`）沿用 navv35 报告
-   `reports/lut-boot-timing-2026-12-12.md` 的取证，本版**未重新取证**（只做回归）。
-
----
-
-## 8. 目录/文件
-
-| 文件 | 作用 |
-|---|---|
-| `build_navv36.sh` | 一条命令全链：受保护树/已发布 BIN 前后 sha256 → 编译 → 两次链接比对 → 封装 → 静态 337 → 等价 182 → AWAY 145 → Fn2 41 → 采样器 126 → **兜底 93** → **LUT 开机 80** → 根因对照 40 → 父套件 → 出 `away-evidence.txt` → 发布 BIN → 两张卡 |
-| `check_navv36.py` | 静态检查 337 条 |
-| `test_navv36_equiv.py` | AWAY=0 与已发布 navv34 的逐字节等价（182） |
-| `test_navv36_away.py` / `test_navv36_fn2.py` | navv31/34 的 AWAY 与检测器语义原样（145 / 41） |
-| `test_navv36_kp.py` | 采样器（126，含三种 `acre_tsk` 结局） |
-| **`test_navv36_fallback.py`** | **兜底专项（93）** |
-| `test_navv36_lutboot.py` | navv35 的签名 nonce 门闸仿真（80） |
-| `test_navv36_rootcause.py` | navv31↔navv36 对照（40） |
-| `mk_cards_navv36.py` / `check_cfg_navv36.py` | 两张卡 + 卡 CFG 检查器 |
-| `navv36_harness.py` | unicorn 机器：`acre_tsk` mock（可选"真 TCB / 幽灵 id / 拒绝 / 字段错"）、影子页、任务表 |
-| `quick_build.sh` | **只是迭代辅助**：只重编 `navanav.c` 并复用上次目标文件重链；交付 BIN 由 `build_navv36.sh` 产出 |
+产物：`out/GX9LDR_NAVV37.BIN`（274 144 B）+ `out/NOVALANG_NAVV37.BIN` + 桌面 `GX9卡-navv37-青橙/`。
+`out/build-full.log` 是整轮证据；`out/navanav.nm.txt` / `.disasm.txt` / `.readelf.txt` 是符号/反汇编/段表。

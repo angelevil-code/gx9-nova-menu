@@ -1,46 +1,55 @@
 #!/bin/sh
-# build_navv37.sh -- ONE command for the GX9 LUT pass-through payload: navv31 + THE PASS-FLIGHT
-#                    KEY SAMPLER (the "keys=0 in pass-through" fix).
+# build_navv37.sh -- ONE command for the GX9 LUT pass-through payload:
+#                    navv36 + THE TWO DEFECT FIXES OF 2026-12-12.
 #
-#   navv37 = navv31 (whole tree, copied) + one file changed: navanav.c
-#          (a fast key sampler task in the pass state, keys= counting the AWAY press edges, and the
-#           sampler's evidence in the log + the a:\NAVAWAY.LOG beacon)
+#   navv37 = navv36 (whole tree, copied) + THREE files changed:
+#              navanav.c    defect 1: the sampler/watchdog priority 120/125 and WORK BEFORE SLEEP,
+#                           with the watchdog's own creation record in the log (wdrc=/wdtcb=/wdruns=)
+#                           defect 2: rotated logs + boot#N + the earliest when=boot beacon,
+#                           bounded CFG/LUT read retries and the LUTPRE early section write
+#              lut_hook.c   the bounded a:\\NOVALUT.BIN re-read (lut3d_card_reload)
+#              lut_hook.h   its declaration
 #
-# WHY (the card log of 2026-12-12, navv31 BIN, card 柯达2383):
-#   `verdict=HOOKED rel=0 suppressed=0 frames=200 passed=200 ... keys=0 keybad=0` while the operator
-#   pressed Fn2 twice and the CAMERA's own menu came up both times.  Two facts were established
-#   against that BIN (reports/navv37-2026-12-12.md 2):
-#     1. the PASS branch DOES poll -- exactly one p_peek32(0x062191A8) per passed exchange (counted
-#        in unicorn: 20 exchanges => 20 loads), so "the hook never read the key" is false;
-#     2. keys= is NOT the poll counter: navv31 never incremented st.keyev on the AWAY path, so a tap
-#        left keys= at 0.  `keys=0` could not tell "no press seen" from "press seen and acted on".
-#   And suppressed= was EXACTLY 0, so the menu never held even one exchange: the once-per-frame
-#   sample never saw the toggle bit.  In PASS the camera's own UI is LIVE and consumes the same
-#   key-scan word, so a press shorter than one exchange (~43 ms) can be gone before the swap
-#   samples it.  navv37 samples the word from a TASK every KEYPOLL ms (default 5), latches the press
-#   edge, and the hook -- still the only place that decides, composes or releases -- turns that edge
-#   into exactly one tap.  The sampler reads MEMORY ONLY: no file, no pixel, no composition.
+# WHY (the 2026-12-12 20:07 card, navv36 BIN, log out/hwlog-2026-12-12-navv36-rbswap.log):
+#     awaykptask=235 awaykpset=1 awayktcb=4 awayktlive=0 awayktask=0 awaywdpoll=0
+#   235 is a LEGAL acre_tsk id and awayktcb=4 is the PASS value (THRD + our entry + our priority),
+#   yet neither the 5 ms sampler NOR the watchdog ever ran one loop iteration in 52 s.  The tick's
+#   fallback sample is unconditional, so awaywdpoll=0 means nova_wd_tick() never executed: the
+#   watchdog task was created the same way and was never scheduled either.  navv34..36 created the
+#   two tasks at itskpri 200/210 (accepted by acre_tsk, outside the range the scheduler runs) and
+#   their loops slept BEFORE doing any work.  Upstream's GX9 card loader -- a task that provably
+#   runs on this camera -- uses itskpri 120 and works before its dly_tsk
+#   (out/muyky-audit/src/poc/gx9_ldr.c:1563-1573).  navv37 copies both facts.
+#
+#   The second defect: NOVAHOLD.LOG is opened write/truncate, so the log of the boot that FAILED
+#   (power off -> insert the card -> power on) was always overwritten by the boot that worked.
+#   navv37 rotates four 8.3 slots (a:\\NOVAHOLD.LOG / NOVAHOL1..3.LOG) selected by a:\\NOVABOOT.DAT,
+#   prefixes every line with "boot#N t_entry=", and writes the when=boot beacon right after the
+#   card config is read.  It also retries the two first-boot file reads (CFG, NOVALUT) on failure
+#   only, and LUTPRE=1 writes the validated table once before SETTLE (rolled back if the engine
+#   hook refuses).
 #
 # WHAT IT DOES NOT CHANGE
 #   With AWAY=0 not one branch is taken: the log, the framebuffer, the firmware patch words, the
-#   CPU stores, the card files and the I/O counts are navv31's, and test_navv37_equiv.py compares
-#   them against the RELEASED navv31 BIN in fourteen scenarios.  Nothing in port/gx9/navv2..navv31
-#   is written: the build hashes the whole protected tree (and the released BINs + the shared card
-#   checker + verify_all.sh) before and after and refuses to publish on any change.
+#   CPU stores, the card files, the I/O counts and the watchdog's T_CTSK (itskpri 200, 4 KiB) are
+#   navv36's, and test_navv37_equiv.py compares them against the RELEASED navv36 BIN in fourteen
+#   scenarios.  Nothing in port/gx9/navv2..navv36 is written: the build hashes the whole protected
+#   tree (and the released BINs + the shared card checker + verify_all.sh) before and after and
+#   refuses to publish on any change.
 #
 # THE SWITCHES (all default to "not enabled")
-#   REAL=1 / IDGATE=1 / SAFE=1 keep navv19's product defaults; the merged features are
-#   LUTHOOK=0 LUTPROBE=0 LUTSTR=0 SUBMIT_GUARD=0 GUARD_WIN=1 GUARD_MEASURE=0 PSTYLE_PROBE=0
-#   PSTYLE_ITEM=0x001F PSTYLE_VALUE=0 EXITWATCH=1 UNINSTALL=0; navv28 added AWAY=0 AWAYKEY=0
-#   AWAYDOT=0; navv31 added AWAYDB=0 AWAYBOTH=1 AWAYLOG=1; navv37 adds KEYPOLL=5 (0 = off).
+#   REAL=1 / IDGATE=1 / SAFE=1 keep navv19's product defaults; navv37 adds LUTPRE=0 (0 = off) on top
+#   of navv36's LUTHOOK=0 LUTPROBE=0 LUTSTR=0 SUBMIT_GUARD=0 GUARD_WIN=1 GUARD_MEASURE=0
+#   PSTYLE_PROBE=0 PSTYLE_ITEM=0x001F PSTYLE_VALUE=0 EXITWATCH=1 UNINSTALL=0 AWAY=0 AWAYKEY=0
+#   AWAYDOT=0 AWAYDB=0 AWAYBOTH=1 AWAYLOG=1 KEYPOLL=5.
 #
-# Baseline inputs: port/gx9/navv2..navv31 (including navv20..navv30), novahold, novanav, hookdraw
+# Baseline inputs: port/gx9/navv2..navv36 (including navv20..navv35), novahold, novanav, hookdraw
 # and repo/ are manifest-gated: hashed before the build and again before it exits, and the build
 # refuses to publish on any change.
 #
 # Artefacts: out/GX9LDR_NAVV37.BIN (SEALED: raw + 40 B GX9S trailer) and out/NOVALANG_NAVV37.BIN
 # (navv19's pack, byte-identical: navv37 adds no string to the language catalogue), plus the one
-# desktop card this delivery ships (GX9卡-navv37-反相).
+# desktop card this delivery ships (GX9卡-navv37-青橙, teal-orange LUT).
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -362,6 +371,12 @@ echo "build_navv37.sh: the KEY-SAMPLER suite -- the pass-flight edge, the A/B co
 "$PY" -B test_navv37_kp.py --bin "$OUT/navv37.sealed.bin" --nm "$OUT/navanav.nm.txt"
 echo "build_navv37.sh: the FALLBACK suite -- acre_tsk lies / refuses / is starved, the watchdog samples"
 "$PY" -B test_navv37_fallback.py --bin "$OUT/navv37.sealed.bin" --nm "$OUT/navanav.nm.txt"
+echo "build_navv37.sh: DEFECT-1 suite -- acre_tsk 235 / a verified TCB / 120-125 priorities /"
+echo "                   work-before-sleep / a one-tick press / the edge-only latch"
+"$PY" -B test_navv37_fix1.py --bin "$OUT/navv37.sealed.bin" --nm "$OUT/navanav.nm.txt"
+echo "build_navv37.sh: DEFECT-2 suite -- log rotation + boot#N + the earliest beacon, AWAY=0 inert,"
+echo "                   the CFG/LUT read retries, LUTPRE and its fail-closed rollback"
+"$PY" -B test_navv37_fix2.py --bin "$OUT/navv37.sealed.bin" --nm "$OUT/navanav.nm.txt"
 echo "build_navv37.sh: the LUT-BOOT suite -- navv35's signature nonce, replayed on THIS BIN"
 "$PY" -B test_navv37_lutboot.py --bin "$OUT/navv37.sealed.bin" --nm "$OUT/navanav.nm.txt"
 echo "build_navv37.sh: the ROOT-CAUSE control -- the released navv31 BIN next to this one"
@@ -506,7 +521,7 @@ echo "  artefact : $FINAL ($(wc -c < "$FINAL" | tr -d ' ') B)"
 echo "  raw      : $OUT/navv37.bin ($(wc -c < "$OUT/navv37.bin" | tr -d ' ') B)"
 echo "  pack     : $PACK_OUT ($(wc -c < "$PACK_OUT" | tr -d ' ') B, navv19's)"
 echo "  switches : a card that spells nothing is navv28 (AWAY=0); AWAY=1 is the pass-through"
-echo "  card     : GX9卡-navv37-反相 (AWAY=1 LUTHOOK=1 LUTSTR=4 KEYPOLL=5 + the inverted NOVALUT)"
+echo "  card     : GX9卡-navv37-青橙 (AWAY=1 LUTHOOK=1 LUTSTR=4 KEYPOLL=5 LUTPRE=1 + teal-orange)"
 echo "  recovery : TAP Fn2 (press) for the menu, tap again to leave, hold 2 s for a full release"
 echo "  keys=    : the pass flight's keys= now grows with the operator's presses (awaypoll=/awayhit="
 echo "             say whether the sampler saw the bit at all -- that is the field to read next)"

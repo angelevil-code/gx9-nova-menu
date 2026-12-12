@@ -1,0 +1,57 @@
+# navv39's Chinese lines, merged into port/gx9/cjk/lang/zh.txt at pack time (mklang_v39.py).
+# The shared zh.txt is an input of the protected navv5/navv6/navv8 builds; appending there would
+# change their pinned pack sha256.  Append-only, same format; every English key is an FNV-1a key and
+# must match ui.c / navanav.c / swatch_chart.h byte for byte.
+
+# the page title (F_LG: ui.c top_bar draws the title with F_LG)
+@font F_LG
+Film
+= 胶片
+
+# hint row words (F_SM: ui.c hints() draws the label with F_SM)
+@font F_SM
+Move
+= 移动
+Apply
+= 应用
+Back
+= 返回
+
+# SET result toasts (F_SM: ui.c hints() draws a toast with F_SM)
+Look applied
+= 已应用
+Look not saved
+= 未保存
+No look file
+= 没有胶片表
+Look not applied
+= 未应用
+
+# the twelve card names: glyph carriers only (F_XS is the font the grid draws the name with).
+# The text is identical to swatch_chart.h's CARD_NAME, which is what is really drawn; these entries
+# make mklang put the characters into the F_XS glyph pack.
+@font F_XS
+FILM_NAME_00
+= 波特拉 400
+FILM_NAME_01
+= 波特拉 160
+FILM_NAME_02
+= 埃克塔 100
+FILM_NAME_03
+= 维尔维亚 50
+FILM_NAME_04
+= 青橙
+FILM_NAME_05
+= 经典铬
+FILM_NAME_06
+= 柯达 2383
+FILM_NAME_07
+= 埃特纳
+FILM_NAME_08
+= 柯达金 200
+FILM_NAME_09
+= 富士 400H
+FILM_NAME_10
+= 阿科斯 100
+FILM_NAME_11
+= 柔和黑白
