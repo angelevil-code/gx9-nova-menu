@@ -342,6 +342,17 @@ def main() -> int:
        "A6: awaysw=2 awayex=1", "%s/%s" % (tok(m4, "awaysw"), tok(m4, "awayex")))
     ck(m4.u32(LUT_SITE_A) == site_a and m4.u32(LUT_SITE_B) == site_b,
        "A6: not one LUT site byte changed on the switch")
+    ck(m4.u32(LUT_SITE_A) != LUT_SITE_A_ORIG and m4.u32(LUT_SITE_B) != LUT_SITE_B_ORIG,
+       "A6: both apply branches are still PATCHED while the menu is up (V4)")
+    m4.uc.mem_write(LUT_APPLY, b"\x70\x47")
+    lutf0 = H.call(m4, syms, "lut3d_relay_frames")
+    pc = fire(m4, LUT_SITE_A, LUT_IMG1 + SEC_OFF, 0x0403F322)
+    ck(pc == 0x0403F322, "A6: the firmware's push still returns to the same continuation (V4)")
+    ck(H.call(m4, syms, "lut3d_relay_frames") == lutf0 + 1,
+       "A6: the relay still runs with the menu up, so lutf keeps growing (V4)")
+    f = sec_fields(m4, LUT_IMG1)
+    ck(f["flags"] == 0x07 and f["sig"] == b"NVILTX3L",
+       "A6: and the section is still ours (V4: the menu is temporary, the LUT is not)")
     ck(tuple(sec_fields(m4, LUT_IMG1)["nodes"]) == nodes0,
        "A6: and the section still holds the same 729 nodes")
     egl0 = m4.egl
@@ -443,6 +454,19 @@ def main() -> int:
     ck(tok(m8, "awaytap") == "0" and tok(m8, "awayseen") == "0",
        "A9: the masked bit never went high, so nothing was seen or tapped")
     ck(tok(m8, "awaysw") == "0", "A9: and the screen never changed hands")
+    # with the menu UP, an AF/AE-only change is masked out of nav_key() -> no release (v1's bug)
+    tap(m8)
+    live(m8, syms)
+    ck(tok(m8, "awaystate") == "menu", "A9: the tap opened the menu")
+    site_a = m8.u32(LUT_SITE_A)
+    T.write_key(m8, 0x400)                         # AF/AE while the menu is up
+    m8.wrapper()
+    T.write_key(m8, 0)
+    m8.wrapper()
+    live(m8, syms)
+    ck(tok(m8, "released") is None, "A9: AF/AE in the menu does NOT release the payload (V3)")
+    ck(tok(m8, "awaystate") == "menu", "A9: the menu is still up")
+    ck(m8.u32(LUT_SITE_A) == site_a, "A9: and the LUT site is untouched")
 
     # =====================================================================================
     print("\nA10 a key held at INSTALL is not an event")
@@ -583,6 +607,7 @@ def main() -> int:
     live(m19, syms)
     ck(tok(m19, "lutstr") == "4", "A18: the engine starts at the card's rung 4", tok(m19, "lutstr"))
     nodes_r4 = tuple(sec_fields(m19, LUT_IMG1)["nodes"])
+    sig_r4 = sec_fields(m19, LUT_IMG1)["sig"]        # the rung-4 signature (NVILTX3L)
     pack_r4 = tuple(table(m19, syms, 1))          # the effective pack at rung 4
     tap(m19)
     live(m19, syms)
@@ -606,6 +631,15 @@ def main() -> int:
     ck(list(nodes_r3) == list(table(m19, syms, 1)),
        "A18: and they are the engine's rung-3 pack (g_lut3d_pack[1]) byte for byte")
     ck(list(nodes_r3) != list(pack_r4), "A18: which is not the rung-4 pack")
+    f = sec_fields(m19, LUT_IMG1)
+    ck(f["flags"] == 0x07 and f["mode"] == 7,
+       "A18: the section stays ON (flags=0x07 mode=7) -- the rung changed, the look did not "
+       "switch itself off (V5)", "0x%02x/%d" % (f["flags"], f["mode"]))
+    ck(f["sig"][:4] == b"NVIL" and f["sig"][6:] == b"3L",
+       "A18: and the signature is still one of ours (NVIL..3L)", f["sig"])
+    ck(f["sig"] != sig_r4,
+       "A18: the signature itself CHANGED with the rung (the serial is part of it)",
+       "%s -> %s" % (sig_r4, f["sig"]))
     tap(m19)                                        # back to pass-through
     live(m19, syms)
     ck(tok(m19, "awaystate") == "pass", "A18: the second tap is back in pass-through")

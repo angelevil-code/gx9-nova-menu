@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""test_navv31_equiv.py -- "AWAY=0" is navv26, byte for byte, in fourteen scenarios.
+"""test_navv31_equiv.py -- "AWAY=0" is navv26, byte for byte, in fourteen scenarios (parent: navv28).
 
-navv31 = navv26 + the AWAY (LUT pass-through) mode.  The delivery rests on one property:
+navv31 = navv28 + the Fn2 rebuild (the AWAY mode is navv28's).  The delivery rests on one property:
 
     with AWAY at its OFF value (and every other switch exactly as the card spells it), the flight
-    is navv26's -- the same framebuffer, the same log bytes, the same firmware patch words, the
+    is navv28's -- the same framebuffer, the same log bytes, the same firmware patch words, the
     same CPU stores, the same card files, the same file-I/O counters.
 
 WHAT THIS PROVES, scenario by scenario
@@ -30,15 +30,16 @@ card file set, every OUTPUT card file (log masked the same way) and the file-I/O
 
 PLUS
   X1  AWAY=0 prints no `away=` token anywhere (and neither does any E-scenario)
-  X2  the three new CFG keys are the ONLY difference in the recognised-key count (+3 vs navv26 on
+  X2  the three new CFG keys are the ONLY difference in the recognised-key count (+3 vs navv28 on
       a card that spells all of them; +1 when only AWAY=0 is spelled)
   X3  with LUTHOOK=1 the two apply sites hold the SAME patch word in both payloads, the trampoline
       is the same shape, and firing the patched branch writes the SAME section bytes and yields the
       SAME relay counters
-  X4  a direct hook_swap() call with AWAY=0 suppresses exactly like navv26 (r0=1, *idx unchanged)
+  X4  a direct hook_swap() call with AWAY=0 suppresses exactly like navv28 (r0=1, *idx unchanged)
 
 usage: python port/gx9/navv31/test_navv31_equiv.py \
-           --bin port/gx9/navv31/out/navv31.sealed.bin --parent out/GX9LDR_NAVV26.BIN
+           --bin port/gx9/navv31/out/navv31.sealed.bin --parent out/GX9LDR_NAVV28.BIN \
+           --parent-nm port/gx9/navv28/out/navanav.nm.txt
 exit 0 = every assertion passed.
 """
 from __future__ import annotations
@@ -195,7 +196,8 @@ def fire_apply(m, sec_addr, lr_ret):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", default=str(HERE / "out" / "navv31.sealed.bin"))
-    ap.add_argument("--parent", default=str(ROOT / "out" / "GX9LDR_NAVV26.BIN"))
+    ap.add_argument("--parent", default=str(ROOT / "out" / "GX9LDR_NAVV28.BIN"))
+    ap.add_argument("--parent-nm", default=str(ROOT / "port" / "gx9" / "navv28" / "out" / "navanav.nm.txt"))
     a = ap.parse_args()
     nave = Path(a.bin).read_bytes()
     parent = Path(a.parent).read_bytes()
@@ -326,14 +328,22 @@ def main() -> int:
        str([hex(x) for x in ta]))
 
     # ---- X4: a direct hook_swap() call with AWAY=0 suppresses like navv26 --------------------
-    print("\nX4 hook_swap() with AWAY=0 suppresses exactly like navv26")
-    for tag, blob, other in (("navv31", nave, parent), ("navv26", parent, nave)):
+    print("\nX4 hook_swap() with AWAY=0 suppresses exactly like navv28")
+    msyms = H.load_syms(str(HERE / "out" / "navanav.nm.txt"))
+    psyms = H.load_syms(a.parent_nm) if Path(a.parent_nm).exists() else None
+    ck(psyms is not None, "X4: the parent's own symbol table is available (hook_swap moved)",
+       a.parent_nm)
+    for tag, blob, other, sy in (("navv31", nave, parent, msyms),
+                                ("navv28", parent, nave, psyms)):
         m = fly(blob, cfg)
         rec = int(H.tok(m, "rec"), 16)
         surf = m.u32(rec + 0x04)
         scratch = H.H.STACK_TOP - 0x100
         m.uc.mem_write(scratch, struct.pack("<I", 0x5A5A5A5A))
-        r0 = H.call(m, H.load_syms(str(HERE / "out" / "navanav.nm.txt")), "hook_swap", surf, scratch)
+        if sy is None:
+            print("  [SKIP] %s: no symbol table, the direct hook_swap() call is not compared" % tag)
+            continue
+        r0 = H.call(m, sy, "hook_swap", surf, scratch)
         got = struct.unpack("<I", bytes(m.uc.mem_read(scratch, 4)))[0]
         ck(r0 == 1, "%s: hook_swap() returns 1 (suppress)" % tag, r0)
         ck(got == m.u16(rec + 0x0E) or (got & 0xFFFF) == m.u16(rec + 0x0E),

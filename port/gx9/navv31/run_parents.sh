@@ -1,9 +1,17 @@
 #!/bin/sh
 # run_parents.sh -- every PARENT suite, unmodified, against the navv31 BIN.
 #
-# navv31 = navv26 + AWAY, and AWAY is a new mode, not a change to any released behaviour.  The
-# strongest regression statement available is therefore: the suites that were written for
-# navv19..navv26 -- 15 suites, 2000+ assertions, none of them edited -- still pass on this image.
+# navv31 = navv28 + the Fn2 rebuild, and the rebuild lives inside AWAY.  The strongest regression
+# statement available is therefore: the suites that were written for navv19..navv26 -- 15 suites,
+# 2000+ assertions, none of them edited -- still pass on this image.
+#
+# DELIBERATELY NOT RUN (and why, so nobody mistakes it for an omission):
+#   * port/gx9/navv28/test_navv28_away.py -- its A6/A6b/A7/A14 assertions encode navv28's Fn2
+#     semantics (the action happens on RELEASE, the hold exits without a notice).  navv31 changes
+#     exactly that on purpose, and test_navv31_away.py / test_navv31_fn2.py restate every still-valid
+#     part of it under the new rule (142 + 41 checks).
+#   * port/gx9/navv28/test_navv28_equiv.py -- superseded by test_navv31_equiv.py, which is the same
+#     fourteen scenarios with the parent switched to the released navv28 BIN (182 checks).
 #
 # Each suite keeps its own copy in its own directory (navv19..navv26); this script only runs them.
 # Two kinds:

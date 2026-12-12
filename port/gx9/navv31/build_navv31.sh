@@ -1,40 +1,42 @@
 #!/bin/sh
-# build_navv31.sh -- ONE command for the GX9 LUT pass-through payload:
+# build_navv31.sh -- ONE command for the GX9 LUT pass-through payload, Fn2 repaired:
 #
-#   navv31 = navv26 (navv19 + LUT engine + strength + exit + guard + PS probe)
-#          + AWAY (the LUT pass-through mode: hooks installed, LUT armed, screen NOT taken)
+#   navv31 = navv28 (away mode below) + the Fn2 rebuild
+#          (the detector acts on the PRESS edge and on the masked bit, the menu composition is no
+#           longer vetoed by the install-time pixel heuristic, the hold exits with navv22's notice,
+#           and the pass flight now writes a summary + a:\NAVAWAY.LOG beacon)
 #
 # WHAT AWAY IS (and why it is the project's original goal)
-#   Every payload up to navv26 freezes the camera's frame for the whole flight: hook_swap() writes
-#   the swap index back unchanged, so the firmware's frame is never presented.  The 3D LUT lives in
-#   a display-chain section that our relay rewrites on every firmware apply -- but because the
-#   firmware's frame never reaches the LCD, the operator never SEES the LUT
-#   (reports/lut-jpeg-test-2026-12-12.md 0).  AWAY=1 keeps the hook installed and lets every
-#   exchange happen for real, so the camera's live view -- with the LUT applied -- is what the LCD
-#   scans.  Fn2 is a TAP TOGGLE: tap = the menu takes the screen (navv26 behaviour), tap again =
-#   back to live view; HOLD Fn2 for 2 s = the one release path.  The OSD plane is deliberately not
-#   patched in AWAY (osdskip=1).
+#   Every payload up to navv26 freezes the camera's frame for the whole flight; AWAY=1 (navv28)
+#   keeps the hook installed and lets every exchange happen for real, so the camera's live view --
+#   with the LUT applied -- is what the LCD scans.  On hardware that worked, but Fn2 did nothing:
+#   navv28 decided the toggle on the RELEASE sample AND let the install-time pixel heuristic veto
+#   the menu composition (reports/navv31-2026-12-12.md 2).  navv31 acts on the PRESS edge, records
+#   the heuristic's verdict instead of obeying it, paints BOTH scan-out buffers (AWAYBOTH=1), keeps
+#   the hold exit on the one release path with navv22's "Restored: OK" notice, and makes a pass
+#   flight visible on the card (AWAYLOG=1: the summary every LOG_PERIOD_FRAMES exchanges plus the
+#   a:\NAVAWAY.LOG beacon written by the watchdog task).  The OSD plane is still not patched.
 #
 # WHAT IT DOES NOT CHANGE
 #   With AWAY=0 not one branch is taken: the log, the framebuffer, the firmware patch words, the
-#   CPU stores and the card files are navv26's, and test_navv31_equiv.py compares them against the
-#   released navv26 BIN in nine scenarios.  Nothing in port/gx9/navv2..navv26 is written: the build
-#   hashes the whole protected tree (and 30 released BINs + the shared card checker + verify_all.sh)
-#   before and after and refuses to publish on any change.
+#   CPU stores and the card files are navv28's, and test_navv31_equiv.py compares them against the
+#   released navv28 BIN in fourteen scenarios.  Nothing in port/gx9/navv2..navv28 is written: the
+#   build hashes the whole protected tree (and 32 released BINs + the shared card checker +
+#   verify_all.sh) before and after and refuses to publish on any change.
 #
 # THE SWITCHES (all default to "not enabled")
 #   REAL=1 / IDGATE=1 / SAFE=1 keep navv19's product defaults; the merged features are
 #   LUTHOOK=0 LUTPROBE=0 LUTSTR=0 SUBMIT_GUARD=0 GUARD_WIN=1 GUARD_MEASURE=0 PSTYLE_PROBE=0
-#   PSTYLE_ITEM=0x001F PSTYLE_VALUE=0 EXITWATCH=1 UNINSTALL=0; navv31 adds AWAY=0 AWAYKEY=0
-#   AWAYDOT=0.
+#   PSTYLE_ITEM=0x001F PSTYLE_VALUE=0 EXITWATCH=1 UNINSTALL=0; navv28 added AWAY=0 AWAYKEY=0
+#   AWAYDOT=0, and navv31 adds AWAYDB=0 AWAYBOTH=1 AWAYLOG=1.
 #
-# Baseline inputs: port/gx9/navv2..navv26 (including navv20/21/22/23/24/25), novahold, novanav,
-# hookdraw and repo/ are manifest-gated: hashed before the build and again before it exits, and the
-# build refuses to publish on any change.
+# Baseline inputs: port/gx9/navv2..navv28 (including navv20/21/22/23/24/25/26/27), novahold,
+# novanav, hookdraw and repo/ are manifest-gated: hashed before the build and again before it
+# exits, and the build refuses to publish on any change.
 #
-# Artefacts: out/GX9LDR_NAVV28.BIN (SEALED: raw + 40 B GX9S trailer) and out/NOVALANG_NAVV28.BIN
+# Artefacts: out/GX9LDR_NAVV31.BIN (SEALED: raw + 40 B GX9S trailer) and out/NOVALANG_NAVV31.BIN
 # (navv19's pack, byte-identical: navv31 adds no string to the language catalogue), plus the two
-# desktop cards (LUT pass-through + its no-LUT control).
+# desktop cards (GX9卡-LUT直通2 + GX9卡-LUT直通2-无LUT).
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -45,8 +47,8 @@ export PYTHONIOENCODING=utf-8
 export PYTHONDONTWRITEBYTECODE=1
 PY=${PY:-python}
 SRC="$NOVA/repo/developer/src"
-FINAL="$NOVA/out/GX9LDR_NAVV28.BIN"
-PACK_OUT="$NOVA/out/NOVALANG_NAVV28.BIN"
+FINAL="$NOVA/out/GX9LDR_NAVV31.BIN"
+PACK_OUT="$NOVA/out/NOVALANG_NAVV31.BIN"
 
 PARENT19="$NOVA/out/GX9LDR_NAVV19.BIN"
 PARENT19_SHA=c737e1bdd7555cee389ffb82526a075fc29f505df53428bdeef45d8897c57273
@@ -54,17 +56,23 @@ PARENT23="$NOVA/out/GX9LDR_NAVV23.BIN"
 PARENT23_SHA=db394096274b7904249ac26dfd050025d9af4e872d46455ef4e8c7729e75181f
 PARENT26="$NOVA/out/GX9LDR_NAVV26.BIN"
 PARENT26_SHA=3c1df6ae8d5dfca57e46846d3ebccebb22b7112c27f783aacdc09c4a385537f2
+PARENT28="$NOVA/out/GX9LDR_NAVV28.BIN"
+PARENT28_SHA=3d3e56aa1430ae4e5824669a28da6d7488b710ee1c555ba862f9d727ae663f67
+PARENT28_NM="$NOVA/port/gx9/navv28/out/navanav.nm.txt"
 
 # everything released before this build
-GUARD_BINS="$NOVA/out/GX9LDR_NOVAHOLD.BIN $NOVA/out/GX9LDR_NOVAHOLD_ZH.BIN $NOVA/out/GX9LDR_NOVAHOLD_PIN_ZH.BIN $NOVA/out/GX9LDR_NOVANAV.BIN $NOVA/out/GX9LDR_NOVANAV_EDIT.BIN $NOVA/out/GX9LDR_NAVV2.BIN $NOVA/out/GX9LDR_NAVV3.BIN $NOVA/out/GX9LDR_NAVV4.BIN $NOVA/out/GX9LDR_NAVV5.BIN $NOVA/out/GX9LDR_NAVV6.BIN $NOVA/out/GX9LDR_NAVV7.BIN $NOVA/out/GX9LDR_NAVV8.BIN $NOVA/out/GX9LDR_NAVV9.BIN $NOVA/out/GX9LDR_NAVV10.BIN $NOVA/out/GX9LDR_NAVV11.BIN $NOVA/out/GX9LDR_NAVV12.BIN $NOVA/out/GX9LDR_NAVV13.BIN $NOVA/out/GX9LDR_NAVV14.BIN $NOVA/out/GX9LDR_NAVV15.BIN $NOVA/out/GX9LDR_NAVV16.BIN $NOVA/out/GX9LDR_NAVV17.BIN $NOVA/out/GX9LDR_NAVV18.BIN $NOVA/out/GX9LDR_NAVV19.BIN $NOVA/out/GX9LDR_NAVV20.BIN $NOVA/out/GX9LDR_NAVV21.BIN $NOVA/out/GX9LDR_NAVV22.BIN $NOVA/out/GX9LDR_NAVV23.BIN $NOVA/out/GX9LDR_NAVV24.BIN $NOVA/out/GX9LDR_NAVV25.BIN $NOVA/out/GX9LDR_NAVV26.BIN"
-# the shared card checker and the release gate are NOT this build's to touch (they are pinned
-# fatally).  CURRENT.md / _todo.json are also not this build's to write, but they belong to the
-# LONG-TASK LEDGER: other agents update them while this build runs, so they are only REPORTED.
-PINNED_FILES="port/gx9/check_card_cfg.py verify_all.sh"
-WATCH_FILES="CURRENT.md _todo.json"
+GUARD_BINS="$NOVA/out/GX9LDR_NOVAHOLD.BIN $NOVA/out/GX9LDR_NOVAHOLD_ZH.BIN $NOVA/out/GX9LDR_NOVAHOLD_PIN_ZH.BIN $NOVA/out/GX9LDR_NOVANAV.BIN $NOVA/out/GX9LDR_NOVANAV_EDIT.BIN $NOVA/out/GX9LDR_NAVV2.BIN $NOVA/out/GX9LDR_NAVV3.BIN $NOVA/out/GX9LDR_NAVV4.BIN $NOVA/out/GX9LDR_NAVV5.BIN $NOVA/out/GX9LDR_NAVV6.BIN $NOVA/out/GX9LDR_NAVV7.BIN $NOVA/out/GX9LDR_NAVV8.BIN $NOVA/out/GX9LDR_NAVV9.BIN $NOVA/out/GX9LDR_NAVV10.BIN $NOVA/out/GX9LDR_NAVV11.BIN $NOVA/out/GX9LDR_NAVV12.BIN $NOVA/out/GX9LDR_NAVV13.BIN $NOVA/out/GX9LDR_NAVV14.BIN $NOVA/out/GX9LDR_NAVV15.BIN $NOVA/out/GX9LDR_NAVV16.BIN $NOVA/out/GX9LDR_NAVV17.BIN $NOVA/out/GX9LDR_NAVV18.BIN $NOVA/out/GX9LDR_NAVV19.BIN $NOVA/out/GX9LDR_NAVV20.BIN $NOVA/out/GX9LDR_NAVV21.BIN $NOVA/out/GX9LDR_NAVV22.BIN $NOVA/out/GX9LDR_NAVV23.BIN $NOVA/out/GX9LDR_NAVV24.BIN $NOVA/out/GX9LDR_NAVV25.BIN $NOVA/out/GX9LDR_NAVV26.BIN $NOVA/out/GX9LDR_NAVV27.BIN $NOVA/out/GX9LDR_NAVV28.BIN"
+# the shared card checker is NOT this build's to touch: it is pinned fatally.
+# CURRENT.md / _todo.json belong to the LONG-TASK LEDGER and verify_all.sh to the project-wide
+# release gate: other agents update them WHILE this build runs (they are shared files, not this
+# payload's), so they are WATCHED -- hashed before and after and REPORTED, never fatal.  Failing a
+# payload build because a colleague edited the ledger would make the build unreproducible; the
+# evidence that THIS build did not write them is the before/after hash pair printed below.
+PINNED_FILES="port/gx9/check_card_cfg.py"
+WATCH_FILES="CURRENT.md _todo.json verify_all.sh"
 NOVALANG_SHA=7a5365ddbfe3e0af16aaef0f54019302056936efe5754f8178d4f1df9c51fc1f
 NOVALANG_LEN=75008
-PROTECTED_DIRS="port/gx9/navv2 port/gx9/navv3 port/gx9/navv4 port/gx9/navv5 port/gx9/navv6 port/gx9/navv7 port/gx9/navv8 port/gx9/navv9 port/gx9/navv10 port/gx9/navv11 port/gx9/navv12 port/gx9/navv13 port/gx9/navv14 port/gx9/navv15 port/gx9/navv16 port/gx9/navv17 port/gx9/navv18 port/gx9/navv19 port/gx9/navv20 port/gx9/navv21 port/gx9/navv22 port/gx9/navv23 port/gx9/navv24 port/gx9/navv25 port/gx9/navv26 port/gx9/novahold port/gx9/novanav port/gx9/hookdraw repo"
+PROTECTED_DIRS="port/gx9/navv2 port/gx9/navv3 port/gx9/navv4 port/gx9/navv5 port/gx9/navv6 port/gx9/navv7 port/gx9/navv8 port/gx9/navv9 port/gx9/navv10 port/gx9/navv11 port/gx9/navv12 port/gx9/navv13 port/gx9/navv14 port/gx9/navv15 port/gx9/navv16 port/gx9/navv17 port/gx9/navv18 port/gx9/navv19 port/gx9/navv20 port/gx9/navv21 port/gx9/navv22 port/gx9/navv23 port/gx9/navv24 port/gx9/navv25 port/gx9/navv26 port/gx9/navv27 port/gx9/navv28 port/gx9/novahold port/gx9/novanav port/gx9/hookdraw repo"
 
 cd "$HERE"
 OUT=out
@@ -88,7 +96,7 @@ watched() {
     for f in $WATCH_FILES; do sha256sum "$f"; done )
 }
 
-echo "build_navv31.sh: hard constraint -- navv2..navv26/novahold/novanav/hookdraw/repo are inputs"
+echo "build_navv31.sh: hard constraint -- navv2..navv28/novahold/novanav/hookdraw/repo are inputs"
 GUARD_BEFORE=$(sha256sum $GUARD_BINS | awk '{print $1}' | tr '\n' ' ')
 PINNED_BEFORE=$(pinned)
 WATCH_BEFORE=$(watched)
@@ -107,11 +115,11 @@ fi
 echo "build_navv31.sh: protected source tree matches the pre-work manifest"
 
 case "$FINAL" in
-  *NOVAHOLD*|*NOVANAV*|*NAVV2.BIN|*NAVV3.BIN|*NAVV4.BIN|*NAVV5.BIN|*NAVV6.BIN|*NAVV7.BIN|*NAVV8.BIN|*NAVV9.BIN|*NAVV10.BIN|*NAVV11.BIN|*NAVV12.BIN|*NAVV13.BIN|*NAVV14.BIN|*NAVV15.BIN|*NAVV16.BIN|*NAVV17.BIN|*NAVV18.BIN|*NAVV19.BIN|*NAVV20.BIN|*NAVV21.BIN|*NAVV22.BIN|*NAVV23.BIN|*NAVV24.BIN|*NAVV25.BIN|*NAVV26.BIN)
+  *NOVAHOLD*|*NOVANAV*|*NAVV2.BIN|*NAVV3.BIN|*NAVV4.BIN|*NAVV5.BIN|*NAVV6.BIN|*NAVV7.BIN|*NAVV8.BIN|*NAVV9.BIN|*NAVV10.BIN|*NAVV11.BIN|*NAVV12.BIN|*NAVV13.BIN|*NAVV14.BIN|*NAVV15.BIN|*NAVV16.BIN|*NAVV17.BIN|*NAVV18.BIN|*NAVV19.BIN|*NAVV20.BIN|*NAVV21.BIN|*NAVV22.BIN|*NAVV23.BIN|*NAVV24.BIN|*NAVV25.BIN|*NAVV26.BIN|*NAVV27.BIN|*NAVV28.BIN)
     echo "build_navv31.sh: refusing to write $FINAL (a protected artefact name)" >&2; exit 1 ;;
 esac
 
-for p in "$PARENT19" "$PARENT23" "$PARENT26"; do
+for p in "$PARENT19" "$PARENT23" "$PARENT26" "$PARENT28"; do
   if [ ! -f "$p" ]; then echo "build_navv31.sh: missing parent artefact $p" >&2; exit 1; fi
 done
 now19=$(sha256sum "$PARENT19" | cut -d' ' -f1)
@@ -131,7 +139,14 @@ if [ "$now26" != "${PARENT26_SHA}" ]; then
   echo "build_navv31.sh:   got  $now26" >&2
   exit 1
 fi
-echo "build_navv31.sh: parents -- navv19 $now19 / navv23 $now23 / navv26 $now26"
+now28=$(sha256sum "$PARENT28" | cut -d' ' -f1)
+if [ "$now28" != "$PARENT28_SHA" ]; then
+  echo "build_navv31.sh: $PARENT28 is not the navv28 this directory was copied from" >&2
+  echo "build_navv31.sh:   want $PARENT28_SHA" >&2
+  echo "build_navv31.sh:   got  $now28" >&2
+  exit 1
+fi
+echo "build_navv31.sh: parents -- navv19 $now19 / navv23 $now23 / navv26 $now26 / navv28 $now28"
 
 echo "build_navv31.sh: page0_fields.h + page9_fields.h + p23_fields.h <- the two items.json files (gen_fields.py --check)"
 "$PY" -B gen_fields.py --check
@@ -269,18 +284,24 @@ got = hashlib.sha256(b).hexdigest()
 if got != want:
     sys.exit("pack sha256 %s != %s" % (got, want))
 open(dst, "wb").write(b)
-print("  NOVALANG_NAVV28.BIN <- NOVALANG_NAVV19.BIN  %d B %s" % (len(b), got))
+print("  NOVALANG_NAVV31.BIN <- NOVALANG_NAVV19.BIN  %d B %s" % (len(b), got))
 PYEOF
 
 echo "build_navv31.sh: static checks (check_navv31.py)"
 "$PY" -B check_navv31.py --elf "$OUT/navv31.elf" --bin "$OUT/navv31.bin" \
       --sealed "$OUT/navv31.sealed.bin" --nm "$OUT/navanav.nm.txt"
 
-echo "build_navv31.sh: the EQUIVALENCE suite -- AWAY=0 is navv26, byte for byte, in fourteen scenarios"
-"$PY" -B test_navv31_equiv.py --bin "$OUT/navv31.sealed.bin" --parent "$PARENT26"
-echo "build_navv31.sh: the AWAY suite -- pass-through, the auto-arm, the live apply hook, the toggle,"
-echo "                   the one release path, the OSD skip, the marker and the rest of navv26"
+echo "build_navv31.sh: the EQUIVALENCE suite -- AWAY=0 is navv28, byte for byte, 14 scenarios"
+"$PY" -B test_navv31_equiv.py --bin "$OUT/navv31.sealed.bin" --parent "$PARENT28" \
+      --parent-nm "$PARENT28_NM"
+echo "build_navv31.sh: the AWAY suite -- pass-through, the LUT kept alive, the press-edge toggle,"
+echo "                   the pixel-guard regression, the both-buffer paint, the notice, the beacon"
 "$PY" -B test_navv31_away.py --bin "$OUT/navv31.sealed.bin" --nm "$OUT/navanav.nm.txt"
+echo "build_navv31.sh: the Fn2 detector suite -- edge, debounce, hold, masked bit, no release needed"
+"$PY" -B test_navv31_fn2.py --bin "$OUT/navv31.sealed.bin" --nm "$OUT/navanav.nm.txt"
+echo "build_navv31.sh: the ROOT-CAUSE control -- the released navv28 BIN next to this one"
+"$PY" -B test_navv31_rootcause.py --bin28 "$PARENT28" --nm28 "$PARENT28_NM" \
+      --bin31 "$OUT/navv31.sealed.bin" --nm31 "$OUT/navanav.nm.txt"
 
 echo "build_navv31.sh: the PARENT suites, unmodified, on this BIN (navv19..navv26, 2000+ checks)"
 sh run_parents.sh "$OUT/navv31.sealed.bin" "$OUT/navanav.nm.txt"
@@ -352,13 +373,13 @@ echo "build_navv31.sh: artefact $FINAL $(wc -c < "$FINAL" | tr -d ' ') B sha256=
   echo "raw_sha256=$(sha256sum "$OUT/navv31.bin" | cut -d' ' -f1)"
   echo "sealed_sha256=$(sha256sum "$OUT/navv31.sealed.bin" | cut -d' ' -f1)"
   echo "pack=$(wc -c < "$PACK_OUT" | tr -d ' ') pack_sha256=$(sha256sum "$PACK_OUT" | cut -d' ' -f1)"
-  echo "parent19=$PARENT19_SHA parent23=$PARENT23_SHA parent26=$PARENT26_SHA"
+  echo "parent19=$PARENT19_SHA parent23=$PARENT23_SHA parent26=$PARENT26_SHA parent28=$PARENT28_SHA"
   echo "items0_json_sha256=$(sha256sum "$NOVA/out/page0-map/items.json" | cut -d' ' -f1)"
   echo "items9_json_sha256=$(sha256sum "$NOVA/out/page-map-others/items.json" | cut -d' ' -f1)"
   echo "entry_symbol=0x$ENTRY_SYM at 0x00A13000+8"
   echo "seal=kit/payload_seal.py seal --fw-ver 0x0151 --abi 1 --flags 1; trailer=40 B after the GXLD image"
-  echo "switches=AWAY=0 AWAYKEY=0 AWAYDOT=0 LUTHOOK=0 LUTPROBE=0 LUTSTR=0 SUBMIT_GUARD=0 GUARD_WIN=1 GUARD_MEASURE=0 PSTYLE_PROBE=0 PSTYLE_ITEM=0x001F PSTYLE_VALUE=0 EXITWATCH=1 UNINSTALL=0 (REAL=1 IDGATE=1 SAFE=1 are navv19's product defaults)"
-  echo "away=AWAY=1 keeps the swap hook installed and passes EVERY exchange through (no suppression, no composition, no index rewrite); the LUT engine is armed once at install; Fn2 is a tap toggle; the OSD plane is not patched (osdskip=1); FRAMES/HOLD and the 30 s deadline are inert"
+  echo "switches=AWAY=0 AWAYKEY=0 AWAYDOT=0 AWAYDB=0 AWAYBOTH=1 AWAYLOG=1 LUTHOOK=0 LUTPROBE=0 LUTSTR=0 SUBMIT_GUARD=0 GUARD_WIN=1 GUARD_MEASURE=0 PSTYLE_PROBE=0 PSTYLE_ITEM=0x001F PSTYLE_VALUE=0 EXITWATCH=1 UNINSTALL=0 (REAL=1 IDGATE=1 SAFE=1 are navv19's product defaults)"
+  echo "away=AWAY=1 keeps the swap hook installed and passes EVERY exchange through; the LUT engine is armed once at install; Fn2 toggles on the PRESS edge (navv31) and a 2 s hold exits with navv22 notice; AWAYBOTH=1 paints both scan-out buffers; AWAYLOG=1 writes the pass summary + a:\\NAVAWAY.LOG; the pixel heuristic is recorded (awaypix=) not obeyed; the OSD plane is not patched (osdskip=1); FRAMES/HOLD and the 30 s deadline are inert"
   echo "release_path=nova_release_run()/nova_release_finish(); 4 triggers Fn2/menu/watchdog/hard + budget/first-frame/install-fail"
   echo "lut=two sites 0x0403F31E (bl) + 0x0403F7B6 (b.w) -> one trampoline 0x03E9F0EC -> lut_relay.S (zero stack), LR split at 0x0403E07A"
   echo "guard_regions=WIN 0x06137C90+0x4740 (contains MIR 0x0613B518+0x664) + EEP 0x03EAF000+0x664 + CTR 0x03E9F100+0x20"
@@ -384,15 +405,15 @@ if [ "$GUARD_AFTER" != "$GUARD_BEFORE" ]; then
 fi
 PINNED_AFTER=$(pinned)
 if [ "$PINNED_AFTER" != "$PINNED_BEFORE" ]; then
-  echo "build_navv31.sh: port/gx9/check_card_cfg.py / CURRENT.md / _todo.json / verify_all.sh changed" >&2
+  echo "build_navv31.sh: port/gx9/check_card_cfg.py changed during this build -- refusing" >&2
   echo "$PINNED_AFTER" > "$OUT/pinned-after.txt"
   echo "$PINNED_BEFORE" > "$OUT/pinned-before.txt"
   diff -u "$OUT/pinned-before.txt" "$OUT/pinned-after.txt" >&2 || true
   exit 1
 fi
-echo "build_navv31.sh: protected tree unchanged; $(echo $GUARD_BINS | wc -w | tr -d ' ') parent BINs sha256 identical before and after; check_card_cfg.py/verify_all.sh untouched"
+echo "build_navv31.sh: protected tree unchanged; $(echo $GUARD_BINS | wc -w | tr -d ' ') released BINs sha256 identical before and after; check_card_cfg.py untouched"
 if [ "$(watched)" != "$(echo "$WATCH_BEFORE")" ]; then
-  echo "build_navv31.sh: note -- CURRENT.md/_todo.json changed during this build (the long-task ledger is shared; this build never writes them)"
+  echo "build_navv31.sh: note -- CURRENT.md/_todo.json/verify_all.sh changed during this build (shared ledger/gate; this build never writes them; hashes in out/pinned-*.txt)"
 fi
 
 echo
@@ -400,6 +421,6 @@ echo "build_navv31.sh: PASS"
 echo "  artefact : $FINAL ($(wc -c < "$FINAL" | tr -d ' ') B)"
 echo "  raw      : $OUT/navv31.bin ($(wc -c < "$OUT/navv31.bin" | tr -d ' ') B)"
 echo "  pack     : $PACK_OUT ($(wc -c < "$PACK_OUT" | tr -d ' ') B, navv19's)"
-echo "  switches : a card that spells nothing is navv26 (AWAY=0); AWAY=1 is the pass-through"
-echo "  cards    : GX9卡-LUT直通 (AWAY=1 LUTHOOK=1 LUTSTR=4 REAL=0) + GX9卡-LUT直通-无LUT"
-echo "  recovery : tap Fn2 to see the menu, hold Fn2 2 s / Exit NOVA / pull the card to leave"
+echo "  switches : a card that spells nothing is navv28 (AWAY=0); AWAY=1 is the pass-through"
+echo "  cards    : GX9卡-LUT直通2 (AWAY=1 LUTHOOK=1 LUTSTR=4 REAL=0 + AWAYBOTH/AWAYLOG) + GX9卡-LUT直通2-无LUT"
+echo "  recovery : TAP Fn2 (press) for the menu, tap again to leave, hold 2 s for a full release"

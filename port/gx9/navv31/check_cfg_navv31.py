@@ -14,10 +14,11 @@ It judges one a:\\NOVAHOLD.CFG against THIS payload's contract:
   --profile main   GX9卡-navv26-总卡 : REAL=1 SUBMIT_GUARD=1 LUTHOOK=0, every other navv26 switch
                    at its default (LUTPROBE=0 LUTSTR=0 EXITWATCH=1 UNINSTALL=0 GUARD_WIN=1
                    GUARD_MEASURE=0 PSTYLE_PROBE=0 PSTYLE_ITEM=0x001F PSTYLE_VALUE=0).
-  --profile lut    GX9卡-LUT直通 : AWAY=1 LUTHOOK=1 LUTSTR=4 REAL=0 (+ the navv19 read gates
-                   SAFE=1 IDGATE=1).  This is the pass-through card: the LUT is armed at install
-                   and the camera draws its own live view, so the operator finally SEES it.
-  --profile lutoff GX9卡-LUT直通-无LUT : AWAY=1 LUTHOOK=0 -- the control.  Same firmware path, no
+  --profile lut    GX9卡-LUT直通2 : AWAY=1 LUTHOOK=1 LUTSTR=4 REAL=0 (+ the navv19 read gates
+                   SAFE=1 IDGATE=1, and the three navv31 detector keys AWAYBOTH=1 AWAYLOG=1
+                   AWAYDB=0).  This is the pass-through card: the LUT is armed at install and the
+                   camera draws its own live view, so the operator finally SEES it.
+  --profile lutoff GX9卡-LUT直通2-无LUT : AWAY=1 LUTHOOK=0 -- the control.  Same firmware path, no
                    LUT engine: factory picture, no section byte written (reports/navv31 5.3).
   --profile off    GX9卡-navv26-全关 : the task's all-off list, spelled:
                    REAL=0 LUTHOOK=0 LUTPROBE=0 LUTSTR=0 SUBMIT_GUARD=0 PSTYLE_PROBE=0 UNINSTALL=0
@@ -59,9 +60,14 @@ KNOWN = {
     "LUTHOOK": (0, 1), "LUTSTR": (0, 4), "FUSE": (0, 1), "SAFE": (0, 1), "IDGATE": (0, 1),
     "EXITWATCH": (0, 1), "UNINSTALL": (0, 1), "SEL": (0, 1 << 20), "VAL0": (0, 1 << 20),
     "VAL1": (0, 1 << 20), "VAL2": (0, 1 << 20), "VAL3": (0, 1 << 20),
-    # navv31
+    # navv31 (AWAY mode) + navv31's three detector keys
     "AWAY": (0, 1), "AWAYKEY": (0, 0xFFFFFFFF), "AWAYDOT": (0, 1),
+    "AWAYDB": (0, 8), "AWAYBOTH": (0, 1), "AWAYLOG": (0, 1),
 }
+
+# a key a card may leave unspelled: the payload's own default decides, and it must be the value the
+# profile wants.  Spell them to document the card; leave them out and the default still holds.
+DEFAULTS = {"EXITWATCH": 1, "AWAYBOTH": 1, "AWAYLOG": 1, "AWAYDB": 0}
 
 PROFILES = {
     "main": {"REAL": 1, "SUBMIT_GUARD": 1, "LUTHOOK": 0, "LUTPROBE": 0, "LUTSTR": 0,
@@ -74,10 +80,11 @@ PROFILES = {
     # navv31: the LUT pass-through card.  REAL=0 on purpose: this card must not change a camera
     # setting, only show the LUT that the section carries.
     "lut": {"AWAY": 1, "LUTHOOK": 1, "LUTPROBE": 0, "LUTSTR": 4, "REAL": 0, "SUBMIT_GUARD": 0,
-            "PSTYLE_PROBE": 0, "UNINSTALL": 0, "GUARD_MEASURE": 0, "SAFE": 1, "IDGATE": 1},
+            "PSTYLE_PROBE": 0, "UNINSTALL": 0, "GUARD_MEASURE": 0, "SAFE": 1, "IDGATE": 1,
+            "AWAYBOTH": 1, "AWAYLOG": 1, "AWAYDB": 0},
     # ... and the control: the same pass-through with the engine off (nothing LUT is written).
     "lutoff": {"AWAY": 1, "LUTHOOK": 0, "LUTPROBE": 0, "LUTSTR": 4, "REAL": 0, "SAFE": 1,
-               "IDGATE": 1},
+               "IDGATE": 1, "AWAYBOTH": 1, "AWAYLOG": 1, "AWAYDB": 0},
 }
 
 FAILS, PASSES = [], []
@@ -144,14 +151,22 @@ def main() -> int:
                                            if kv.get("AWAYKEY", 0) == 0
                                            else hex(kv.get("AWAYKEY", 0))))
     ck(kv.get("EXITWATCH", 1) in (0, 1), "EXITWATCH is 0 or 1 (default 1 = the watchdog)")
+    # navv31's three detector keys: inert unless AWAY=1, and each has a legal value
+    for k, lo, hi in (("AWAYDB", 0, 8), ("AWAYBOTH", 0, 1), ("AWAYLOG", 0, 1)):
+        v = kv.get(k, DEFAULTS[k])
+        ck(lo <= v <= hi, "%s=%d is inside %d..%d (default %d)" % (k, v, lo, hi, DEFAULTS[k]))
+    ck(kv.get("AWAYBOTH", 1) == 1,
+       "AWAYBOTH is 1: the menu is painted into BOTH scan-out buffers (the field fix)")
+    ck(kv.get("AWAYLOG", 1) == 1,
+       "AWAYLOG is 1: the pass flight writes its summary and the a:\\NAVAWAY.LOG beacon")
     if a.profile:
         want = PROFILES[a.profile]
         for k, v in want.items():
             # EXITWATCH is the one switch a card may leave UNSPELLED on purpose: its default is 1
             # and spelling it would add a wd= token navv19 never prints (navv22's rule).
-            got = kv.get(k, 1 if k == "EXITWATCH" else None)
+            got = kv.get(k, DEFAULTS.get(k))
             ck(got == v, "profile %s: %s=%s" % (a.profile, k, hex(v) if v > 9 else v),
-               "absent (default)" if got is None else (hex(got) if got > 9 else got))
+               "absent (default)" if k not in kv else (hex(got) if got > 9 else got))
         if a.profile == "off":
             ck(kv.get("EXITWATCH", 1) == 1,
                "profile off: the watchdog stays ON by default (it is not a log-visible switch)")

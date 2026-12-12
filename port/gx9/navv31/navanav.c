@@ -2019,6 +2019,21 @@ static u32 away_take_for_exit(void)
     return 1u;
 }
 
+/* navv31: the exit notice goes into both buffers for the same reason the menu does: which one the
+ * panel scans is not readable from here, and "Restored: OK" is the ONLY confirmation the operator
+ * gets that the payload is gone.  navv22's notice_paint() paints st.front; this paints the other
+ * half of the pair with the same code and puts st.front back. */
+static void away_notice_both(void)
+{
+    u32 f;
+    if (!cfg.awayboth || !st.back || st.back == st.front || !st.composed) return;
+    f = st.front;
+    st.front = st.back;
+    notice_paint(rep_prelim_bad());
+    st.front = f;
+}
+
+
 /* AWAYDOT: a 2x2 magenta marker in the top-right corner of the buffer the NEXT swap scans.
  * It is a lab tracer, not a UI: it is painted into the BACK buffer, which the funnel's real swap
  * makes visible for exactly the frames the camera does not redraw -- so on hardware it can blink
@@ -2234,7 +2249,7 @@ u32 hook_swap(u32 surface, u32 *idxp)
             }
             if (st.exit_req) {                   /* the notice is up (or starting): hold it */
                 u32 svc2 = nova_exit_service();
-                if (svc2 == 1u) return nova_suppress(idxp);
+                if (svc2 == 1u) { away_notice_both(); return nova_suppress(idxp); }
                 if (svc2 == 2u) return 0u;
             }
         }
@@ -2948,7 +2963,7 @@ static void log_emit(u32 mode)
     if (cfg.away) {
         sb_s(&s, "\naway=1");
         sb_s(&s, " awaystate=");
-        if (!st.away) sb_s(&s, "off");
+        if (!st.away || st.released) sb_s(&s, "off");   /* navv31: a released flight is over */
         else sb_s(&s, st.away_menu ? "menu" : "pass");
         sb_s(&s, " awaysw="); sb_d(&s, st.away_sw);
         sb_s(&s, " apass="); sb_d(&s, st.away_pass);

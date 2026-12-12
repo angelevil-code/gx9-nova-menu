@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""mk_cards_navv31.py -- the TWO navv31 desktop cards (LUT pass-through + its no-LUT control).
+"""mk_cards_navv31.py -- the TWO navv31 desktop cards (LUT pass-through 2 + its no-LUT control).
 
-  GX9卡-LUT直通         AWAY=1 LUTHOOK=1 LUTSTR=4 REAL=0.  The card this delivery exists for:
+  GX9卡-LUT直通2        AWAY=1 LUTHOOK=1 LUTSTR=4 REAL=0.  The card this delivery exists for:
                         the swap hook keeps a hook installed (Fn2), the LUT engine is armed ONCE
                         at install, and every exchange is passed through -- the camera's own live
                         frame, with the LUT applied by the firmware, is what the LCD scans.
                         a:\\NOVALUT.BIN is the INVERTED table (Y' = 63-Y, Cb/Cr unchanged), so a
                         correct picture is a NEGATIVE: white paper turns black.  That is visible
                         from a metre away, which is the point (reports/lut-jpeg-test 1).
-  GX9卡-LUT直通-无LUT   AWAY=1 LUTHOOK=0.  The control: the SAME firmware path (same hook site,
+  GX9卡-LUT直通2-无LUT  AWAY=1 LUTHOOK=0.  The control: the SAME firmware path (same hook site,
                         same pass-through, same Fn2 toggle) with no LUT engine.  No section byte is
                         written, a:\\NOVALUT.BIN is never opened, and the picture must be the
                         factory picture -- normal, not inverted.  Comparing the two cards isolates
@@ -36,8 +36,8 @@ sys.dont_write_bytecode = True
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 OUT = ROOT / "out"
-BIN = OUT / "GX9LDR_NAVV28.BIN"
-PACK = OUT / "NOVALANG_NAVV28.BIN"
+BIN = OUT / "GX9LDR_NAVV31.BIN"
+PACK = OUT / "NOVALANG_NAVV31.BIN"
 PACK_LEN = 75008
 PACK_SHA = "7a5365ddbfe3e0af16aaef0f54019302056936efe5754f8178d4f1df9c51fc1f"
 LUTSRC = ROOT / "out" / "lut-jpeg-test" / "NOVALUT.BIN"
@@ -45,13 +45,10 @@ LUT_LEN = 2948
 LUT_SHA = "6cbcb8adf831fc1e98487cf766de462169bf1311022e4171da099f599d189408"
 TRAILER = 40
 
-CFG = """# navv31: AWAY = the LUT pass-through mode.  Only the keys below matter.
+CFG = """# navv31 AWAY card (unspelled keys keep the payload default)
 HOOK=1
-DRAW=1
 PROBE=0
 FRAMES=6000
-HOLD=0
-SETTLE=3000
 OSDOFF=1
 MUTEKEY=0
 REAL=0
@@ -67,8 +64,6 @@ KEY_NEXT=0x20
 KEY_SET=0x1000
 KEY_BACK=0x480
 UIHOOK=0
-UIQ=0
-UITEST=0
 LUTPROBE=0
 LUTHOOK={luthook}
 LUTSTR=4
@@ -85,16 +80,20 @@ FUSE=0
 SAFE=1
 IDGATE=1
 AWAY=1
+AWAYDB=0
+AWAYBOTH=1
+AWAYLOG=1
 """
 
 SIX_KEYS = ("KEY_UP=0x08", "KEY_PREV=0x40", "KEY_DOWN=0x10", "KEY_NEXT=0x20",
             "KEY_SET=0x1000", "KEY_BACK=0x480")
 
 CARDS = [
-    dict(name="GX9卡-LUT直通", profile="lut", luthook=1,
-         line="AWAY=1 LUTHOOK=1 LUTSTR=4 REAL=0（NOVALUT.BIN = 反相表：画面应当是“负片”）",
-         what="看到的就是 LUT：取景画面应当整幅反相（白纸变黑、黑字变白），菜单不占屏"),
-    dict(name="GX9卡-LUT直通-无LUT", profile="lutoff", luthook=0,
+    dict(name="GX9卡-LUT直通2", profile="lut", luthook=1,
+         line="AWAY=1 LUTHOOK=1 LUTSTR=4 REAL=0 AWAYBOTH=1 AWAYLOG=1（NOVALUT.BIN = 反相表）",
+         what="看到的就是 LUT：取景画面应当整幅反相（白纸变黑、黑字变白），菜单不占屏；"
+              "Fn2 点一下进菜单、再点一下回取景、按住 2 秒退出"),
+    dict(name="GX9卡-LUT直通2-无LUT", profile="lutoff", luthook=0,
          line="AWAY=1 LUTHOOK=0（对照卡：同样的直通路径，不装 LUT 引擎）",
          what="取景画面应当完全正常（不反相），这是“画面变了”到底是不是 LUT 造成的唯一对照"),
 ]
@@ -115,18 +114,21 @@ CARD_TAIL = """════ navv31：LUT 直通（AWAY）—— 这次 LUT 是�
   1) 开机后取景画面 = 相机自己的实时取景（不是我们的菜单，也不是冻结的一帧）。
      屏幕上不该出现我们的界面；画面应当会随镜头移动而实时变化。
   2) 本卡的 NOVALUT.BIN 是“反相表”（Y' = 63 - Y，颜色不动）：
-     · 直通卡（GX9卡-LUT直通）：取景应当是【整幅负片】—— 白纸变黑、黑字变白；
-     · 无 LUT 对照卡（GX9卡-LUT直通-无LUT）：取景应当【完全正常】。
+     · 直通卡（GX9卡-LUT直通2）：取景应当是【整幅负片】—— 白纸变黑、黑字变白；
+     · 无 LUT 对照卡（GX9卡-LUT直通2-无LUT）：取景应当【完全正常】。
      两张卡必须是“明显不同”的两种画面。若两张一样正常 → LUT 没有作用到取景链（见第 5 节）。
   3) 相机自己的 OSD（对焦框/参数/网格）应当照常显示 —— 本卡虽然写了 OSDOFF=1，
      但 AWAY 下我们故意不碰 OSD 平面（日志 osdskip=1），这一条同时也在回答
      “LUT 会不会依赖关掉 OSD 才生效”。
-  4) 按住 Fn2 再松开（一“点”）= 切到我们的菜单（这时才抢屏）；再点一次 = 回到取景。
+  4) **Fn2 点一下（按下即生效，不用等松开）= 切到我们的菜单**（这时才抢屏）；
+     **再点一下 = 回到取景**（菜单里 LUT 照常生效，退出菜单 LUT 继续）。
+  5) 菜单里第 6 页（Looks）可以改 LUT 强度：改完确认，回到取景立刻能看到变化。
 
 【怎么操作】
   · 插卡 -> 开机（约 3 秒 settle）-> 看取景画面。
-  · 点 Fn2：进菜单。菜单里可以照常用上下/确认；**再点一次 Fn2** 回到取景。
-  · 按住 Fn2 约 2 秒：退出载荷，回到相机标准状态（屏幕显示 Restored: OK）。
+  · **点一下 Fn2**：进菜单（按下就切，navv31 修的就是这一步）。菜单里可以照常用上下/确认；
+    **再点一下 Fn2** 回到取景。
+  · **按住 Fn2 约 2 秒**：退出载荷，屏幕显示 Restored: OK，然后回到相机标准状态。
   · 也可以直接拔卡：看门狗会在两秒左右把一切还原。
   · 完全清空 RAM：拔电池 >= 2 分钟（GX9 关机并不清 RAM）。
 
@@ -134,9 +136,22 @@ CARD_TAIL = """════ navv31：LUT 直通（AWAY）—— 这次 LUT 是�
   装好（when=install）之后应当有：
       away=1 awaystate=pass awaylut=1 awaykey=0x00000080 osdskip=1
       luthook=1 lutst=1 lutcard=1 lutstr=4 lutf=<会增长> apbl=<会增长>
-  · lutf/acbl 是固件每调用一次 LUT apply 就 +1 的计数；只要它在长，
+      awaytap=0 awayseen=0 awaypix=0x00 awaydb=0 awayboth=1 awaylog=1
+  · lutf/apbl 是固件每调用一次 LUT apply 就 +1 的计数；只要它在长，
     就证明我们的钩子在“不抢屏”的前提下仍然被固件调用（这是本卡最关键的一行）。
-  · awaystate=menu 表示现在菜单占着屏（点过 Fn2）；回到取景会变回 pass。
+  · 直通期间每隔 200 次交换，载荷会自己把摘要重写一次（when=final）——
+    navv28 在直通里一行都不写，所以“按了没反应”和“钩子没跑”在卡上分不出来。
+  · **awaytap / awayseen / awayfn2 / awaypix** 是 navv31 新增的四个数，专门回答
+    “Fn2 到底有没有被看见”：
+        seen=按下沿被看见的次数（含安装时就按住的，那种不算事件）
+        tap =真正变成“切菜单”的次数
+        fn2 =上一次按住的毫秒数（<2000 = 点按，>=2000 = 长按退出）
+        pix =切换那一帧，安装期像素体检对它给出的判决（0x00 = 会通过；
+              非 0 = navv28 会因此拒绝画菜单、把这次点按吞掉，navv31 只记录、照样画）
+  · 每次状态变化，看门狗任务还会把一行写进卡根目录的 **a:\\NAVAWAY.LOG**（AWAYLOG=1 时），
+    例如 `NAVV31 away=1 state=menu tap=1 seen=1 ent=1 ex=0 bad=0 fn2ms=0 pix=0x00 ...`。
+    拔卡前最后一件事是什么，这个文件一定记得住。
+  · awaystate=menu 表示现在菜单占着屏（点过 Fn2）；回到取景会变回 pass；退出后是 off。
   · 退出后：exit=hard（或 menu/card）、released=1、restore=ok、两个 LUT 站点字回到原值。
 
 【不要做的事】
@@ -180,6 +195,11 @@ def verify_cards(blob: bytes, lutbin: bytes, cases) -> int:
                            tok("osdskip") == "1" and tok("osdoff") == "0"))
             checks.append(("awaykey=0x80 (a tap on Fn2, not the 0x480 hold word)",
                            tok("awaykey") == "0x00000080"))
+            checks.append(("the card spells AWAYBOTH=1 AWAYLOG=1 AWAYDB=0",
+                           tok("awayboth") == "1" and tok("awaylog") == "1"
+                           and tok("awaydb") == "0"))
+            checks.append(("the detector starts idle (awaytap=0 awayseen=0)",
+                           tok("awaytap") == "0" and tok("awayseen") == "0"))
             for _ in range(5):
                 m.wrapper()
             H.call(m, syms, "log_periodic")
@@ -221,17 +241,46 @@ def verify_cards(blob: bytes, lutbin: bytes, cases) -> int:
                                and m.u32(0x0403F7B6) == 0xB8EBF7FF))
             checks.append(("no suppression machinery ran (eglw=0)", tok("eglw") == "0"))
             # THE PRODUCT RULE, on the card's OWN masks (KEY_BACK=0x480 contains the AF/AE bit):
-            # one tap must open the menu, not release the payload.
-            H.press(m, 0x480)
-            H.release_key(m)
+            # ONE PRESS opens the menu (navv31's fix -- navv28 waited for the release sample),
+            # and the release must not release the payload.
+            T.write_key(m, 0x480)
+            m.wrapper()                                    # the PRESS sample only
             H.call(m, syms, "log_periodic")
-            checks.append(("a Fn2 tap opens the menu (no release)",
-                           tok("awaystate") == "menu" and tok("released") is None))
-            H.press(m, 0x480)
-            H.release_key(m)
+            checks.append(("ONE press sample opens the menu (navv31: the press is the event)",
+                           tok("awaystate") == "menu" and tok("awaytap") == "1"
+                           and tok("released") is None))
+            T.write_key(m, 0)
+            m.wrapper()                                    # the release
+            H.call(m, syms, "log_periodic")
+            checks.append(("the release changes nothing (still menu, still one tap)",
+                           tok("awaystate") == "menu" and tok("awaytap") == "1"))
+            T.write_key(m, 0x480)
+            m.wrapper()
+            T.write_key(m, 0)
+            m.wrapper()
             H.call(m, syms, "log_periodic")
             checks.append(("a second tap returns to the live view",
                            tok("awaystate") == "pass" and tok("awaysw") == "2"))
+            if profile == "lut":
+                raw2 = bytes(m.uc.mem_read(sec, 0xB78))
+                checks.append(("the LUT section is still ours after the menu cycle",
+                               raw2[4] == 0x07 and raw2[0xB70:0xB78] == b"NVILTX3L"))
+            # the hold: 2 s -> EXIT_HARD with navv22's notice, then the restore
+            T.write_key(m, 0x480)
+            m.wrapper()
+            m.clock += 2100
+            m.wrapper()
+            H.call(m, syms, "log_periodic")
+            checks.append(("holding 2 s requests the hard exit (exit=hard)",
+                           tok("exit") == "hard"))
+            checks.append(("... and the notice is up first (released=0)",
+                           tok("released") == "0"))
+            m.clock += 2100
+            m.wrapper()
+            checks.append(("after the notice hold the flight is released (restore=ok)",
+                           tok("released") == "1" and tok("restore") == "ok"))
+            checks.append(("... and the funnel is the camera's again",
+                           m.u32(H.FUNNEL) == H.FUNNEL_ORIG))
         except (SystemExit, Exception) as exc:                        # noqa: BLE001
             checks.append(("boots", False))
             print("     x %s: %s" % (type(exc).__name__, exc))

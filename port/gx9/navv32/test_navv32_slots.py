@@ -75,11 +75,15 @@ def group(name):
 
 
 def gstat():
+    """GROUPS[i] records the counts at the START of group i, so the work of group i-1 is the
+    delta between GROUPS[i-1] and GROUPS[i] -- label the delta with the group it belongs to."""
     out, prev = [], (0, 0)
-    for name, p, f in GROUPS:
-        out.append("%s %d/%d" % (name, p - prev[0], f - prev[1]))
+    for i, (name, p, f) in enumerate(GROUPS):
+        label = GROUPS[i - 1][0] if i else "head"
+        out.append("%s %d/%d" % (label, p - prev[0], f - prev[1]))
         prev = (p, f)
-    out.append("tail %d/%d" % (len(PASSES) - prev[0], len(FAILS) - prev[1]))
+    out.append("%s %d/%d" % (GROUPS[-1][0] if GROUPS else "all",
+                            len(PASSES) - prev[0], len(FAILS) - prev[1]))
     return "  ".join(out)
 
 
@@ -413,6 +417,29 @@ def main() -> int:
         ck(nodes(m) == packed["inv"], "F: ... and the default table is loaded", badname)
         ck(sig_serial(m) == inv_crc_serial,
            "F: ... with the content-hash serial (the card is still a slot card)", badname)
+    # renaming a slot WITHOUT choosing a boot slot: the boot stays slot 0, the rename applies on
+    # a menu switch to that slot
+    m = boot(blob, syms, {b"a:\\NOVALUT.BIN": inv_file,
+                          b"a:\\CUSTOM1.BIN": lut_file(packed["s0"], 0x9999)},
+             AWAY=1, LUTHOOK=1, LUTSTR=4, LUTNAME1="CUSTOM1.BIN")
+    ck(H.tok(m, "lutfile") == "NOVALUT.BIN", "F: LUTNAME1 alone boots slot 0's NOVALUT.BIN",
+       H.tok(m, "lutfile"))
+    ck(H.tok(m, "lutslot") == "0", "F: ... and lutslot=0")
+    ck(sig_serial(m) == inv_crc_serial,
+       "F: ... signed by the content hash (a renamed slot still makes this a slot card)")
+    m = boot(blob, syms, {b"a:\\NOVALUT.BIN": inv_file,
+                          b"a:\\CUSTOM1.BIN": lut_file(packed["s0"], 0x9999)},
+             AWAY=1, LUTHOOK=1, LUTSTR=4, PAGE=6, SEL=3, LUTNAME1="CUSTOM1.BIN")
+    tap(m)
+    live(m, syms)
+    P.press(m, T.M_SET)
+    P.press(m, T.M_DOWN)
+    P.press(m, T.M_SET)
+    ck(H.call(m, syms, "ui_value_get", 3) == 1, "F: the menu moved to the renamed slot 1")
+    live(m, syms)
+    ck(H.tok(m, "lutfile") == "CUSTOM1.BIN", "F: the renamed file is opened", H.tok(m, "lutfile"))
+    ck(nodes(m) == packed["s0"], "F: its table is in the section")
+    ck(sig_serial(m) == crcs["s0"], "F: signed by its content hash")
     # LUTSLOT out of range is not a slot card at all: the payload rejects the value
     m = boot(blob, syms, {b"a:\\NOVALUT.BIN": inv_file}, AWAY=1, LUTHOOK=1, LUTSTR=4,
              LUTSLOT=8)
@@ -533,6 +560,7 @@ def main() -> int:
     ck(nodes(m) == want0, "H: slot 0 at rung 2 is pack(lut9_strength(unpack(inv), 50))")
     ck(nodes(m) != packed["inv"], "H: ... and not the raw card table")
     ck(H.call(m, syms, "lut3d_strength") == 2, "H: the rung is 2")
+    sets0 = H.call(m, syms, "lut3d_strength_sets")
     ck(sig_serial(m) == (crcs["inv"] & 0x00FFFFFF) | 0x4F000000,
        "H: the mixed table's serial carries the rung (0x4F...)",
        "0x%08X" % sig_serial(m))
@@ -553,6 +581,11 @@ def main() -> int:
        "H: the log still says lutstr=2 lutstrp=50",
        "%s/%s" % (H.tok(m, "lutstr"), H.tok(m, "lutstrp")))
     ck(H.tok(m, "lutslot") == "1", "H: and lutslot=1", H.tok(m, "lutslot"))
+    ck(b"a:\\NOVAUI.CFG" not in m.files,
+       "H: a slot switch writes NO a:\\NOVAUI.CFG (the rung is the menu's to persist, not a switch)")
+    ck(H.call(m, syms, "lut3d_strength_sets") == sets0,
+       "H: no lut3d_strength_set() ran at the switch -- it rebuilds the mix, it does not change "
+       "the rung", "%s -> %s" % (sets0, H.call(m, syms, "lut3d_strength_sets")))
     # a NON-identity table proves the mix really runs on the new table after a switch
     P.press(m, T.M_SET)
     P.press(m, T.M_DOWN)

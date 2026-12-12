@@ -3310,7 +3310,8 @@ static u32 cfg_num(const char *buf, u32 i, u32 k, u32 lo, u32 hi, u32 *out)
     return 1;
 }
 
-/* navv32: LUTNAME<n>=<8.3 name>.  `k` is the offset of the '=' (the key already consumed the digit).
+/* navv32: LUTNAME<n>=<8.3 name>.  `k` is the offset just past the key (the digit); the value
+ * follows the '=' after any blanks.
  * Accepts A-Z/a-z/0-9/_/- with 1..8 base chars, one '.', 1..3 extension chars; upper-cases into
  * `out` (12 B).  Anything else returns 0 and the caller ignores the line -- the payload never
  * builds a card path out of a name it has not validated. */

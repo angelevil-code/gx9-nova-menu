@@ -289,6 +289,7 @@ def verify_card(blob: bytes, cfg: bytes, files: dict) -> int:
     m.wrapper()
     T.write_key(m, 0)
     m.wrapper()
+    H.call(m, syms, "log_periodic")
     ck(H.tok(m, "awaystate") == "menu", "a Fn2 tap opens the menu")
     ck(H.call(m, syms, "ui_page_index") == 6, "it opens on Looks (PAGE=6)")
     ck(H.call(m, syms, "ui_selected_row") == 3, "with the LUT slot row selected (SEL=3)")

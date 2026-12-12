@@ -1,190 +1,196 @@
-# navv28 — AWAY：LUT 直通（钩子装着、LUT 生效、我们的界面不占屏）
+# navv32 — navv28（LUT 直通）+ 多 LUT 槽位（`LUTSLOT`）
 
-> 2026-12-12 · 交付目录 `port/gx9/navv28/` · 发布物 `out/GX9LDR_NAVV28.BIN`
-> （268 616 B，sha256 `3d3e56aa…3f67`）
-> 基线：**navv26**（`out/GX9LDR_NAVV26.BIN`，sha256 `3c1df6ae…37f2`）**整目录复制**而来，
-> 只改一个文件 `navanav.c`（受检的 65 个源文件里其余 64 个与 navv26 逐字节相同，含两个链接脚本
-> 与 `gen_fields.py`；`check_navv28.py` B 段逐条证明）。
-> **navv2..navv26 一个字节都没有改**：构建对 `port/gx9/navv2..navv26`、`novahold`、`novanav`、
-> `hookdraw`、`repo/` 做前后 manifest 校验，对 30 个已发布 BIN 做前后 sha256 校验。
-> 真机未跑：全部结论来自真固件字节 + unicorn；未证项见 `reports/navv28-2026-12-12.md` §7。
+`navv32` 是 `port/gx9/navv28` 的**复制 + 一个特性**：AWAY 直通（navv28）原样保留，在它上面加
+**一张卡里放多个 LUT、能当场切换**。navv28 及更早目录一个字节都没改（构建脚本前后各哈希一次
+受保护树，见 §7）。
 
----
+```
+navv2 .. navv28   不动（构建时被哈希，前后不一致就拒绝发布）
+navv32            = navv28 + LUTSLOT / LUTNAME0..7 + Looks 页第 4 行 "LUT slot"
+```
 
-## 0. 一页纸
+## 1. 它解决什么
 
-| 问题 | 答案 |
+navv28 及以前只读**一个固定文件名** `a:\NOVALUT.BIN`：换 look 就得换卡、换文件。navv32 换成
+"槽位"：
+
+| CFG | 含义 |
 |---|---|
-| AWAY 是什么？ | **钩子装着、LUT 生效、我们的界面不占屏**。相机自己的实时取景正常上屏，所以固件按 section 里的 3D LUT 算出来的画面，用户**第一次能看见**。 |
-| 为什么以前看不见？ | 所有旧载荷都会"抢屏"：`hook_swap()` 把交换索引原样写回，固件那一帧永远不上屏（`reports/lut-jpeg-test-2026-12-12.md` §0 第 1 条）。 |
-| `AWAY=0` 与 navv26 等价吗？ | **逐字节等价**（帧 / 日志 / 站点字 / store audit / 卡文件 / I/O 计数），14 个场景；`test_navv28_equiv.py` **181 条**。 |
-| `AWAY=1` 下 LUT 钩子还被调用吗？ | **离线证据：是**。`AWAY=1` 且 60 帧全部放行（`apass=60 asupp=0 suppressed=0 eglw=0`、`eglSwapBuffers=60`）之后，从**真实的**被补丁站点 `0x0403F31E` 执行 → relay 被进入（`lutf 0→1`）并写 section（`apbl=1`，`flags=0x07 mode=7`）。 |
-| 怎么进菜单？ | **点一下 Fn2**（按下再松开）= 进菜单（这时才抢屏）；**再点一下** = 回取景。**按住 2 秒** = 退出载荷（唯一释放路径）。 |
-| 不抑制帧时我们还做什么？ | 只读一次键字、可选画一个 2×2 标记（`AWAYDOT=1`，默认关）。**不合成、不冻结、不改索引、不 drain GPU**。 |
-| OSD 平面？ | **故意不碰**（`osdskip=1`）：AWAY 下 `OSDOFF` 被跳过。这同时回答"LUT 是否依赖关 OSD"。 |
-| 断言总数？ | 构建时 **500 条**新断言（静态 188 + 等价 181 + AWAY 131）；另有 navv19..navv26 的 **20 个套件、2000+ 条**（16 个祖辈 + navv26 的 4 个）原文件未改跑在本 BIN 上，全过。 |
-| 上机一句话？ | 插 `GX9卡-LUT直通`：取景画面应当**整幅反相**（负片）；换 `GX9卡-LUT直通-无LUT`：**完全正常**。两张卡必须明显不同。 |
+| `LUTSLOT=0..7` | 这次开机打开第几个槽（默认 **0**） |
+| `LUTNAME0..LUTNAME7` | 给 8 个槽改名（可选，8.3 文件名，写 `a:\NOVAHOLD.CFG`） |
 
----
+默认文件名（不写 `LUTNAME` 时）：
 
-## 1. AWAY 是什么、为什么它是这个项目的初心
+| 槽 | 文件 | 槽 | 文件 |
+|---|---|---|---|
+| 0 | `NOVALUT.BIN` | 4 | `NOVALU3.BIN` |
+| 1 | `NOVALU0.BIN` | 5 | `NOVALU4.BIN` |
+| 2 | `NOVALU1.BIN` | 6 | `NOVALU5.BIN` |
+| 3 | `NOVALU2.BIN` | 7 | `NOVALU6.BIN` |
 
-每一版载荷（直到 navv26）都用同一招占屏：把 swap funnel 的交换索引写回同一个值，固件以为
-换过了，其实没有 —— 屏幕上是**我们画的那一页**，相机自己的帧被冻住了。
+（题目给的默认名列表有 9 个名字、槽位只有 8 个：槽 0 用 `NOVALUT.BIN`，槽 1..7 依次用
+`NOVALU0..NOVALU6.BIN`；`NOVALU7.BIN` 本版没有槽位使用，留作以后第 9 槽。）
 
-而 3D LUT 是**写进固件显示链的 section**（两个 apply 站点 `0x0403F31E` / `0x0403F7B6`，我们
-的 relay 在每次固件 apply 时把 729 个节点写回去）。两者叠在一起的结果非常讽刺：
+**卡上一个 `LUTSLOT`/`LUTNAME` 都不写 = navv28 的旧路径**（只读 `NOVALUT.BIN`，用文件头里的
+serial，日志不多一个字段，也没有"回落"这回事）。这是逐字节等价的条件，见 §6。
 
-> 我们**替固件把表写好了**，又**让固件画的那一帧不上屏**。
-> 于是"实时 LUT"在取景画面上永远不可观测。
+## 2. 开机行为
 
-`AWAY=1` 就是把这个矛盾拆掉：
+1. `cfg_load()` 读 CFG；`LUTSLOT`/`LUTNAME<n>` 只在 `LUTHOOK=1` 或 `LUTPROBE=1` 的卡上生效
+   （没有 LUT 引擎时载荷根本不打开任何 LUT 文件）。
+2. 槽名/槽号在 `lut3d_init()` **之前**交给模块，`lut3d_init()` 打开该槽的文件。
+3. 文件按 navv13 的格式校验：`NVLUTBIN` 魔数、version 1、header 32、729 节点、mode 7、flags 7、
+   CRC-32 与 2916 个节点字节一致、每个节点字在范围内。
+4. 失败就回落到 `a:\NOVALUT.BIN`（固定名，不再递归）；回落成功算"有表"，日志写
+   `lutfallback=1`。回落也失败 = 没有表：`lutcard=0 lutcardwhy=0x67/0x68/0x69`，一个 section
+   字节都不写，钩子照常安装，菜单选槽会提示 `No LUT file` 并把行退回去。
 
-- **钩子照样装着**（swap 站点、两个 LUT apply 站点、跳板）—— 装钩子是 Fn2 能到达我们、以及
-  relay 能在每次 apply 时写 section 的唯一方式；
-- **每一帧都放行**：`hook_swap()` 在 pass 状态直接返回 0，跳板重放被替换的两条指令、funnel 继续，
-  这一次交换**真的发生**（`eglSwapBuffers`/submit 真的被调用、扫描记录索引真的前进）；
-- **我们一个像素都不画**：不合成、不 band 渲染、不冻帧、不改索引；
-- **LUT 在装机时一次性武装**：`LUTHOOK=1` + 卡上有合法的 `NOVALUT.BIN` 时，安装阶段调用
-  `lut3d_menu_apply(1, 1)`（和 Looks 页确认"ON + Card file"走的是同一条路径），两个已知 section
-  立刻变成 `flags=0x07 / value=0 / mode=7` + 729 节点 + 我们的签名；
-- **OSD 平面故意不碰**：`OSDOFF` 在 AWAY 下被跳过（日志 `osdskip=1`）。
+日志（`a:\NOVAHOLD.LOG`，只在 LUT 段出现；`when=install` 与 `when=final` 都有）：
 
-## 2. 怎么用（卡 + CFG）
+```
+lutslot=<实际请求的槽 0..7>
+lutfile=<实际读到的文件名，回落时是 NOVALUT.BIN>
+lutfallback=<0/1，1 = 该槽失败、用的是 NOVALUT.BIN 的表>
+```
 
-### 2.1 两张卡（桌面，直接拷到 SD 卡根目录）
+例：卡上 `LUTSLOT=1`、只有 `NOVALUT.BIN` →
 
-| 卡 | CFG | 应该看到什么 |
+```
+lutcard=1 lutslot=1 lutfile=NOVALUT.BIN lutfallback=1
+```
+
+## 3. 签名：内容哈希，不是文件头里的 serial
+
+固件用 section `+0xB70` 的 8 字节签名判断"这张表要不要重新上传"。以前 serial 来自文件头
+（`+0x18`）——两张不同的表完全可能带着同一个头 serial（本项目自带的生成器默认 serial 就是固定
+值），换槽后固件可能**不重传**，画面还是旧 look。
+
+navv32 在**多 LUT 模式**下把 serial 定成**内容哈希**：
+
+```
+serial = CRC-32(2916 个节点字节)      // 文件格式本来就带这个 CRC，解析时重算并比对
+```
+
+即"内容哈希的前 4 字节"（CRC-32 本身是 4 字节）；内容不同 → 签名不同 → 固件重传。同一张表复制到
+两个槽 → 同一个 serial（不必要地重传也不会发生）。
+
+- 槽模式（写了 `LUTSLOT` 或任一 `LUTNAME`）：一律用内容哈希。
+- navv28 模式（两个键都不写）：用文件头的 serial，**与 navv28 逐字节一致**。
+- 与 `LUTSTR` 组合：rung 4 = 卡表原样（serial = 内容哈希）；rung 0..3 = 混合表，
+  serial = `(内容哈希 & 0xFFFFFF) | ((0x4D+rung) << 24)`（navv21 的规则不变）。**换槽不改
+  rung**，混合按新表重算。
+
+## 4. 菜单：Looks 页第 4 行 `LUT slot`
+
+Looks 页（第 7 页）现在是 4 行：`LUT On/Off` / `LUT select` / `LUT strength` / **`LUT slot`**。
+`LUT slot` 有 8 个值 `Slot 0`..`Slot 7`，打开时显示模块当前槽。
+
+操作（不重启）：
+
+```
+Fn2 点一下  -> 菜单占屏（AWAY 直通卡）
+翻到 Looks -> 选 "LUT slot"
+SET         -> 进入编辑
+UP/DOWN     -> 选 0..7
+SET         -> 立即重载：读文件 -> 校验 -> 按 LUTSTR 重算混合表 -> 走原有 lut3d_menu_apply()
+               -> 两个已知 image section 的 729 节点 + 签名当场换掉
+Fn2 再点    -> 回取景，看新 look
+```
+
+- `LUTHOOK=1 LUTPROBE=0` 时该行是**真功能**；`LUTHOOK=0` 或 `LUTPROBE=1` 时带 `*` 预览标记，
+  确认不写 section，值退回原槽（和 `LUT strength` 行同一套判定）。
+- 换槽**不会**把 LUT 打开/关掉：引擎的 On/Card 状态是权威；LUT 关着时换槽只准备表。
+- 文件缺失但回落成功：行停在你选的槽，屏幕提示 `Missing slot: NOVALUT`，日志
+  `lutfallback=1`；**不崩、不黑、不写坏 section**。
+- 槽文件彻底没有：提示 `No LUT file`，行退回，section 原样。
+- 只有**多 LUT 卡**会在菜单里把 `LUT On/Off`/`LUT select` 两行同步成引擎的真实状态（AWAY 卡在
+  装机时直接 `lut3d_menu_apply(1,1)`，navv28 的页面会显示过时的 OFF/Identity）；navv28 模式
+  的卡保持 navv28 的显示与字节。
+
+## 5. 实现（只有 5 个文件相对 navv28 变了）
+
+| 文件 | 变化 |
+|---|---|
+| `navanav.c` | CFG 键 `LUTSLOT`/`LUTNAME0..7` + 名字校验；开机把槽名/槽号交给模块；日志三字段（仅槽卡）；Looks 第 4 行 handler `v32_looks_slot()`；槽卡菜单状态同步 |
+| `lut_hook.c` | 槽状态、8 个默认名、`name_ok()`、`path_of()`、`parse_card_at()`（唯一一次 `p_file_read`）、`load_slot()`（回落）、`lut3d_slot_*` API、内容哈希 serial、`lut3d_init()` 双路径 |
+| `lut_hook.h` | 槽 API + `LUT_SLOTS`/`LUT_SLOT_NAME`/`LUT_WHY_SLOTNUM` |
+| `nav_pages_v8.c` | `V_LUT_SLOT[]`、`R_LOOKS` 第 4 行、Looks 4 行、预览规则含 row 3 |
+| `nav_pages_v8.h` | 注释（`nav_page_set_lut_live` 也管槽行） |
+
+其余（`lut3d_lite` / `lut9` / `lut_str` / `lut_cfg` / `lut_relay.S` / 渲染 / 相机页 / 守卫 …）
+与 navv28 **逐字节相同**（`check_navv32.py` B/G 段逐文件比对）。
+
+`lut3d_slot_set()` 不写 section：它只"读文件 + 校验 + 重算表"，写入仍由 `lut3d_menu_apply()`
+（navv13 起唯一的 apply 路径）完成——没有新钩子、没有新固件地址、没有第二条释放路径。
+
+## 6. 与 navv28 的逐字节等价（条件与证据）
+
+**条件**：CFG 里不写 `LUTSLOT`，也不写任何 `LUTNAME<n>`。
+
+`test_navv32_equiv.py` 拿**两个真 BIN**（`out/GX9LDR_NAVV28.BIN` vs 本版 `out/navv32.sealed.bin`）
+在 unicorn 里跑 15 个场景，每个场景比对：
+
+- framebuffer（8 MiB 窗口）、整空间 store 审计（地址+宽度，PC 除外，两个载荷布局不同）
+- 日志（只屏蔽每镜像不同的 `gxld=`）、**且确认没有 `lutslot=`/`lutfile=`/`lutfallback=`**
+- 全部固件补丁字、两个 LUT section 镜像（各 0xB78）、卡文件集合与每个输出卡文件、文件 I/O 计数
+- `cfg=` 识别键数不变（X2）
+
+场景：AWAY+LUT（rung 4/2、无文件）、AWAY 无引擎、AWAY 两次点 Fn2、AWAY+LUTPROBE、
+AWAY=0+LUT、REAL=1 相机页/提交、SAFE/IDGATE 拒绝、EXITWATCH+Fn2、预算到期、全关卡、安装拒绝。
+**242 条断言全过**。
+
+## 7. 构建与验证
+
+```sh
+sh port/gx9/navv32/build_navv32.sh            # 发布构建：跑全部测试 + 父套件
+PARENTS=0 sh port/gx9/navv32/build_navv32.sh  # 迭代构建（跳过 2200+ 父断言）
+```
+
+产物：`out/GX9LDR_NAVV32.BIN`（sealed GXLD，270460 B）、`out/NOVALANG_NAVV32.BIN`（navv19 的
+包，逐字节相同）、桌面卡 `GX9卡-多LUT`。
+
+断言数（本版新增）：
+
+| 套件 | 断言 | 内容 |
 |---|---|---|
-| `GX9卡-LUT直通` | `AWAY=1 LUTHOOK=1 LUTSTR=4 REAL=0` + 反相 `NOVALUT.BIN` | 取景画面**整幅反相**（白纸变黑、黑字变白），颜色不动；相机 OSD 照常 |
-| `GX9卡-LUT直通-无LUT` | `AWAY=1 LUTHOOK=0`（其余逐字节相同） | 取景画面**完全正常**；不写任何 section 字节，`NOVALUT.BIN` 从不打开 |
+| `check_navv32.py` | **196** | 产物、5 文件 diff 图、唯一释放路径、CFG 契约、boot 顺序、RAM、LUT 模块逐字节、槽结构、日志门、Looks 页 |
+| `test_navv32_equiv.py` | **242** | 15 场景 × 两真 BIN 逐字节等价 |
+| `test_navv32_slots.py` | **332** | 8 槽加载、内容哈希签名、缺失/损坏回落、LUTNAME、菜单即时切换、LUTSTR 组合、释放幂等 |
+| `mk_cards_navv32.py` | 24 | 卡 CFG（multi/no-profile）+ 3 张表 + 3 槽 + 菜单切换 |
+| `run_parents.sh` | **2920** | navv19..navv28 原始套件（22 个，未改一文件）在 navv32 BIN 上，0 失败 |
 
-两张卡各 5 个文件：`GX9LDR.BIN`（= `out/GX9LDR_NAVV28.BIN`）、`NOVAHOLD.CFG`、`NOVALUT.BIN`
-（反相表，2948 B）、`NOVALANG.BIN`（navv19 的语言包，75008 B）、`怎么做.txt`。
+合计本版自有断言 **≥ 770**（不含父套件）。父套件在本 BIN 上 **22 个套件 / 2920 条断言 / 0 失败**。
 
-### 2.2 CFG 键（navv28 新增三个，默认全关）
-
-| 键 | 默认 | 说明 |
-|---|---|---|
-| `AWAY` | `0` | `1` = LUT 直通模式。`0` = navv26，逐字节等价 |
-| `AWAYKEY` | `0`（= 自动） | Fn2 切换掩码。`0` 表示自动取 `KEY_BACK & ~KEY_AFAE`：硬件卡上 `KEY_BACK=0x480`、`KEY_AFAE=0x400` ⇒ **0x80**，这样"快门半按/AE-LOCK（0x400）"永远不会误开菜单 |
-| `AWAYDOT` | `0` | `1` = 在下一帧会被扫描的缓冲区右上角画一个 2×2 品红点（实验室示踪；会被相机重绘覆盖，可能闪烁，**不是给肉眼看的装饰**） |
-
-沿用 navv26 的键照旧：`LUTHOOK` / `LUTSTR`（0..4，0=恒等表，4=卡表原样）/ `REAL`（LUT 卡写 0）
-/ `SAFE` / `IDGATE` / `OSDOFF`（AWAY 下被跳过）/ `MUTEKEY` / `UIHOOK` / `SUBMIT_GUARD` 等。
-
-### 2.3 状态机（只有两个状态 + 一个"按住"）
+## 8. 桌面卡 `GX9卡-多LUT`
 
 ```
-            AWAY=1 装机
-                 │
-                 ▼
-        ┌──── pass（取景，我们不占屏）────┐
-        │  每帧：读一次键字 → 返回 0      │
-        │  （相机帧正常上屏）             │
-        └────────────┬───────────────────┘
-          点一下 Fn2  │  ▲  点一下 Fn2
-     （按下再松开）   │  │
-                     ▼  │
-        ┌──── menu（我们占屏，navv26 行为）┐
-        │  抑制交换 + 冻帧 + 画我们的页     │
-        └────────────┬───────────────────┘
-                      │ 按住 Fn2 ≥ 2 s（任一状态）
-                      ▼
-              唯一释放路径 nova_release_run()
-         （还原 LUT 两站点 + section + OSD + 键站 + funnel，
-           读回校验，日志 restore=ok / FAIL）
+GX9LDR.BIN   270460 B   navv32 sealed
+NOVAHOLD.CFG    509 B   AWAY=1 LUTHOOK=1 LUTSTR=4 LUTSLOT=0 PAGE=6 SEL=3
+NOVALUT.BIN    2948 B   slot 0  反相表（Y'=63-Y）        content=0xE24E30EC
+NOVALU0.BIN    2948 B   slot 1  恒等表（什么都不改）      content=0xB67FBA24
+NOVALU1.BIN    2948 B   slot 2  暖色表（Cr+8 Cb-6 Y+2）  content=0xA8CF981E
+NOVALANG.BIN  75008 B   navv19 的语言包
+怎么做.txt              卡内说明
 ```
 
-- **切换是一次状态变更，不是每帧动作**：进菜单做**一次** record 读取 + **一次**整页合成；
-  出菜单只改一个状态位（下一帧就真的上屏）。
-- **点按在"松开"时判定**：按住的时长 ≥ `EXIT_HARD_MS`(2 s) 就是退出，否则就是切换 ——
-  这样"点一下"和"按住"永远不会互相误解。
-- **硬件卡的 `KEY_BACK=0x480` 包含 AF/AE 位**：AWAY 在把按键交给菜单之前，会把
-  **toggle 位 + 整个 `KEY_BACK` 掩码 + `KEY_AFAE`** 一起清掉。否则"按一下 Fn2"会被
-  `nav_key()` 读成 BACK（`0x400 & 0x480 ≠ 0`）→ 直接释放载荷，而不是进菜单。
-  所以 AWAY 卡上 navv26 的"单按 BACK = 释放"被替换成"点 = 菜单 / 按住 = 退出"（§2.3）。
-  `test_navv28_away.py` A6b 用**硬件掩码**（`KEY_BACK=0x480 KEY_AFAE=0x400`）专门验这一条。
-- **其它退出路径照旧走同一份实现**：菜单最后一行 `Exit NOVA`、拔卡（看门狗）、`UNINSTALL=1`。
-- **AWAY 下 `FRAMES`/`HOLD` 和 30 秒首帧宽限都无效**：直通卡的意思是"一直直通"；
-  300 帧预算会让 LUT 在 5 秒后自己关掉，正好毁掉这张卡。
+开机是 slot 0（反相）；点 Fn2 菜单直接停在 Looks 的 `LUT slot` 行（`PAGE=6 SEL=3`），
+SET/UP/DOWN/SET 在 0/1/2 之间切换；三张表的 729 节点与内容哈希签名逐字节不同。
+把 `NOVALU0.BIN` 删掉再选 slot 1，就是"回落"演示：画面回反相、日志 `lutfallback=1`、不崩。
 
-## 3. 日志怎么读
+## 9. 边界与未证
 
-装好之后 `a:\NOVAHOLD.LOG` 里（只有 AWAY 卡才会打印 `away=` 这一段）：
+- **真机未跑**（本轮只在 unicorn 与静态层验证）。"取景里切换后立即可见"、"FAT 上 8.3 文件名
+  大小写/长名行为"、"固件确实因签名变化而重传"三条属于**未证**；后者与本项目 navv13 的
+  signature 机制同一个假设（reports/lut-audit-2026-12-09.md）。
+- 槽号**不持久化**到 `a:\NOVAUI.CFG`：重启回到 CFG 的 `LUTSLOT`（强度 `LUTSTR` 仍持久化，
+  和 navv21 一样）。这是有意的：卡上的 `LUTSLOT` 才是"这张卡从哪个 look 开始"。
+- `LUTNAME` 必须是 8.3（1..8 基本名 + `.` + 1..3 扩展名，字母数字/`_`/`-`）；非法名被忽略
+  （槽用默认名），载荷绝不拿未校验的名字拼路径。
+- 8 个槽是上限；`NOVALU7.BIN` 这个名字本版没有默认槽位使用。
+- 菜单里 `LUT On/Off`/`LUT select` 的真实状态同步只对**多 LUT 卡**生效（见 §4 末），navv28
+  卡的旧显示口径保持不变以免破坏逐字节等价。
 
-```
-away=1 awaystate=pass awaysw=0 apass=<n> asupp=0 awayent=0 awayex=0 awaybad=0
-awaylut=1 awaylutw=0 awaydot=0 awaydots=0 awaykey=0x00000080 osdskip=1
-luthook=1 lutst=1 luton=1 lutsel=1 lutcard=1 lutf=<增长> lutr=<增长> apbl=<增长> ...
-```
+## 10. 许可/来源
 
-| 字段 | 含义 |
-|---|---|
-| `awaystate=` | `pass` = 相机在画（模式在工作）；`menu` = 我们占屏；`off` = 装了 AWAY 但钩子没装上 |
-| `apass` / `asupp` | 真正放行的交换数 / 菜单抑制的交换数；未释放时 **`frames == apass + asupp`** |
-| `awaylut` / `awaylutw` | 装机时那一次 LUT 武装是否执行 / 其 `LUT_OK`(0) 或 `0x6x` 失败码 |
-| `awaykey` | 实际latch 的切换掩码（默认 0x80） |
-| `osdskip` | `1` = 卡上写了 `OSDOFF` 但 AWAY 故意没装 OSD 平面补丁 |
-| `lutf` / `apbl` | **固件每调用一次 LUT apply，就 +1**。这一行在长 = 钩子在"不抢屏"的前提下仍然被固件调用 |
-
-## 4. 构建与验证
-
-```bash
-sh port/gx9/navv28/build_navv28.sh
-```
-
-它一次做完：编译 → 链接（两次，逐字节一致）→ 密封（GX9S 40 B，可复现）→
-静态检查 `check_navv28.py`（188）→ 等价套件 `test_navv28_equiv.py`（181）→
-AWAY 套件 `test_navv28_away.py`（131）→ 父套件 `run_parents.sh`（navv19..navv26，2000+）→
-`out/away-evidence.txt`（本交付的关键场景存档）→ 发布 `out/GX9LDR_NAVV28.BIN` +
-`out/NOVALANG_NAVV28.BIN` → 生成两张桌面卡 → 前后 manifest/BIN/共享文件复核。
-
-单独跑：
-
-```bash
-python port/gx9/navv28/check_navv28.py
-python port/gx9/navv28/test_navv28_equiv.py --bin port/gx9/navv28/out/navv28.sealed.bin \
-                                            --parent out/GX9LDR_NAVV26.BIN
-python port/gx9/navv28/test_navv28_away.py --bin port/gx9/navv28/out/navv28.sealed.bin \
-                                           --nm port/gx9/navv28/out/navanav.nm.txt
-python port/gx9/navv28/check_cfg_navv28.py "C:\Users\Administrator\Desktop\GX9卡-LUT直通\NOVAHOLD.CFG" --profile lut
-```
-
-## 5. 上机判据（真机，未跑）
-
-1. 插 `GX9卡-LUT直通` 开机：屏幕上是**相机自己的实时取景**（不是我们的菜单、不是冻住的一帧），
-   移动镜头画面会实时变化；**整幅反相**（白纸变黑、黑字变白），颜色大体不变。
-2. 换 `GX9卡-LUT直通-无LUT`：画面**正常**，其余一切相同。两张卡必须明显不同。
-3. 相机 OSD（对焦框/参数）照常显示（我们不碰 OSD 平面）。
-4. 点 Fn2 → 我们的菜单出现；再点 Fn2 → 回取景（画面恢复实时）。
-5. 按住 Fn2 2 s → `Restored: OK`，回到标准状态；或直接拔卡（看门狗约 2 s）。
-6. 拔卡后把 `a:\NOVAHOLD.LOG` 发回：看 `awaystate=`、`lutf`/`apbl` 是否在长、`osdskip=1`、
-   退出后 `restore=ok`。
-
-**三种可能的结果**（详见报告 §4）：
-- 反相出现 → LUT 真的作用在实时取景链上，**这就是 S9 那样的实时 LUT**；
-- 不反相但 `lutf` 在长 → 钩子在，section 也被写了，但固件没把它用在取景上 → 按
-  `reports/lut-capture-2026-12-12.md` 的 H1/H2 继续查（section 重建覆盖 / 两个硬件 bank）；
-- `lutf` 一直是 0 → 取景链根本不进 apply（与 `lut-capture` 的 H1 一致），要换站点。
-
-## 6. 文件
-
-| 文件 | 说明 |
-|---|---|
-| `navanav.c` | **本版唯一改动的源文件**：CFG 三个新键、AWAY 状态机、pass 分支、菜单接管、日志 |
-| `navv28_harness.py` | unicorn 机器（= navv26 的机器，仅改名；AWAY 是纯载荷逻辑） |
-| `check_navv28.py` | 静态检查 188 条（一个文件改动 / 一条释放路径 / CFG / 启动顺序 / RAM / LUT 模块 / pass 分支结构 / 日志门控） |
-| `test_navv28_equiv.py` | `AWAY=0` == navv26 逐字节，14 场景，181 条 |
-| `test_navv28_away.py` | AWAY 行为，17 组，131 条 |
-| `check_cfg_navv28.py` | 本版自己的卡检查器（**不动共享 `check_card_cfg.py`**），含 `lut` / `lutoff` profile |
-| `mk_cards_navv28.py` | 生成两张桌面卡，并在 unicorn 里验证两张卡各自的行为 |
-| `run_parents.sh` / `run_inherited.py` | 20 个父套件（navv19..navv26）原文件未改跑在本 BIN 上 |
-| `build_navv28.sh` | 一条命令：构建 + 全部验证 + 发布 + 卡 |
-
-## 7. 明确不做 / 未证
-
-- **不改 navv2..navv26**（构建前后 manifest + 31 个 BIN 的 sha256 复核）。
-- `AWAY=0` 之外不引入任何新默认值；`AWAY=1` 也不改相机设置（卡上 `REAL=0`）。
-- **真机未跑**：取景画面到底反不反相、`lutf` 在真机上是否增长、Fn2 点按手感、
-  `AWAYDOT` 是否可见 —— 全部"未证"，见报告 §7。
+全部代码在本仓库内，沿用项目既有约定（freestanding、无 libc、无堆、定点、只读卡文件）；
+LUT 表格式、`lut9.c` 算术与 `lut_relay.S` 均来自 navv13..navv28 的既有实现，未引入第三方代码。

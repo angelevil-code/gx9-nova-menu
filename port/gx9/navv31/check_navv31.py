@@ -1,36 +1,46 @@
 #!/usr/bin/env python3
 """check_navv31.py -- the static half of the navv31 delivery.
 
-navv31 = navv26 + AWAY.  The two properties that make it a delivery rather than an experiment:
+navv31 = navv28 + the Fn2 rebuild.  The delivery rests on three properties, and this file is the
+half that can be checked without booting the image:
 
-    ONE FILE CHANGED.  Every .c/.h/.S in port/gx9/navv31 is byte-identical to navv26's copy except
-    navanav.c -- the AWAY mode lives in the flight controller and nowhere else (section B).
+    ONE FILE CHANGED.  Every .c/.h/.S/.py source in port/gx9/navv31 is byte-identical to navv28's
+    copy except navanav.c -- the detector, the composition and the notice live in the flight
+    controller and nowhere else (section B).
 
-    AWAY=0 IS NAVV26.  That is a runtime property (test_navv31_equiv.py, 181 checks); section D/E/H
-    make it checkable in the source too: every AWAY path is gated on cfg.away, the log block is
-    gated on cfg.away, and the pass-through branch contains no composition, no pixel guard, no
-    EGL drain and no index write.
+    AWAY=0 IS NAVV28.  That is a runtime property (test_navv31_equiv.py, 182 checks against the
+    released navv28 BIN); sections D/E/H/I make it checkable in the source too: the new keys default
+    off/inert, every new path is inside `if (cfg.away)`, and the pass branch still lets the exchange
+    happen.
+
+    THE TAP CANNOT GO DEAD AGAIN.  Section H is the structural statement of the field fix:
+      * the detector judges the MASKED BIT (kw & away_key), never a whole word;
+      * the action is on the PRESS edge, and the release only re-arms (no release sample is needed);
+      * the install-time pixel heuristic is RECORDED in away_pix, never obeyed (navv28 obeyed it and
+        swallowed the tap on a live-view buffer);
+      * the composition paints BOTH scan-out buffers by default (AWAYBOTH=1);
+      * the hold exits with navv22's notice, through the same one release path;
+      * the PASS branch writes the summary (AWAYLOG=1) and every state change leaves a beacon
+        (a:\\NAVAWAY.LOG, written by the watchdog task, never by the display callback).
 
 WHAT IT CHECKS
   A  the artefact        a sealed GXLD image (header, size word, 40 B GX9S trailer, entry 0x00a13008)
-  B  the diff map        every file except navanav.c is byte-identical to navv26; navanav.c differs
+  B  the diff map        every file except navanav.c is byte-identical to navv28
   C  one implementation  the release pair, the LUT release, the OSD disarm, the UI release and the
                          funnel restore still have exactly one definition and one call site
-  D  the CFG contract    AWAY / AWAYKEY / AWAYDOT are parsed, default OFF, and AWAYKEY is tested
-                         BEFORE AWAY (key_match() is a prefix test: the other order silently
-                         ignores the mask)
+  D  the CFG contract    AWAY / AWAYKEY / AWAYDOT / AWAYDB / AWAYBOTH / AWAYLOG parsed, defaults
+                         inert, all six tested BEFORE AWAY (key_match() is a prefix test)
   E  the boot order      cfg -> UNINSTALL -> SAFE/IDGATE -> LUT tables -> install() -> AWAY arm ->
-                         OSD skip -> LUT auto-arm -> (no paint)
+                         auto-arm -> Looks sync -> OSD skip -> (no paint)
   F  RAM                 _end below memplan slot_end 0x00B33000, .data inside its 8 KiB slot, and
-                         the navv26 -> navv31 growth (text/bss) stays small
-  G  the LUT modules     byte-identical to navv26's, the relay byte-identical to navv20's
-  H  the AWAY structure  the pass branch really suppresses nothing (no compose / pix_guard /
-                         EGL_WAIT_CLIENT / *idxp write between the gate and its return), the
-                         compose retry never sleeps, the state latch is the only per-toggle work
-  I  the log             the away= block is inside `if (cfg.away)`, so a navv26 card's log is
-                         untouched
+                         the navv28 -> navv31 growth stays small
+  G  the LUT modules     byte-identical to navv28's, the relay byte-identical to navv20's
+  H  the detector        the press edge, the bit test, the re-arm-only release, the hold timer, the
+                         ignored pixel heuristic, the both-buffer paint, the notice, the beacon and
+                         the pass-mode summary
+  I  the log             the away= block is inside `if (cfg.away)` and carries the navv31 evidence
 
-usage: python port/gx9/navv31/check_navv31.py --elf out/navv31.elf --bin out/navv31.bin \
+usage: python port/gx9/navv31/check_navv31.py --elf out/navv31.elf --bin out/navv31.bin \\
          --sealed out/navv31.sealed.bin --nm out/navanav.nm.txt
 exit 0 = every check passed.
 """
@@ -47,6 +57,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 GX9 = HERE.parent
+PARENT = GX9 / "navv28"                 # the baseline this directory was copied from
 sys.dont_write_bytecode = True
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
@@ -54,7 +65,7 @@ PASSES, FAILS = [], []
 SLOT_END = 0x00B33000          # port/gx9/nova_payload_gx9.ld (memplan slot_end)
 DATA_SLOT = 0x2000             # ASSERT(.data <= 8 KiB)
 
-# every source file the payload is built from; navanav.c is the ONE file AWAY was allowed to touch
+# every source file the payload is built from; navanav.c is the ONE file navv31 changed
 SOURCES = (
     "lut3d_lite.c", "lut3d_lite.h", "lut_hook.c", "lut_hook.h", "lut_relay.S", "lut9.c", "lut9.h",
     "lut_str.c", "lut_str.h", "lut_cfg.c", "lut_cfg.h", "ui.c", "ui.h", "ui_i18n.c", "ui_queue.c",
@@ -66,7 +77,7 @@ SOURCES = (
     "mute_key.c", "mute_key.h", "mute_key2.c", "mute_key2.h", "mute_key2.S", "smp_sync.c",
     "smp_sync.h", "smp_sync.S", "osd_off.c", "osd_off.h", "plat_gx9.c", "plat_gx9.h", "sites.h",
     "i18n_pack_v8.c", "stub.S", "stubv.S", "blob.S", "blobv.S", "navanav.ld", "osd_stub.ld",
-    "gen_fields.py", "test_lut_stubs.c",
+    "gen_fields.py", "test_lut_stubs.c", "run_inherited.py",
 )
 
 
@@ -100,8 +111,7 @@ def read(p) -> bytes:
 
 
 def branch_body(text: str, start: str) -> str:
-    """the text of one C block, for the structural AWAY checks (brace counting, no parser).
-    `start` is the function's first line; the body is from its opening brace to the matching one."""
+    """the text of one C block (brace counting, no parser)."""
     k = text.index(start)
     i = text.index("{", k)
     depth, j = 0, i
@@ -145,24 +155,27 @@ def main() -> int:
     ck(r.returncode == 0, "A: kit/payload_seal.py verify accepts it", (r.stdout or "").strip()[-80:])
 
     # ---- B the diff map ----------------------------------------------------------------------
-    print("\nB the diff map: navanav.c is the ONLY file navv31 changed")
+    print("\nB the diff map: navanav.c is the ONLY payload source navv31 changed")
+    assert PARENT.is_dir(), PARENT
     for name in SOURCES:
-        mine, theirs = HERE / name, GX9 / "navv26" / name
+        mine, theirs = HERE / name, PARENT / name
         if not mine.exists():
             ck(False, "B: %s exists" % name)
             continue
         ok = theirs.exists() and norm(mine) == norm(theirs)
-        ck(ok, "B: %-16s == navv26/%-16s" % (name, name),
+        ck(ok, "B: %-16s == navv28/%-16s" % (name, name),
            "" if ok else "sha %s vs %s" % (sha(mine)[:12], sha(theirs)[:12] if theirs.exists()
                                            else "-"))
-    ck(norm(HERE / "navanav.c") != norm(GX9 / "navv26" / "navanav.c"),
-       "B: navanav.c really is the changed file (the AWAY merge is not a no-op)")
-    ck(norm(HERE / "navanav.c") != norm(GX9 / "navv19" / "navanav.c"),
-       "B: and it is not simply a parent's copy")
-    # the AWAY code exists only in navanav.c
+    ck(norm(HERE / "navanav.c") != norm(PARENT / "navanav.c"),
+       "B: navanav.c really is the changed file (the Fn2 rebuild is not a no-op)")
+    changed = [f.name for f in HERE.iterdir()
+               if f.suffix in (".c", ".h", ".S") and (PARENT / f.name).exists()
+               and norm(f) != norm(PARENT / f.name)]
+    ck(changed == ["navanav.c"], "B: exactly one payload source differs from navv28", str(changed))
     others = [f for f in SOURCES if (HERE / f).suffix in (".c", ".h", ".S")
-              and "away_pass_state" in (HERE / f).read_text(encoding="utf-8", errors="replace")]
-    ck(not others, "B: no other source file mentions away_pass_state", str(others))
+              and "away_key_act" in (HERE / f).read_text(encoding="utf-8", errors="replace")
+              and f != "navanav.c"]
+    ck(not others, "B: no other source file mentions away_key_act", str(others))
 
     # ---- C one implementation ----------------------------------------------------------------
     print("\nC one implementation of every release step")
@@ -170,8 +183,8 @@ def main() -> int:
        "C: nova_release_run() defined once")
     ck(src.count("static void nova_release_finish(void)") == 1,
        "C: nova_release_finish() defined once")
-    for token, expect in (("lut3d_hook_release()", 1), ("osd_off_disarm(", 1)):
-        ck(src.count(token) == expect, "C: %s appears %d time(s) in navanav.c" % (token, expect),
+    for token in ("lut3d_hook_release()", "osd_off_disarm("):
+        ck(src.count(token) == 1, "C: %s appears exactly once in navanav.c" % token,
            src.count(token))
     ck(len(re.findall(r"^\s+ui_release\(\);", src, re.M)) == 1, "C: ui_release() called once")
     ck(len(re.findall(r"^\s+mute_release\(\);", src, re.M)) == 1, "C: mute_release() called once")
@@ -180,47 +193,53 @@ def main() -> int:
         ck("nova_release" not in t, "C: %s does not know the release pair (one owner)" % f)
     lh = (HERE / "lut_hook.c").read_text(encoding="utf-8")
     ck(lh.count("u32 lut3d_hook_release(void)") == 1, "C: one LUT release implementation")
-    ck(lh.count("static u32 restore_sections(void)") == 1, "C: one section restore helper")
-    # AWAY's exits all funnel into the SAME pair: count the call sites inside the AWAY branch
     aw = branch_body(src, "if (away_pass_state()) {")
     ck(aw.count("nova_release_run(") == 2,
-       "C: the AWAY branch calls the one release path (2 sites: exit request + hold)", aw.count(
-           "nova_release_run("))
-    ck(aw.count("log_final();") == 2, "C: and writes the final log through log_final()")
-    ck("nova_release_run" not in branch_body(src, "static u32 away_key_act(u32 kw)\n{"),
-       "C: the toggle machine never releases by itself (it only sets st.exit_req)")
+       "C: the PASS branch calls the one release path at 2 sites (request + hold fallback)",
+       aw.count("nova_release_run("))
+    ck("log_final();" in aw, "C: and writes the final log through log_final()")
+    ka = branch_body(src, "static u32 away_key_act(u32 kw)\n{")
+    ck("nova_release_run" not in ka,
+       "C: the detector never releases by itself (it returns AWAY_ACT_EXIT)")
+    ck(src.count("static u32 away_take_for_exit(void)") == 1,
+       "C: away_take_for_exit() is the ONE place that takes the screen for the exit notice")
+    ck(src.count("static void away_notice_both(void)") == 1,
+       "C: away_notice_both() is the ONE second-buffer notice painter")
 
     # ---- D the CFG contract -------------------------------------------------------------------
-    print("\nD the CFG contract (three new keys, all OFF by default)")
-    for k in ("AWAY", "AWAYKEY", "AWAYDOT"):
+    print("\nD the CFG contract (six AWAY keys, all inert unless AWAY=1)")
+    for k in ("AWAY", "AWAYKEY", "AWAYDOT", "AWAYDB", "AWAYBOTH", "AWAYLOG"):
         ck('key_match(cfgbuf, i, "%s")' % k in src, "D: CFG key %s is parsed" % k)
-    for needle, label in (("cfg.away = 0u", "AWAY"), ("cfg.awaykey = 0u", "AWAYKEY"),
-                          ("cfg.awaydot = 0u", "AWAYDOT")):
-        ck(needle in src, "D: the %s default really is %s" % (label, 0))
-    ck(src.index('key_match(cfgbuf, i, "AWAYKEY")') < src.index('key_match(cfgbuf, i, "AWAY")'),
-       "D: AWAYKEY is tested BEFORE AWAY (key_match is a prefix test)")
-    ck(src.index('key_match(cfgbuf, i, "AWAYDOT")') < src.index('key_match(cfgbuf, i, "AWAY")'),
-       "D: AWAYDOT is tested BEFORE AWAY too")
-    ck("if (cfg.awaykey) return cfg.awaykey;" in src,
-       "D: a spelled AWAYKEY is used verbatim")
+    for needle, label, val in (("cfg.away = 0u", "AWAY", "0"), ("cfg.awaykey = 0u", "AWAYKEY", "0"),
+                               ("cfg.awaydot = 0u", "AWAYDOT", "0"),
+                               ("cfg.awaydb = 0u", "AWAYDB", "0"),
+                               ("cfg.awayboth = 1u", "AWAYBOTH", "1"),
+                               ("cfg.awaylog = 1u", "AWAYLOG", "1")):
+        ck(needle in src, "D: the %s default really is %s" % (label, val))
+    for k in ("AWAYDB", "AWAYBOTH", "AWAYLOG", "AWAYKEY", "AWAYDOT"):
+        ck(src.index('key_match(cfgbuf, i, "%s")' % k) < src.index('key_match(cfgbuf, i, "AWAY")'),
+           "D: %s is tested BEFORE AWAY (key_match() is a prefix test)" % k)
+    ck("if (cfg.awaykey) return cfg.awaykey;" in src, "D: a spelled AWAYKEY is used verbatim")
     ck("m = cfg.key_back & ~cfg.key_afae;" in src,
        "D: the derived mask removes the AF/AE bit (a half-press cannot open the menu)")
-    ck("st.away_idle = (cfg.keyaddr && !(st.keyword & st.away_key)) ? 1u : 0u;" in src,
-       "D: a key held at install is not a press (away_idle is seeded from the latched word)")
-    # navv26's own switches are still parsed and still default off
+    ck("st.away_db = cfg.awaydb;" in src, "D: AWAYDB is latched at install")
+    ck("st.away_arm = st.away_lvl ? 0u : 1u;" in src,
+       "D: a key held at install is not an event (the arm starts low-dependent)")
+    ck("if (cfg_num(cfgbuf, i, k, 0u, AWAY_DB_MAX, &cfg.awaydb))" in src,
+       "D: AWAYDB is range-checked against AWAY_DB_MAX")
     for k in ("LUTHOOK", "LUTPROBE", "LUTSTR", "SUBMIT_GUARD", "PSTYLE_PROBE", "EXITWATCH",
               "UNINSTALL", "SAFE", "IDGATE"):
-        ck('key_match(cfgbuf, i, "%s")' % k in src, "D: navv26's %s key is still parsed" % k)
+        ck('key_match(cfgbuf, i, "%s")' % k in src, "D: navv28's %s key is still parsed" % k)
 
     # ---- E the boot order --------------------------------------------------------------------
-    print("\nE the boot order: gates -> takeover -> AWAY arm -> OSD skip -> LUT auto-arm -> no paint")
+    print("\nE the boot order: gates -> takeover -> AWAY arm -> auto-arm -> Looks sync -> no paint")
     entry = src[src.index("int entry(u32 status)"):]
     order = [("if (cfg.uninstall) {", "UNINSTALL"),
              ("u32 gw = gate_eval();", "SAFE/IDGATE"),
              ("iw = install();", "the takeover"),
              ("if (cfg.away) {\n        st.away = 1u;", "the AWAY arm"),
-             ("if (cfg.osdoff) {", "the OSD decision"),
              ("(void)lut3d_hook_install();", "the LUT hook"),
+             ("st.away_lutw = lut3d_menu_apply(1u, 1u);", "the LUT auto-arm"),
              ("if (cfg.draw && !cfg.away) {", "the paint step")]
     pos = [entry.find(t) for t, _ in order]
     ck(all(i >= 0 for i in pos), "E: every boot landmark exists",
@@ -229,56 +248,54 @@ def main() -> int:
        "E: they appear in the documented order", pos)
     ck(entry.index("st.verdict = V_HOOKED;") < entry.index("if (cfg.away) {\n        st.away = 1u;"),
        "E: AWAY is armed only AFTER the funnel is ours")
-    ck(entry.index("if (cfg.away) {\n        st.away = 1u;") < entry.index("(void)lut3d_hook_install();"),
-       "E: AWAY is armed BEFORE the LUT hook (so the auto-arm is logged in the same flight)")
-    ck("if (cfg.away) {\n            /* navv31: an AWAY flight does NOT patch the OSD plane." in src,
-       "E: the OSD skip is an explicit comment + branch")
+    ck(entry.index("if (cfg.away) {\n        st.away = 1u;") <
+       entry.index("(void)lut3d_hook_install();"),
+       "E: AWAY is armed BEFORE the LUT hook")
     ck("st.osdskip = 1u;" in src and src.count("st.osdskip = 1u;") == 1,
        "E: osdskip is set exactly once")
     ck("if (cfg.away && !cfg.lutprobe && st.lutinst && lut3d_card_ok()) {" in src,
        "E: the LUT auto-arm needs AWAY + the engine + a mounted hook + a validated card table")
-    ck("st.away_lutw = lut3d_menu_apply(1u, 1u);" in src,
-       "E: it is ONE menu-apply call (the same path the Looks page uses)")
+    ck(src.count("v21_looks_sync();") == 3,
+       "E: the Looks sync runs at page entry, at boot and right after the auto-arm",
+       src.count("v21_looks_sync();"))
+    i = src.index("st.away_lutw = lut3d_menu_apply(1u, 1u);")
+    ck("v21_looks_sync();" in src[i:i + 400],
+       "E: the third sync is the one after the auto-arm (the page shows the armed section)")
 
     # ---- F RAM -------------------------------------------------------------------------------
-    print("\nF RAM: the .bss budget and the navv26 -> navv31 growth")
+    print("\nF RAM: the .bss budget and the navv28 -> navv31 growth")
     bss_start = syms["__bss_start"][1]
     end = syms["_end"][1]
     bss = end - bss_start
     ck(end <= SLOT_END, "F: _end 0x%08X stays below memplan slot_end 0x%08X (headroom %d B)"
        % (end, SLOT_END, SLOT_END - end))
-    # the build publishes llvm-size's answer next to the ELF; use it so the checker does not need
-    # the LLVM directory on PATH (the build script sources tools/env.sh, a bare `python` does not).
     szp = HERE / "out" / "navanav.size.txt"
     size = szp.read_text(encoding="utf-8") if szp.exists() else ""
     m = re.search(r"(\d+)\s+(\d+)\s+(\d+)\s+(\d+)", size)
     ck(bool(m), "F: llvm-size's section table is available", (size or "").strip()[-60:])
-    p26 = GX9 / "navv26" / "out" / "navanav.size.txt"
-    if m and p26.exists():
+    p28 = PARENT / "out" / "navanav.size.txt"
+    if m and p28.exists():
         text, data, bss_sz = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
-        m26 = re.search(r"(\d+)\s+(\d+)\s+(\d+)", p26.read_text(encoding="utf-8"))
-        if m26:
-            t26, d26, b26 = (int(m26.group(1)), int(m26.group(2)), int(m26.group(3)))
-            print("     navv26: text %d data %d bss %d" % (t26, d26, b26))
+        m28 = re.search(r"(\d+)\s+(\d+)\s+(\d+)", p28.read_text(encoding="utf-8"))
+        if m28:
+            t28, d28, b28 = (int(m28.group(1)), int(m28.group(2)), int(m28.group(3)))
+            print("     navv28: text %d data %d bss %d" % (t28, d28, b28))
             print("     navv31: text %d data %d bss %d   (+%d / +%d / +%d)"
-                  % (text, data, bss_sz, text - t26, data - d26, bss_sz - b26))
-            ck(data == d26, "F: .data did not change at all (no new initialised global)", data)
+                  % (text, data, bss_sz, text - t28, data - d28, bss_sz - b28))
+            ck(data == d28, "F: .data did not change at all (no new initialised global)", data)
             ck(data <= DATA_SLOT, "F: .data stays inside its 8 KiB slot", data)
-            ck(bss_sz - b26 < 0x400, "F: the AWAY state costs less than 1 KiB of .bss",
-               bss_sz - b26)
-            ck(bss_sz - b26 > 0, "F: but it does cost something (the counters are real state)",
-               bss_sz - b26)
-            ck(text - t26 < 0x1200, "F: the AWAY code costs less than 4.5 KiB of .text",
-               text - t26)
+            ck(0 < bss_sz - b28 < 0x300, "F: the detector's state costs a few counters (<768 B)",
+               bss_sz - b28)
+            ck(0 < text - t28 < 0x1400, "F: the rebuild costs <5 KiB of .text", text - t28)
             ck(abs(bss_sz - bss) <= 8,
                "F: the section table and the symbol table agree on .bss (<=8 B padding)",
                "%d/%d" % (bss_sz, bss))
 
     # ---- G the LUT modules --------------------------------------------------------------------
-    print("\nG the LUT modules (unchanged by the AWAY merge)")
+    print("\nG the LUT modules (untouched by the Fn2 rebuild)")
     for f in ("lut_hook.c", "lut_hook.h", "lut3d_lite.c", "lut_relay.S", "lut9.c", "lut_str.c",
               "lut_cfg.c"):
-        ck(norm(HERE / f) == norm(GX9 / "navv26" / f), "G: %s is byte-identical to navv26's" % f)
+        ck(norm(HERE / f) == norm(PARENT / f), "G: %s is byte-identical to navv28's" % f)
     ck(norm(HERE / "lut_relay.S") == norm(GX9 / "navv20" / "lut_relay.S"),
        "G: the relay is byte-identical to navv20's (and navv21's)")
     for f in ("lut9.c", "lut_str.c", "lut_cfg.c"):
@@ -289,41 +306,79 @@ def main() -> int:
     for s in ("lut3d_hook_install", "lut3d_hook_release", "lut3d_strength_set", "lut3d_relay",
               "lut3d_relay_frames", "lut3d_relay_writes", "g_lut3d_pack"):
         ck(s in syms, "G: %s is linked into the image" % s)
-    ck(syms["LUT_SITE" if "LUT_SITE" in syms else "entry"][1] != 0, "G: the symbol table was read")
 
-    # ---- H the AWAY structure -----------------------------------------------------------------
-    print("\nH the AWAY structure: the pass branch suppresses nothing")
-    ck(src.count("static u32 away_pass_state(void)") == 1, "H: away_pass_state() defined once")
-    ck("return (cfg.away && st.away && !st.away_menu) ? 1u : 0u;" in src,
-       "H: the pass state is AWAY && armed && not in the menu")
-    for bad, why in (("compose(", "composition"), ("compose_band(", "band composition"),
-                     ("pix_guard(", "the blocking pixel guard"),
-                     ("EGL_WAIT_CLIENT", "the EGL drain"),
-                     ("*idxp =", "the index write"), ("st.composed = 1u", "the composed latch"),
-                     ("nav_toast", "a toast"), ("nav_render", "a render")):
-        ck(bad not in aw, "H: the AWAY pass branch contains no %s (%s)" % (bad, why), bad)
-    ck(aw.count("return 0u;") >= 1, "H: and it returns 0 (the exchange happens for real)")
-    ck("st.away_pass++;" in aw and "st.frames++;" in aw,
-       "H: the pass counters are incremented on the way out")
-    ck("if (cfg.keyaddr) {" in aw, "H: the key word is read only when a KEYADDR is configured")
-    ck("if (cfg.awaydot) away_dot_paint();" in aw, "H: the marker is the last thing before the exit")
-    # the toggle machine never sleeps and never composes on its own
-    ka = branch_body(src, "static u32 away_key_act(u32 kw)\n{")
-    ck("dly_tsk" not in ka and "compose" not in ka, "H: away_key_act() never sleeps or paints")
+    # ---- H the detector -----------------------------------------------------------------------
+    print("\nH the detector: press edge, bit test, re-arm on release, no pixel-guard veto")
+    ck(src.count("static u32 away_key_act(u32 kw)") == 1, "H: one detector")
+    ck("u32 on = ((kw & st.away_key) != 0u) ? 1u : 0u;" in ka,
+       "H: the level is the MASKED BIT, not the whole word")
+    ck("kw ==" not in ka and "kw !=" not in ka, "H: no whole-word compare anywhere in the detector")
+    ck("press & cfg.key_back" not in ka,
+       "H: the detector never tests the key against KEY_BACK (0x480 would match AF/AE)")
+    ck(ka.count("return AWAY_ACT_TAP;") == 1,
+       "H: exactly one place returns AWAY_ACT_TAP (the confirmed press edge)")
+    ck(re.search(r"if \(st\.away_lvl\) \{", ka) is not None,
+       "H: the tap is decided on the 0 -> 1 transition")
+    ck("st.away_arm = 1u;" in ka and "st.away_hold = 0u;" in ka,
+       "H: the 1 -> 0 transition only closes the window and re-arms")
+    ck("st.away_tap++;" in ka and "st.away_seen++;" in ka,
+       "H: awaytap= and awayseen= are counted apart (a held-at-install press is only 'seen')")
+    ck("(int)(now - st.away_press_t) >= (int)EXIT_HARD_MS" in ka,
+       "H: the hold timer is a LEVEL test against EXIT_HARD_MS (no edge needed)")
+    ck("dly_tsk" not in ka and "compose" not in ka, "H: the detector never sleeps or paints")
+    # the composition: the heuristic is recorded, never obeyed
     tm = branch_body(src, "static u32 away_try_menu(void)\n{")
-    ck("pix_guard(" not in tm,
-       "H: the menu composition does NOT call the blocking pix_guard() from the hook")
-    ck("front_looks_like_pixels(r.front, r.stride)" in tm,
-       "H: it takes ONE sample and retries on the next exchange (never in a hook)")
-    ck("static u32 away_try_menu(void)" in src and "#define AWAY_MENU_TRIES 30u" in src,
-       "H: the retry is bounded")
-    ck("if (++st.away_want_n >= AWAY_MENU_TRIES)" in src, "H: and gives up after the bound")
-    # the suppression itself: the guard the report promises
-    ns = branch_body(src, "static u32 nova_suppress(u32 *idxp)\n{")
-    ck("if (away_pass_state()) return 0u;" in ns,
-       "H: nova_suppress() itself refuses to suppress in the pass state")
-    ck("if (cfg.away) st.away_supp++;" in src,
-       "H: the menu's suppressions are counted apart (asupp=)")
+    ck("st.away_pix = front_looks_like_pixels(r.front, r.stride);" in tm,
+       "H: away_try_menu() STORES the piece-sample verdict in away_pix=")
+    ck("if (front_looks_like_pixels" not in tm,
+       "H: and it does NOT return 0 on that verdict (navv28's trap)")
+    ck("if (why) { st.away_pix = why; return 0u; }" in tm,
+       "H: a failed record read is the only refusal, and it is recorded too")
+    ck("if (cfg.awayboth && r.back && r.back != r.front)" in tm,
+       "H: AWAYBOTH= paints the second scan-out buffer")
+    ck("st.composed = 1u;" in tm and "*idxp" not in tm,
+       "H: it composes and latches; it never touches the index itself")
+    ck("pix_guard(" not in tm, "H: it never calls the blocking pix_guard() from the hook")
+    ck("#define AWAY_MENU_MS" in src and "st.away_due = p_ticks() + AWAY_MENU_MS;" in src,
+       "H: the retry window is a deadline (AWAY_MENU_MS), not an exchange count")
+    ck("if ((int)(p_ticks() - st.away_due) >= 0)" in aw,
+       "H: the PASS branch gives up on the deadline and counts awaybad=")
+    ck("st.away_sw++;" in aw and src.count("st.away_sw++") == 2,
+       "H: awaysw= is incremented once per real screen switch (2 sites)")
+    ck(src.count("st.away_menu = 1u;") == 2,
+       "H: the menu is entered from exactly 2 places (a tap, and the exit's notice frame)")
+    # the pass branch still lets the exchange happen
+    ck("st.away_pass++;" in aw and "st.frames++;" in aw, "H: the pass counters are kept")
+    ck("if (cfg.awaydot) away_dot_paint();" in aw, "H: the marker is still the last paint")
+    ck("if (cfg.awaylog && --st.logper == 0u) {" in aw,
+       "H: the PASS branch writes the summary itself (AWAYLOG=1)")
+    ck("log_periodic();" in aw, "H: and it is the same throttle the menu uses")
+    # the hold exit: navv22's notice, one release path
+    ck("if (!away_take_for_exit()) {" in aw,
+       "H: the PASS hold takes the screen for the notice, or falls back to a plain release")
+    ck("away_notice_both();" in aw,
+       "H: and paints the notice into the second buffer (AWAYBOTH=1)")
+    ck(aw.count("nova_suppress(idxp)") == 2,
+       "H: the PASS branch suppresses in exactly 2 places (menu entry, notice hold)",
+       aw.count("nova_suppress(idxp)"))
+    # the beacon: raised by the hook, written by the watchdog
+    ck("static void away_beacon_write(void);" in src, "H: the beacon writer is forward-declared")
+    ck(src.count("away_beacon_write();") == 1,
+       "H: it is called from exactly one place (the watchdog)", src.count("away_beacon_write();"))
+    wd = branch_body(src, "__attribute__((noinline, used)) void nova_wd_tick(void)\n{")
+    ck("if (st.away_bcn && cfg.away && cfg.awaylog && !st.released) {" in wd,
+       "H: the WATCHDOG task writes it, gated on AWAYLOG and 'not released'")
+    ck("p_file_write(AWAY_BCN_PATH" in src,
+       "H: the beacon goes to a:\\\\NAVAWAY.LOG and nowhere else")
+    ck(src.count("st.away_bcn = 1u;") >= 4,
+       "H: every AWAY transition raises the beacon flag", src.count("st.away_bcn = 1u;"))
+    ck("p_file_write" not in aw.replace("log_periodic();", ""),
+       "H: the PASS branch's only file write is the periodic summary")
+    # the menu's key decode keeps the navv28 mask (the one that stopped the first tap releasing)
+    ck("u32 press = (kw & ~(st.away_key | cfg.key_back | cfg.key_afae)) & ~st.keyword;" in src,
+       "H: the MENU's navv26 keys still drop the toggle/BACK/AF-AE bits")
+    ck("if (act == AWAY_ACT_TAP) {\n                st.away_menu = 0u;" in src,
+       "H: a tap in the MENU is a state latch (no release, no restore)")
     # the budget/deadline immunity
     ck("if (!cfg.away && (st.frames > cfg.frames ||" in src,
        "H: FRAMES/HOLD are inert on an AWAY card")
@@ -331,24 +386,23 @@ def main() -> int:
        "H: the 30 s first-frame deadline is inert on an AWAY card")
     ck("if (cfg.draw && !cfg.away) {" in src,
        "H: the install paint is skipped (AWAY paints nothing at boot)")
-    # the menu state's key handling owns the toggle bits
-    ck("u32 press = (kw & ~(st.away_key | cfg.key_back | cfg.key_afae)) & ~st.keyword;" in src,
-       "H: the menu keys are decoded with the toggle bits, the BACK mask and the AF/AE bit removed")
-    ck("cfg.key_back | cfg.key_afae" in src,
-       "H: the AF/AE bit can never reach nav_key() (on hardware KEY_BACK contains it)")
-    ck("if (act == AWAY_ACT_MENU_OFF) {" in src,
-       "H: a tap in the menu is a state latch, not a release")
+    ck("return (cfg.away && st.away && !st.away_menu && !st.released) ? 1u : 0u;" in src,
+       "H: the pass state also stops once the flight has been released")
 
     # ---- I the log ----------------------------------------------------------------------------
-    print("\nI the log: the away= block is gated on cfg.away")
+    print("\nI the log: the away= block is gated on cfg.away and carries the navv31 evidence")
     i = src.index('sb_s(&s, "\\naway=1");')
     j = src.rfind("if (cfg.away) {", 0, i)
     k = src.find("\n    }", i)
     ck(j > 0 and k > i, "I: the away= block is inside an if (cfg.away) { ... }")
     for tok in ("awaystate=", "awaysw=", "apass=", "asupp=", "awayent=", "awayex=", "awaybad=",
-                "awaylut=", "awaylutw=", "awaydot=", "awaydots=", "awaykey=", "osdskip="):
+                "awaylut=", "awaylutw=", "awaydot=", "awaydots=", "awaykey=", "osdskip=",
+                "awaytap=", "awayseen=", "awayfn2=", "awaypix=", "awaydb=", "awayboth=",
+                "awaylog="):
         ck(tok in src, "I: the log carries %s" % tok)
     ck(src.count('sb_s(&s, "\\naway=1");') == 1, "I: away=1 is printed from exactly one place")
+    ck('if (!st.away || st.released) sb_s(&s, "off");' in src,
+       "I: awaystate=off also covers the released flight (no misleading 'menu')")
 
     print("\nSUMMARY checks=%d fails=%d" % (len(PASSES), len(FAILS)))
     for w, d in FAILS:
@@ -356,9 +410,9 @@ def main() -> int:
     if FAILS:
         print("FAIL")
         return 1
-    print("PASS -- %d static checks: one changed file, one release path, the three new keys, the "
-          "boot order, the RAM budget, the untouched LUT modules and a pass branch that suppresses "
-          "nothing." % len(PASSES))
+    print("PASS -- %d static checks: one changed file, one release path, six AWAY keys, the press-"
+          "edge detector, the ignored pixel heuristic, the notice, the beacon and a pass branch "
+          "that still lets every exchange happen." % len(PASSES))
     return 0
 
 
