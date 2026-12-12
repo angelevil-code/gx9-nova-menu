@@ -517,3 +517,22 @@ return
 但**先跑一次只读探针**，用 `sec/unit/mode/签名影子 + 电脑看 JPEG` 把 H1/H2/H4 分开——
 如果探针显示拍照的 unit=1 section 从来没进过 apply，这个改动就是必须的；如果已经进了而 JPEG 仍不带，
 那说明编码器根本不吃这个 bank，方案要作废、改走像素后处理或官方 Photo Style 路线。
+
+---
+
+## 勘误（2026-12-12 · 真机否证）
+
+**本文的核心推断"拍照链不读我们写的显示 section，所以 JPEG 是出厂画面"—— 已被真机否证。**
+
+真机证据（`reports/navv28-2026-12-12.md` + 用户照片）：
+- 插 `GX9卡-LUT直通`（`AWAY=1 LUTHOOK=1 LUTSTR=4` + 反相表）→ 取景整幅反相；
+- **拍出来的 JPEG 也反相**：把 JPEG 再反相一次得到完全自然的室内照片
+  （`out/lut-jpeg-test/photos/lut_on_1.png` 与 `..._inverted.png`）；
+- 卡上日志 `verdict=HOOKED away=1 awaystate=pass awaylut=1 lutcard=1 lutstr=4 lutf=1 apbl=1`。
+
+⇒ 静态调用图（BL 闭包里没有 bank 写点）**不足以否定运行时通路**：
+`lutf=1 / apbl=1` 说明整个飞行里 apply 只跑了一次，而照片仍然带上了 look —— 
+最可能的情况是**拍照链在某个时点消费了同一份 section**（或 apply 那一次的写入对拍照链同样有效）。
+**具体是哪个消费者、与 `0x041C7E80` 的先后顺序，仍未查清。**
+
+**教训**：本轮我用"BL 闭包无写点"下了强结论，被真机推翻。以后静态分析只能给"候选"，不能给"不可能"。

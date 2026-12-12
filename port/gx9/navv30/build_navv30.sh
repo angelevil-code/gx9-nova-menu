@@ -367,8 +367,14 @@ echo "away=AWAY=1 keeps the swap hook installed and passes EVERY exchange throug
   cat "$OUT/navanav.size.txt"
 } > "$OUT/build-info.txt"
 
-echo "build_navv30.sh: building the two desktop cards (LUT pass-through + the no-LUT control)"
-"$PY" -B mk_cards_navv30.py --force
+# 2026-12-12: NO DESKTOP CARDS.  Hardware proved that the released navv28 card already writes
+# JPEGs that carry the LUT (GX9卡-LUT直通: lutf=1 apbl=1 awaylut=1 lutstr=4, the JPEG is the
+# inverted table, and inverting it again gives a natural picture).  CAPLUT is therefore a BACKUP
+# route, not a delivery: its cards are not built and mk_cards_navv30.py is kept only so the route
+# can be resumed (reports/navv30-2026-12-12.md 9).  The payload above is still built and verified
+# because the route has to stay runnable if a body/firmware needs it.
+echo "build_navv30.sh: NOT building desktop cards (CAPLUT is a backup route -- see the report 0.0)"
+echo "build_navv30.sh: mk_cards_navv30.py is kept in the directory for a future resumption"
 
 echo "build_navv30.sh: hard constraint re-check -- protected sources, the released BINs and the shared files"
 if ! manifest | cmp -s - "$OUT/protected-before.txt"; then

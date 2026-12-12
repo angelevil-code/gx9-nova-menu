@@ -1,3 +1,16 @@
+# navv30 — CAPLUT（备用路线）
+
+> ## ⚠ 本载荷是**备用路线**；2026-12-12 真机已证明 JPEG 自带 LUT，故本路线**暂不需要**。
+>
+> 真机（lead，2026-12-12）：插 `GX9卡-LUT直通`（**navv28**，`AWAY=1 LUTHOOK=1`）拍的照片在电脑上看
+> **整幅反相**；把 JPEG 再反相一次就得到完全自然的照片（白键键盘 / 黑镜头 / 蓝色小球都对）。
+> 卡上日志 `lutf=1 apbl=1 awaylut=1 lutstr=4`。⇒ **"照片带 look"已经由 navv28 完成**，不需要再注入
+> 拍照 record。本目录保留全部实现与验证，作为**备用**：如果将来某台机身 / 某个固件 / 某条链路上
+> JPEG 不再自带 look，这条路线可以按 `reports/navv30-2026-12-12.md` §9 直接捡起来。
+>
+> **不发布桌面卡**（`mk_cards_navv30.py` 保留不运行）；**不加入 `verify_all.sh`**。
+> 产物 `out/GX9LDR_NAVV30.BIN` 仅作离线证据（442 条断言全过），不是交付卡包。
+
 # navv30 — CAPLUT：把 LUT 注进拍照链（取景可见 + 照片也带 look）
 
 > 2026-12-12 · 交付目录 `port/gx9/navv30/` · 发布物 `out/GX9LDR_NAVV30.BIN`
@@ -21,11 +34,11 @@
 | 需要 `LUTHOOK=1` 吗？ | 需要。`LUTHOOK=0` 时 `CAPLUT=1` 无效，日志写 `caplut=skip nolut`，一个站点字节都不读不写（`test_navv30_caplut.py` F 段）。 |
 | `CAPLUT_SCOPE=1` 是什么？ | 0（默认）= 只拍照 record（站点 A+B）；1 = 也覆盖 kind-1 record（第二处 record 构建路径 `0x04052412`，站点 C）。 |
 | 断言总数？ | 本版新增 **442** 条：静态 108（`check_navv30.py`）+ 等价 182（`test_navv30_equiv.py`）+ CAPLUT 152（`test_navv30_caplut.py`）；另有 navv19..navv28 的父套件原文件未改跑在本 BIN 上（`run_parents.sh`）。 |
-| 上机一句话？ | 插 `GX9卡-拍照LUT`：**取景整幅反相 + 拍一张照片也反相**；换 `GX9卡-拍照LUT-对照`（只差 `CAPLUT=0`）：**取景仍反相、照片正常**。两张卡必须在这条上明显不同。 |
+| 上机判据？ | **当前不需要跑**（navv28 的 JPEG 已带 look）。若将来重启：`GX9卡-拍照LUT` → 取景整幅反相 + 照片也反相；`GX9卡-拍照LUT-对照`（只差 `CAPLUT=0`）→ 取景仍反相、照片正常。 |
 
 ---
 
-## 1. 两张卡（桌面，直接拷到 SD 卡根目录）
+## 1. 两张卡（**设计完成、按指示不生成**；只有恢复这条路线时才需要）
 
 | 卡 | CFG | 应该看到什么 |
 |---|---|---|
@@ -72,7 +85,8 @@ sh port/gx9/navv30/build_navv30.sh
 一次做完：编译 → 链接（两次，逐字节一致）→ 密封（GX9S 40 B）→ 静态检查 `check_navv30.py`（108）
 → 等价套件 `test_navv30_equiv.py`（182）→ CAPLUT 套件 `test_navv30_caplut.py`（152）→
 父套件 `run_parents.sh`（navv19..navv28）→ `out/caplut-evidence.txt` → 发布
-`out/GX9LDR_NAVV30.BIN` + `out/NOVALANG_NAVV30.BIN` → 两张桌面卡 → 前后 manifest/BIN 复核。
+`out/GX9LDR_NAVV30.BIN` + `out/NOVALANG_NAVV30.BIN`（**仅作离线证据**）→ 前后 manifest/BIN 复核。
+**不生成桌面卡**（2026-12-12 指示；`mk_cards_navv30.py` 保留但构建不再调用）。
 
 单独跑：
 
@@ -88,7 +102,7 @@ python port/gx9/navv30/check_cfg_navv30.py "C:\Users\Administrator\Desktop\GX9�
     --profile caplut
 ```
 
-## 5. 上机判据（真机，未跑）
+## 5. 上机判据（**备用路线的**判据；当前不需要跑，因为 navv28 的 JPEG 已经带 look）
 
 1. 插 `GX9卡-拍照LUT` 开机：屏幕上是**相机自己的实时取景**（不是我们的菜单、不是冻结帧），
    **整幅反相**（白纸变黑、黑字变白），颜色大体不变；相机 OSD 照常显示。
