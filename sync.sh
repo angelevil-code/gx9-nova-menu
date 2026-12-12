@@ -11,7 +11,7 @@ SRC=pathlib.Path(sys.argv[1]); DST=pathlib.Path(sys.argv[2])
 INC={".c",".h",".S",".s",".py",".sh",".patch",".md",".mk",".txt",".cfg",".json",".ld"}
 SKIP={".o",".elf",".bin",".pyc",".su",".dylib",".exe",".log",".dis",".a",".so"}
 n=0
-for sub in ("port","kit","tests"):
+for sub in ("port","kit","tests","tools"):
     base=SRC/sub
     if not base.exists(): continue
     for p in base.rglob("*"):
