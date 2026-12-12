@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""navv27_harness.py -- the ONE unicorn machine every navv27 suite boots.
+r"""navv27_harness.py -- the ONE unicorn machine every navv27 suite boots.
 
 It is navv26_harness.Machine (navv23's GuardMachine + acre_tsk + the LUT slots + the UI transport
 stubs) plus the two things the Photo Style control needs and no parent machine had:
@@ -64,7 +64,7 @@ PS_ORIG = b"a:\\NAVPS27.ORIG"
 PS_LOG = b"a:\\NAVPS27.LOG"
 
 
-class Machine(G.GuardMachine):
+class Machine(G.Machine):
     """navv26's machine + the GXRM EEP block by default + the publisher mock/contract."""
 
     def __init__(self, payload, cfg, pub_mock=True, pub_eff=None, pub_skip_mir=False,
@@ -92,7 +92,8 @@ class Machine(G.GuardMachine):
             uc.mem_write(PS_RAM, eep)
         uc.mem_write(PS_RAM + 2, bytes([style, var]))
         if not self.pub_skip_mir:
-            eff_style = style if self.pub_eff is None else (self.pub_eff & 0xFF)
+            eff_style = style if (self.pub_eff is None or self.pub_stub_hits > 1) \
+                else (self.pub_eff & 0xFF)
             uc.mem_write(PS_MIR + 0x47C, bytes([eff_style, var]))
         if self.pub_eep is not None:
             off, val = self.pub_eep
@@ -114,11 +115,13 @@ class Machine(G.GuardMachine):
         return bytes(self.uc.mem_read(PS_EFF[0], 2))
 
 
-def boot(payload, cfg, files=None, pub_mock=True, **kw) -> Machine:
+def boot(payload, cfg, files=None, pub_mock=True, audit=False, **kw) -> Machine:
     """one flight: build the machine, plant the card files, idle the key word, run entry()."""
     m = Machine(payload, cfg, pub_mock=pub_mock, **kw)
     for path, data in (files or {}).items():
         m.files[path] = bytearray(data)
+    if audit:
+        m.start_audit()
     T.write_key(m, 0)
     m.entry()
     if m.error:
@@ -169,3 +172,10 @@ cfgtxt = T.cfgtxt
 keyed_cfg = T.keyed_cfg
 LOG_PATH = N.LOG_PATH
 CFG_PATH = b"a:\\NOVAHOLD.CFG"
+
+
+def __getattr__(name):
+    """The inherited navv26 suites import this module as `H`.  Everything this file does not add
+    (release_key, FUNNEL, MUTE2_SITE, PAYLOAD_WIN, the site constants, ...) is navv26's, so the
+    parent suites run unmodified against the navv27 BIN."""
+    return getattr(G, name)

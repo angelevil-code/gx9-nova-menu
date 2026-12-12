@@ -32,7 +32,7 @@
 #define V22_EXIT_HELP  "SET: restore the camera and stop NOVA"
 /* navv27: "Restore style" -- the reverse direction of PSTYLE_SET.  It is the row right AFTER the
  * exit row of the last page, and it exists only in a flight that may really write (PSTYLE_SET=1
- * with REAL=1 and SUBMIT_GUARD=1, latched by ps_init()).  With PSTYLE_SET=0 the row count, every
+ * with REAL=1 and SUBMIT_GUARD=1, latched by pst_init()).  With PSTYLE_SET=0 the row count, every
  * label and every value answer are navv26's -- that is the equivalence suite's E-group. */
 #define V27_RESTORE_LABEL "Restore style"
 #define V27_RESTORE_HELP  "SET: put the original Photo Style back"
@@ -55,7 +55,7 @@ int v11_page_is_exit_row(int page, int row)
 int v11_page_is_restore_row(int page, int row)
 {
     int last = v11_page_count() - 1;
-    if (!ps_on()) return 0;                  /* PSTYLE_SET=0: the row does not exist          */
+    if (!pst_on()) return 0;                  /* PSTYLE_SET=0: the row does not exist          */
     if (page != last || row < 0) return 0;
     return row == v22_base_rows(page) + 1 ? 1 : 0;   /* immediately after "Exit NOVA"        */
 }
@@ -101,7 +101,7 @@ int v11_page_rows(int page)
     if (page == v11_page_count() - 1) n++;
     /* navv27: and one more for "Restore style" when the Photo Style control is armed.  With
      * PSTYLE_SET=0 this line is never taken, so the count stays navv26's. */
-    if (ps_on() && page == v11_page_count() - 1) n++;
+    if (pst_on() && page == v11_page_count() - 1) n++;
     return n;
 }
 

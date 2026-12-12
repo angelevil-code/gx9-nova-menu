@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test_navv27_equiv.py -- "PSTYLE_SET=0 is navv26", byte for byte, in ten scenarios.
+r"""test_navv27_equiv.py -- "PSTYLE_SET=0 is navv26", byte for byte, in ten scenarios.
 
 navv27 is navv26 plus ONE feature.  The delivery must not disturb the other six modules, so the
 whole equivalence rests on this property:
@@ -103,7 +103,8 @@ def fly(payload, cfg, keys=(), files=None, plant=None, nm=None, call=None):
         m.wrapper()
     if call and nm:
         syms = H.load_syms(nm)
-        H.call(m, syms, call)
+        name, args = call if isinstance(call, tuple) else (call, ())
+        H.call(m, syms, name, *args)
     return m
 
 
@@ -129,10 +130,13 @@ def main() -> int:
     ap.add_argument("--bin", required=True)
     ap.add_argument("--parent", required=True)
     ap.add_argument("--parent-nm", default=str(HERE.parent / "navv26" / "out" / "navanav.nm.txt"))
+    ap.add_argument("--nm", default=str(HERE / "out" / "navanav.nm.txt"),
+                    help="the CHILD image's own symbol table (its p0_commit is at its own address)")
     a = ap.parse_args()
     child = Path(a.bin).read_bytes()
     parent = Path(a.parent).read_bytes()
     pnm = Path(a.parent_nm)
+    cnm = Path(a.nm)
     ck(child[:4] == b"GXLD" and parent[:4] == b"GXLD", "both images are GXLD payloads")
 
     print("\nE1..E9 nine flights, navv27 (PSTYLE_SET absent) vs the released navv26")
@@ -142,7 +146,7 @@ def main() -> int:
                  (0x10, 0x08, 0x10, 0x1000), {}, {}, None))
     scen.append(("E3 Fn2 release", cfg_of(FRAMES=30), (0x80,), {}, {}, None))
     scen.append(("E4 REAL=1 commit", cfg_of(FRAMES=6, REAL=1, P9REAL=0, PAGE=9, SEL=0),
-                 (), {}, {}, "p0_commit" if pnm.exists() else None))
+                 (), {}, {}, ("p0_commit", (0,)) if pnm.exists() else None))
     scen.append(("E5 budget expiry", cfg_of(FRAMES=2), (0x10, 0x10, 0x10, 0x10), {}, {}, None))
     scen.append(("E6 SAFE refusal", cfg_of(HOOK=1, SAFE=1, FRAMES=3),
                  (), {SAFE_PATH: b"1\n"}, {}, None))
@@ -155,7 +159,7 @@ def main() -> int:
     scen.append(("E9 the five keys at OFF", off_card, (), {}, {}, None))
 
     for tag, cfg, keys, files, plant, callname in scen:
-        m1 = fly(child, cfg, keys, files, plant, nm=pnm if callname else None, call=callname)
+        m1 = fly(child, cfg, keys, files, plant, nm=cnm if callname else None, call=callname)
         m2 = fly(parent, cfg, keys, files, plant, nm=pnm if callname else None, call=callname)
         compare(tag, m1, m2, mask_cfg=(tag.startswith("E9")))
         print("")

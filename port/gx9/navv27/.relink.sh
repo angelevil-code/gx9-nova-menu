@@ -1,0 +1,10 @@
+set -e
+OUT=out
+ld.lld -T navanav.ld --entry=entry --no-undefined --gc-sections -u p0_guard -u p9_guard -u sg_measure -u sg_changed -u sg_ctr -u sg_side_named -u sg_mask_of -u sg_exempt -u ui_toast_get -u ps_probe_run -u ps_reset -u ps_ok -u ps_case -u ps_apply -u ps_hs1 -u ps_hs2 -u ps_flag0 -u ps_flag1 -u ps_flag2 -u ps_rej0 -u ps_rej1 -u ps_rej2 -u ps_reg1 -u ps_reg2 -u ps_win -u ps_eep -u ps_ctr -u ps_mir -u ps_item -u ps_value -u ps_probe_done -u ps_report_line -u ps_log_write -u ps_log_bytes -u sg_menu_on -u sg_menu_snap -u sg_menu_diff -u sg_menu_rebase -u sg_menu_len -u sg_menu_addr -u sg_last_win -u sg_last_eep -u sg_last_ctr -u sg_last_mir -u p0_l2_submit_hs -u p0_l2_last_rej -u pst_init -u pst_on -u pst_restore_on -u pst_done -u pst_rest_ran -u pst_ran -u pst_ok -u pst_why -u pst_pub -u pst_sync_code -u pst_log_write -u pst_log_bytes -u pst_run -u pst_restore -u pst_defer_check -u pst_line -u pst_style_code -u pst_style_count $OUT/navanav.o $OUT/nav_pages_v8.o $OUT/page0_live.o $OUT/page0_page.o $OUT/page9_live.o $OUT/pages_v11.o $OUT/p23_page.o $OUT/nav_store_v4.o $OUT/osd_off.o $OUT/mute_key.o $OUT/mute_key2.o $OUT/mute_key2_asm.o $OUT/smp_sync.o $OUT/smp_sync_asm.o $OUT/ui.o $OUT/ui_queue.o $OUT/eep_audit.o $OUT/submit_guard.o $OUT/pstyle.o $OUT/whitelist.o $OUT/cardgate.o $OUT/idgate.o $OUT/lut3d_lite.o $OUT/lut_hook.o $OUT/lut_relay.o $OUT/lut9.o $OUT/lut_str.o $OUT/lut_cfg.o $OUT/i18n_pack_v8.o $OUT/plat_gx9.o $OUT/gfx.o $OUT/assets.o $OUT/blob.o $OUT/blobv.o $OUT/payload_verify.o -o "$OUT/navv27.elf"
+llvm-objcopy -O binary "$OUT/navv27.elf" "$OUT/navv27.raw.bin"
+python -B -c "import struct,sys;raw=open(sys.argv[1],'rb').read();want=struct.unpack_from('<I',raw,4)[0];open(sys.argv[2],'wb').write(raw+b'\0'*(want-len(raw)))" "$OUT/navv27.raw.bin" "$OUT/navv27.bin"
+python -B ../../../kit/payload_seal.py seal "$OUT/navv27.bin" "$OUT/navv27.sealed.bin" --fw-ver 0x0151 --abi 1 --flags 1 >/dev/null
+llvm-nm "$OUT/navv27.elf" | sort > "$OUT/navanav.nm.txt"
+llvm-readelf -s -S -l "$OUT/navv27.elf" > "$OUT/navanav.readelf.txt"
+llvm-size "$OUT/navv27.elf" > "$OUT/navanav.size.txt"
+echo RELINK-DONE

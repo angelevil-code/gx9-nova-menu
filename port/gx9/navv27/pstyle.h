@@ -88,31 +88,31 @@
  * needs a menu-walk dump -- still open, reports/ps-u1 3.3).  Index 0 = 0x0B = the style every dump
  * of this camera carries, i.e. "no change" when the key is omitted.
  */
-u32 ps_style_count(void);
-u32 ps_style_code(u32 idx);
+u32 pst_style_count(void);
+u32 pst_style_code(u32 idx);
 
 /* ---- lifecycle ------------------------------------------------------------------------------ */
 /* latch the card's request.  `set`/`restore`/`pub` are the switches, `style`/`var` the requested
  * pair, `real`/`guard` the two gates PSTYLE_SET needs (REAL=1, SUBMIT_GUARD=1). */
-void ps_init(u32 set, u32 restore, u32 pub, u32 style, u32 var, u32 real, u32 guard);
-int  ps_on(void);                 /* PSTYLE_SET latched on (REAL=1 and SUBMIT_GUARD=1 too)      */
-int  ps_restore_on(void);         /* PSTYLE_RESTORE latched on                                   */
-int  ps_done(void);               /* this flight already ran its one-shot                        */
-int  ps_rest_ran(void);           /* the restore direction already ran                           */
-int  ps_ran(void);
-u32  ps_ok(void);                 /* the last run ended with every site at the requested pair   */
-u32  ps_why(void);
-u32  ps_pub(void);                /* 1 = the publisher was called                                */
-u32  ps_sync_code(void);          /* 0 skip, 1 ok, 2 fail                                        */
-u32  ps_log_write(void);          /* write a:\NAVPS27.LOG (only when a switch is on)              */
-u32  ps_log_bytes(void);
+void pst_init(u32 set, u32 restore, u32 pub, u32 style, u32 var, u32 real, u32 guard);
+int  pst_on(void);                 /* PSTYLE_SET latched on (REAL=1 and SUBMIT_GUARD=1 too)      */
+int  pst_restore_on(void);         /* PSTYLE_RESTORE latched on                                   */
+int  pst_done(void);               /* this flight already ran its one-shot                        */
+int  pst_rest_ran(void);           /* the restore direction already ran                           */
+int  pst_ran(void);
+u32  pst_ok(void);                 /* the last run ended with every site at the requested pair   */
+u32  pst_why(void);
+u32  pst_pub(void);                /* 1 = the publisher was called                                */
+u32  pst_sync_code(void);          /* 0 skip, 1 ok, 2 fail                                        */
+u32  pst_log_write(void);          /* write a:\NAVPS27.LOG (only when a switch is on)              */
+u32  pst_log_bytes(void);
 
 /* ---- the one-shot runs ---------------------------------------------------------------------- */
-int  ps_run(void);                /* write + publish + read back + mask; 0 = refused/done       */
-int  ps_restore(u32 why, u32 force);  /* put the saved original back (force = the menu row)     */
-void ps_defer_check(void);        /* release-time re-read for the PSTYLE_PUB=0 path             */
+int  pst_run(void);                /* write + publish + read back + mask; 0 = refused/done       */
+int  pst_restore(u32 why, u32 force);  /* put the saved original back (force = the menu row)     */
+void pst_defer_check(void);        /* release-time re-read for the PSTYLE_PUB=0 path             */
 
 /* the NOVAHOLD.LOG line ("" when the card never asked) */
-const char *ps_line(void);
+const char *pst_line(void);
 
 #endif /* PSTYLE_H */

@@ -215,9 +215,9 @@ KEEPS="-u p0_guard -u p9_guard -u sg_measure -u sg_changed -u sg_ctr -u sg_side_
        -u sg_menu_on -u sg_menu_snap -u sg_menu_diff -u sg_menu_rebase -u sg_menu_len
        -u sg_menu_addr -u sg_last_win -u sg_last_eep -u sg_last_ctr -u sg_last_mir
        -u p0_l2_submit_hs -u p0_l2_last_rej
-       -u ps_init -u ps_on -u ps_restore_on -u ps_done -u ps_rest_ran -u ps_ran
-       -u ps_ok -u ps_why -u ps_pub -u ps_sync_code -u ps_log_write -u ps_log_bytes
-       -u ps_run -u ps_restore -u ps_defer_check -u ps_line -u ps_style_code -u ps_style_count"
+       -u pst_init -u pst_on -u pst_restore_on -u pst_done -u pst_rest_ran -u pst_ran
+       -u pst_ok -u pst_why -u pst_pub -u pst_sync_code -u pst_log_write -u pst_log_bytes
+       -u pst_run -u pst_restore -u pst_defer_check -u pst_line -u pst_style_code -u pst_style_count"
 echo "build_navv27.sh: linking at 0x00A13000 (INCLUDE ../nova_payload_gx9.ld)"
 ld.lld -T navanav.ld --entry=entry --no-undefined --gc-sections $KEEPS $OBJS -o "$OUT/navv27.elf"
 llvm-objcopy -O binary "$OUT/navv27.elf" "$OUT/navv27.raw.bin"

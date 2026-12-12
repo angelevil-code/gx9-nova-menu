@@ -23,8 +23,8 @@ payloads and are supposed to be independent:
                                    the LUT section is back to its captured mode, and the report is
                                    restore=ok rbad=0.
 
-usage: python port/gx9/navv26/test_navv27_combo.py --bin port/gx9/navv26/out/navv27.sealed.bin \
-                                                    --nm port/gx9/navv26/out/navanav.nm.txt
+usage: python port/gx9/navv27/test_navv27_combo.py --bin port/gx9/navv27/out/navv27.sealed.bin \
+                                                    --nm port/gx9/navv27/out/navanav.nm.txt
 """
 from __future__ import annotations
 

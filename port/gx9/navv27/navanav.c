@@ -1414,9 +1414,9 @@ static u32 nav_key(u32 press)
         } else if (v11_page_is_restore_row(ui_page_index(), ui_selected_row())) {
             /* navv27: the "Restore style" action row.  SET puts the pair saved in
              * a:\\NAVPS27.ORIG (or this flight's RAM copy) back.  It is a write, so the row only
-             * exists in a REAL=1 + SUBMIT_GUARD=1 flight (ps_on() gates the page accessor). */
-            (void)ps_restore(PS_WHY_NONE, 1u);
-            nav_toast_show(ps_ok() ? "Style restored" : "Style not restored");
+             * exists in a REAL=1 + SUBMIT_GUARD=1 flight (pst_on() gates the page accessor). */
+            (void)pst_restore(PS_WHY_NONE, 1u);
+            nav_toast_show(pst_ok() ? "Style restored" : "Style not restored");
         } else if (v11_page_is_exit_row(ui_page_index(), ui_selected_row())) {
             /* navv22: the "Exit NOVA" action row.  SET is not an EDIT here: it asks for the ONE
              * release path, which paints the notice, holds it ~2 s and restores the funnel --
@@ -1941,17 +1941,17 @@ u32 hook_swap(u32 surface, u32 *idxp)
     /* navv27 PSTYLE_SET: ONE write+publish+read-back, at the second suppressed exchange of a flight
      * that really installed.  Synchronous by design: two byte stores, one opt-in firmware call and
      * a read-back; the result is the psset= line and a:\NAVPS27.LOG.  The two gates were latched
-     * in ps_init(), so this block cannot write when REAL/SUBMIT_GUARD are off. */
-    if (cfg.psset && cfg.real && !ps_done() && st.frames >= 2u && st.verdict == V_HOOKED) {
-        (void)ps_run();
-        if (cfg.draw) nav_toast_show(ps_ok() ? "Style OK" : "Style not applied");
+     * in pst_init(), so this block cannot write when REAL/SUBMIT_GUARD are off. */
+    if (cfg.psset && !pst_done() && st.frames >= 2u && st.verdict == V_HOOKED) {
+        (void)pst_run();
+        if (cfg.draw) nav_toast_show(pst_ok() ? "Style OK" : "Style not applied");
     }
     /* navv27 PSTYLE_RESTORE: the same one-shot in the reverse direction.  When a set ran first this
      * flight, the restore waits one exchange so the set's read-back is its own evidence. */
-    if (cfg.psrestore && cfg.real && !ps_rest_ran()
+    if (cfg.psrestore && !pst_rest_ran()
         && st.frames >= (cfg.psset ? 3u : 2u) && st.verdict == V_HOOKED) {
-        (void)ps_restore(PS_WHY_NONE, 0u);
-        if (cfg.draw) nav_toast_show(ps_ok() ? "Style restored" : "Style not restored");
+        (void)pst_restore(PS_WHY_NONE, 0u);
+        if (cfg.draw) nav_toast_show(pst_ok() ? "Style restored" : "Style not restored");
     }
     why = rec_find(surface, &r);
     if (why || !idxp) {
@@ -2534,6 +2534,14 @@ static void log_emit(u32 mode)
      * exactly the log navv9 writes (that equality is a test, not a comment).  p0rd=/p0map= are the
      * last page build's counts, p0wr=/p0wrok=/p0l1= are cumulative over the hold, and the lines that
      * follow are the event ring (p0rd/p0wr/p0l1, oldest first). */
+    /* navv27: the Photo Style control's own line.  OUTSIDE the REAL=1 block on purpose: a card
+     * that says PSTYLE_SET=1 but leaves REAL=0 must still say why=real in the log.  Emitted ONLY
+     * when a navv27 switch is on, so a PSTYLE_SET=0/PSTYLE_RESTORE=0 flight is navv26's byte for
+     * byte. */
+    if (cfg.psset || cfg.psrestore) {
+        pst_defer_check();
+        if (pst_line()[0]) { sb_s(&s, "\n"); sb_s(&s, pst_line()); }
+    }
     if (cfg.real) {
         char ev[P0_LOG_CAP];
         char ev9[P9_LOG_CAP];
@@ -2570,12 +2578,6 @@ static void log_emit(u32 mode)
             sb_s(&s, "\n");
             if (sg_menu_on()) sb_s(&s, ps_report_line());
             else sb_s(&s, "psprobe=1 pst=0 psran=0");
-        }
-        /* navv27: the Photo Style control's own line.  Emitted ONLY when a navv27 switch is on,
-         * so a PSTYLE_SET=0/PSTYLE_RESTORE=0 flight is navv26's log byte for byte. */
-        if (cfg.psset || cfg.psrestore) {
-            ps_defer_check();
-            if (ps_line()[0]) { sb_s(&s, "\n"); sb_s(&s, ps_line()); }
         }
         sb_s(&s, "\nreal=1 p0rd="); sb_d(&s, p0_stat_rd());
         sb_s(&s, " p0map="); sb_d(&s, p0_stat_map());
@@ -3266,13 +3268,13 @@ int entry(u32 status)
     /* navv25: the PSTYLE probe's fourth region is enabled ONLY by an explicit card that also asks
      * for REAL=1 and SUBMIT_GUARD=1: its two submits are guarded with an empty mask, and a probe
      * without the guard could change a setting with no way back.  ps_reset() clears the previous
-     * flight's probe state (a re-entry would otherwise keep ps_ran=1 and never measure again). */
+     * flight's probe state (a re-entry would otherwise keep pst_ran=1 and never measure again). */
     sg_set_menu((cfg.guard && cfg.real && cfg.psprobe) ? 1 : 0);
     ps_reset();
     /* navv27: the Photo Style control is latched with the two gates it needs.  A card that says
      * PSTYLE_SET=1 but leaves REAL or SUBMIT_GUARD off refuses (why=real/guard) instead of
      * writing; the menu row and the restore path only exist when the same gates are on. */
-    ps_init(cfg.psset, cfg.psrestore, cfg.pspub, cfg.psstyle, cfg.psvar, cfg.real, cfg.guard);
+    pst_init(cfg.psset, cfg.psrestore, cfg.pspub, cfg.psstyle, cfg.psvar, cfg.real, cfg.guard);
     ea_reset();                        /* navv14 P0-1: no side-write field before a call */
     p0_log_reset();
     /* navv11: the three switches are latched once, with the page model.  With REAL=0 all of them

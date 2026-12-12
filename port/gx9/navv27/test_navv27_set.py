@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test_navv27_set.py -- PSTYLE_SET: write the two authoritative bytes, publish, read back, roll back.
+r"""test_navv27_set.py -- PSTYLE_SET: write the two authoritative bytes, publish, read back, roll back.
 
 The contract this suite measures (task sections "要实现的 PSTYLE_SET" and "验证"):
 
@@ -108,9 +108,8 @@ def rest_line(m):
 
 
 def ps_line_now(m):
-    """the current ps_line() buffer, read out of the payload (works before a log write)."""
-    p = H.call(m, SYMS, "ps_line")
-    raw = bytes(m.uc.mem_read(p, 360))
+    """the payload's ps_line buffer, read straight out of .bss (works before a log write)."""
+    raw = bytes(m.uc.mem_read(SYMS["ps_line_buf"], 360))
     return raw.split(b"\0", 1)[0].decode("latin-1")
 
 
@@ -140,7 +139,7 @@ def main() -> int:
     BIN = Path(a.bin).read_bytes()
     SYMS = H.load_syms(a.nm)
     ck(BIN[:4] == b"GXLD", "the artefact is a GXLD payload")
-    ck(all(n in SYMS for n in ("ps_run", "ps_line", "ps_restore", "ps_defer_check")),
+    ck(all(n in SYMS for n in ("pst_run", "pst_line", "pst_restore", "pst_defer_check")),
        "the Photo Style symbols are in the image")
 
     print("\nA the switch and its two gates")
@@ -166,17 +165,17 @@ def main() -> int:
     m = run(cfg(PSTYLE_SET=1, SUBMIT_GUARD=1, PSTYLE_PUB=1, PSTYLE_STYLE=2, PSTYLE_VAR=1))
     before = eep_snapshot(m)
     # before is after the write; re-run on a fresh machine to catch the snapshot instead
-    m0 = fly(cfg(PSTYLE_SET=1, SUBMIT_GUARD=1, PSTYLE_PUB=1, PSTYLE_STYLE=2, PSTYLE_VAR=1))
+    m0 = fly(cfg(PSTYLE_SET=1, SUBMIT_GUARD=1, PSTYLE_PUB=1, PSTYLE_STYLE=2, PSTYLE_VAR=2))
     snap0 = eep_snapshot(m0)
     H.step(m0, 5)
     snap1 = eep_snapshot(m0)
     ck(snap0[2] == 0x0B and snap0[3] == 0x01, "B1 the pre-write pair is 0x0B/0x01", snap0[2:4].hex())
     ck(changed_offsets(snap0, snap1) == [2, 3], "B2 exactly two EEP bytes changed: +2/+3",
        changed_offsets(snap0, snap1)[:8])
-    ck(snap1[2] == 0x11 and snap1[3] == 0x01, "B3 EEP+2/+3 = 0x11/0x01 (index 2 = code 0x11)",
+    ck(snap1[2] == 0x11 and snap1[3] == 0x02, "B3 EEP+2/+3 = 0x11/0x02 (index 2 = code 0x11, variant 2)",
        snap1[2:4].hex())
-    ck(m0.ram_word() == b"\x11\x01", "B4 the RAM copy is 0x11/0x01")
-    ck(m0.eff_word() == b"\x11\x01", "B5 the effective copy is 0x11/0x01")
+    ck(m0.ram_word() == b"\x11\x02", "B4 the RAM copy is 0x11/0x02")
+    ck(m0.eff_word() == b"\x11\x02", "B5 the effective copy is 0x11/0x02")
     ck(bytes(m0.uc.mem_read(H.PS_CTR, H.PS_CTR_LEN)) == bytes(m0.uc.mem_read(H.PS_CTR, H.PS_CTR_LEN)),
        "B6 the counter region did not move (snapshot compare below)")
     # an independent counter snapshot taken before the run
@@ -328,7 +327,49 @@ def main() -> int:
     # G10 the menu row: last page, one row after Exit NOVA, only when the switch is armed
     hdr = (HERE / "pages_v11.c").read_text(encoding="utf-8")
     ck('V27_RESTORE_LABEL "Restore style"' in hdr, "G10 the row label is 'Restore style'")
-    ck("if (!ps_on()) return 0;" in hdr, "G11 the row is hidden when PSTYLE_SET is off")
+    ck("if (!pst_on()) return 0;" in hdr, "G11 the row is hidden when PSTYLE_SET is off")
+
+    # G12..G15 the menu row, measured on the live page model
+    def page_model(mm):
+        n = H.call(mm, SYMS, "v11_page_count")
+        last = n - 1
+        rows = H.call(mm, SYMS, "v11_page_rows", last)
+        labs = []
+        for r in range(rows):
+            q = H.call(mm, SYMS, "v11_page_row_label", last, r)
+            labs.append(bytes(mm.uc.mem_read(q, 40)).split(b"\0")[0].decode("latin-1") if q else "")
+        return n, last, rows, labs
+
+    off = fly(cfg(PSTYLE_SET=0, REAL=1))
+    n0, last0, rows0, labs0 = page_model(off)
+    ck(n0 == 13 and last0 == 12, "G12 the OFF model is still 13 pages", (n0, last0))
+    ck(rows0 == 22 and labs0[-1] == "Exit NOVA", "G13 OFF: the last page ends at Exit NOVA",
+       (rows0, labs0[-1]))
+
+    on = fly(cfg(PSTYLE_SET=1, SUBMIT_GUARD=1, REAL=1, PAGE=12, SEL=22))
+    n1, last1, rows1, labs1 = page_model(on)
+    ck(n1 == 13 and last1 == 12, "G14 ON: same 13 pages", (n1, last1))
+    ck(rows1 == 23 and labs1[-1] == "Restore style",
+       "G14 ON: exactly one extra row, and it is 'Restore style'", (rows1, labs1[-2:]))
+    ck(labs1[-2] == "Exit NOVA", "G14 the exit row did not move")
+    q = H.call(on, SYMS, "v11_page_row_help", last1, rows1 - 1)
+    help_txt = bytes(on.uc.mem_read(q, 64)).split(b"\0")[0].decode("latin-1") if q else ""
+    ck("Photo Style" in help_txt, "G15 the row's help says what SET does", help_txt)
+    ck(H.call(on, SYMS, "v11_page_row_choices", last1, rows1 - 1) == 0,
+       "G15 the restore row has no value list")
+
+    # G16 SET on the row really restores (after the flight's own set at frame 2)
+    m = fly(cfg(PSTYLE_SET=1, SUBMIT_GUARD=1, PSTYLE_PUB=1, PSTYLE_STYLE=2,
+                REAL=1, PAGE=12, SEL=22, FRAMES=30))
+    H.step(m, 2)                                  # frame 2: PSTYLE_SET writes 0x11
+    ck(m.eep_word() == b"\x11\x01", "G16 the flight's set ran first (0x11)", m.eep_word().hex())
+    H.press(m, 0x1000)                            # SET on "Restore style"
+    H.step(m, 1)
+    d = ps_words(ps_line_now(m))
+    ck(d.get("psrest") == "0x0b/0x01", "G17 SET on the row restores the original pair", d.get("raw"))
+    ck(H.call(m, SYMS, "pst_rest_ran") == 1, "G17b the restore direction is latched")
+    ck(m.eep_word() == b"\x0b\x01" and m.ram_word() == b"\x0b\x01" and m.eff_word() == b"\x0b\x01",
+       "G18 the menu restore put all three back")
 
     print("\nH the publisher preflight")
     m = fly(cfg(PSTYLE_SET=1, SUBMIT_GUARD=1, PSTYLE_PUB=1, PSTYLE_STYLE=2))

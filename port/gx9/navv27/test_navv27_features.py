@@ -26,8 +26,8 @@ The heavy behavioural suites for those modules are the PARENTS' own (run unmodif
 run_parents.sh: navv20 230, navv21 403, navv22 150, navv23 388+86, navv25 144+117).  This suite
 checks the merge-specific claim: each switch, alone, on THIS image.
 
-usage: python port/gx9/navv26/test_navv27_features.py --bin port/gx9/navv26/out/navv27.sealed.bin \
-                                                      --nm port/gx9/navv26/out/navanav.nm.txt
+usage: python port/gx9/navv27/test_navv27_features.py --bin port/gx9/navv27/out/navv27.sealed.bin \
+                                                      --nm port/gx9/navv27/out/navanav.nm.txt
 """
 from __future__ import annotations
 

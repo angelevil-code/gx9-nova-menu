@@ -21,8 +21,8 @@ WHAT THIS PROVES
 The heavy behavioural proof of the triggers themselves is navv22's own suite (150 assertions, run
 unmodified by run_parents.sh); this suite is the merged-image claim.
 
-usage: python port/gx9/navv26/test_navv27_release.py --bin port/gx9/navv26/out/navv27.sealed.bin \
-                                                     --nm port/gx9/navv26/out/navanav.nm.txt
+usage: python port/gx9/navv27/test_navv27_release.py --bin port/gx9/navv27/out/navv27.sealed.bin \
+                                                     --nm port/gx9/navv27/out/navanav.nm.txt
 """
 from __future__ import annotations
 

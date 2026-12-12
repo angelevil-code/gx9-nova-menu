@@ -24,14 +24,18 @@ typedef struct {
     u32 pub_called, pub_pre;
     u32 sync;               /* 0 skip/defer, 1 ok, 2 FAIL */
     u32 mask_bad;
+    u32 diag;               /* 1=EEP diff, 2=RAM diff, 4=CTR diff (test/diagnosis only) */
     u32 rb;                 /* 0 not attempted, 1 ok, 2 fail */
     u32 restored;
+    u32 wrote;              /* the two bytes were actually stored                            */
+    u32 kept;               /* the write is in place and inside the mask (defer included)    */
     u32 orig_known;
     u32 have_ram_orig;
     u8  orig_style, orig_var;
     u8  req_style, req_var;
     u8  was_style, was_var;
     u8  eep[PS_BLOCK_LEN];
+    u8  ram[PS_BLOCK_LEN];  /* the RAM copy BEFORE our write (pub=0 mask) */
     u8  ctr[PS_CTR_LEN];
 } ps_t;
 
@@ -66,8 +70,8 @@ static int ps_h2(char *d, int n, int cap, u32 v)
     return n;
 }
 
-u32 ps_style_count(void) { return PS_CODES; }
-u32 ps_style_code(u32 idx) { return (idx < PS_CODES) ? (u32)ps_codes[idx] : 0xFFFFFFFFu; }
+u32 pst_style_count(void) { return PS_CODES; }
+u32 pst_style_code(u32 idx) { return (idx < PS_CODES) ? (u32)ps_codes[idx] : 0xFFFFFFFFu; }
 
 /* ---- the three sites -------------------------------------------------------------------------- */
 static u32 ps_rd_eep(void)  { return (u32)p_peek8(PS_EEP_STYLE) | ((u32)p_peek8(PS_EEP_VAR) << 8); }
@@ -111,7 +115,7 @@ static int ps_orig_load(void)
 }
 
 /* ---- lifecycle -------------------------------------------------------------------------------- */
-void ps_init(u32 set, u32 restore, u32 pub, u32 style, u32 var, u32 real, u32 guard)
+void pst_init(u32 set, u32 restore, u32 pub, u32 style, u32 var, u32 real, u32 guard)
 {
     ps.set_req = set ? 1u : 0u;
     ps.rest_req = restore ? 1u : 0u;
@@ -127,6 +131,9 @@ void ps_init(u32 set, u32 restore, u32 pub, u32 style, u32 var, u32 real, u32 gu
     ps.pub_called = ps.pub_pre = 0u;
     ps.sync = 0u;
     ps.mask_bad = 0u;
+    ps.diag = 0u;
+    ps.wrote = 0u;
+    ps.kept = 0u;
     ps.rb = 0u;
     ps.restored = 0u;
     ps.orig_known = 0u;
@@ -159,16 +166,16 @@ void ps_init(u32 set, u32 restore, u32 pub, u32 style, u32 var, u32 real, u32 gu
     }
 }
 
-int ps_on(void) { return (int)ps.on; }
-int ps_restore_on(void) { return (int)ps.rest_on; }
-int ps_rest_ran(void) { return (int)ps.restored; }
-int ps_done(void) { return (int)ps.done; }
-int ps_ran(void) { return (int)ps.ran; }
-u32 ps_ok(void) { return ps.ok; }
-u32 ps_why(void) { return ps.why; }
-u32 ps_pub(void) { return ps.pub_called; }
-u32 ps_sync_code(void) { return ps.sync; }
-u32 ps_log_bytes(void) { return ps_log_rc; }
+int pst_on(void) { return (int)ps.on; }
+int pst_restore_on(void) { return (int)ps.rest_on; }
+int pst_rest_ran(void) { return (int)ps.restored; }
+int pst_done(void) { return (int)ps.done; }
+int pst_ran(void) { return (int)ps.ran; }
+u32 pst_ok(void) { return ps.ok; }
+u32 pst_why(void) { return ps.why; }
+u32 pst_pub(void) { return ps.pub_called; }
+u32 pst_sync_code(void) { return ps.sync; }
+u32 pst_log_bytes(void) { return ps_log_rc; }
 
 /* ---- the mask --------------------------------------------------------------------------------- */
 /* expected EEP bytes: the snapshot with +2/+3 replaced by the request; nothing else may move.
@@ -177,22 +184,26 @@ u32 ps_log_bytes(void) { return ps_log_rc; }
 static int ps_mask_bad_now(u32 published)
 {
     u32 i;
+    ps.diag = 0u;
     for (i = 0; i < PS_BLOCK_LEN; i++) {
         u8 want = ps.eep[i];
         if (i == 2u) want = ps.req_style;
         if (i == 3u) want = ps.req_var;
-        if (p_peek8(PS_EEP_BASE + i) != want) return 1;
+        if (p_peek8(PS_EEP_BASE + i) != want) { ps.diag |= 1u; return 1; }
     }
     for (i = 0; i < PS_BLOCK_LEN; i++) {
-        u8 want = ps.eep[i];
+        u8 want;
         if (published) {
+            want = ps.eep[i];
             if (i == 2u) want = ps.req_style;
             if (i == 3u) want = ps.req_var;
+        } else {
+            want = ps.ram[i];        /* no publish: the RAM copy must not have moved at all */
         }
-        if (p_peek8(PS_RAM_BASE + i) != want) return 1;
+        if (p_peek8(PS_RAM_BASE + i) != want) { ps.diag |= 2u; return 1; }
     }
     for (i = 0; i < PS_CTR_LEN; i++)
-        if (p_peek8(PS_CTR_BASE + i) != ps.ctr[i]) return 1;
+        if (p_peek8(PS_CTR_BASE + i) != ps.ctr[i]) { ps.diag |= 4u; return 1; }
     return 0;
 }
 
@@ -200,6 +211,7 @@ static void ps_snap(void)
 {
     u32 i;
     for (i = 0; i < PS_BLOCK_LEN; i++) ps.eep[i] = p_peek8(PS_EEP_BASE + i);
+    for (i = 0; i < PS_BLOCK_LEN; i++) ps.ram[i] = p_peek8(PS_RAM_BASE + i);
     for (i = 0; i < PS_CTR_LEN; i++) ps.ctr[i] = p_peek8(PS_CTR_BASE + i);
 }
 
@@ -243,6 +255,8 @@ static void ps_build_line(const char *what, u32 why)
     n = ps_d(ps_line_buf, n, cap, ps.var_req);
     n = ps_s(ps_line_buf, n, cap, " mask=");
     n = ps_s(ps_line_buf, n, cap, ps.mask_bad ? "bad" : "ok");
+    n = ps_s(ps_line_buf, n, cap, " dg=");
+    n = ps_d(ps_line_buf, n, cap, ps.diag);
     n = ps_s(ps_line_buf, n, cap, " rb=");
     n = ps_s(ps_line_buf, n, cap, ps.rb == 1u ? "ok" : (ps.rb == 2u ? "fail" : "-"));
     n = ps_s(ps_line_buf, n, cap, " eep=");
@@ -269,9 +283,9 @@ static void ps_build_line(const char *what, u32 why)
     ps_log_len = (u32)ps_s(ps_log, (int)ps_log_len, (int)sizeof ps_log, "\n");
 }
 
-const char *ps_line(void) { return ps_line_buf; }
+const char *pst_line(void) { return ps_line_buf; }
 
-u32 ps_log_write(void)
+u32 pst_log_write(void)
 {
     int rc;
     if (!ps.set_req && !ps.rest_req) return 0u;
@@ -282,7 +296,7 @@ u32 ps_log_write(void)
 }
 
 /* ---- the set run ------------------------------------------------------------------------------ */
-int ps_run(void)
+int pst_run(void)
 {
     u32 e, r, m;
     u32 why = ps.why;
@@ -296,11 +310,11 @@ int ps_run(void)
         ps.why = why;
         ps.sync = 0u;
         ps_build_line("psset", why);
-        (void)ps_log_write();
+        (void)pst_log_write();
         return 0;
     }
-    if (ps.style_idx >= PS_CODES) { ps.why = PS_WHY_STYLE; ps_build_line("psset", PS_WHY_STYLE); (void)ps_log_write(); return 0; }
-    if (ps.var_req > PS_VAR_MAX)  { ps.why = PS_WHY_VAR;   ps_build_line("psset", PS_WHY_VAR);   (void)ps_log_write(); return 0; }
+    if (ps.style_idx >= PS_CODES) { ps.why = PS_WHY_STYLE; ps_build_line("psset", PS_WHY_STYLE); (void)pst_log_write(); return 0; }
+    if (ps.var_req > PS_VAR_MAX)  { ps.why = PS_WHY_VAR;   ps_build_line("psset", PS_WHY_VAR);   (void)pst_log_write(); return 0; }
 
     /* 1. the publisher preflight happens BEFORE the first store: a mismatched firmware must not
      *    be left with two changed bytes we cannot publish. */
@@ -309,7 +323,7 @@ int ps_run(void)
         ps.why = PS_WHY_PRE;
         ps.sync = 0u;
         ps_build_line("psset", PS_WHY_PRE);
-        (void)ps_log_write();
+        (void)pst_log_write();
         return 0;
     }
 
@@ -326,6 +340,7 @@ int ps_run(void)
     ps.req_var = (u8)(ps.var_req & 0xFFu);
     p_poke8(PS_EEP_STYLE, ps.req_style);
     p_poke8(PS_EEP_VAR, ps.req_var);
+    ps.wrote = 1u;
 
     /* 4. ask the firmware to publish (opt-in) or leave it to the next republish */
     if (ps.pub_req && ps.pub_pre) ps_call_pub();
@@ -338,17 +353,22 @@ int ps_run(void)
     if (!ps.pub_called) ps.sync = 0u;               /* publish deferred: not a failure yet */
     ps.mask_bad = (u32)ps_mask_bad_now(ps.pub_called);
     ps.ok = (ps.sync == 1u && !ps.mask_bad) ? 1u : 0u;
+    /* the bytes are "kept" when the authoritative pair is the request and the mask is clean; a
+     * deferred publish (PSTYLE_PUB=0) is a valid state and must NOT be rolled back. */
+    ps.kept = ((ps.pub_called ? (ps.sync == 1u)
+                              : (ps_rd_eep() == ps_pair(ps.req_style, ps.req_var)))
+               && !ps.mask_bad) ? 1u : 0u;
 
-    /* 6. fail closed: put our two bytes back */
-    if (!ps.ok) ps_rollback();
+    /* 6. fail closed: put our two bytes back only when the write itself is not trustworthy */
+    if (!ps.kept) ps_rollback();
 
     ps_build_line("psset", ps.why);
-    (void)ps_log_write();
+    (void)pst_log_write();
     return (int)ps.ok;
 }
 
 /* ---- restore ---------------------------------------------------------------------------------- */
-int ps_restore(u32 why, u32 force)
+int pst_restore(u32 why, u32 force)
 {
     u32 e, r, m;
     if ((!ps.rest_req && !force) || ps.restored) return 0;
@@ -356,7 +376,7 @@ int ps_restore(u32 why, u32 force)
         ps.restored = 1u;
         ps.why = (ps.why == PS_WHY_NONE) ? PS_WHY_GUARD : ps.why;
         ps_build_line("psrest", ps.why);
-        (void)ps_log_write();
+        (void)pst_log_write();
         return 0;
     }
     ps.restored = 1u;
@@ -368,7 +388,7 @@ int ps_restore(u32 why, u32 force)
         ps.why = PS_WHY_ORIG;
         ps.sync = 0u;
         ps_build_line("psrest", PS_WHY_ORIG);
-        (void)ps_log_write();
+        (void)pst_log_write();
         return 0;
     }
     ps.was_style = p_peek8(PS_EEP_STYLE);
@@ -381,12 +401,13 @@ int ps_restore(u32 why, u32 force)
         ps.why = PS_WHY_PRE;
         ps.sync = 0u;
         ps_build_line("psrest", PS_WHY_PRE);
-        (void)ps_log_write();
+        (void)pst_log_write();
         return 0;
     }
     ps_snap();
     p_poke8(PS_EEP_STYLE, ps.orig_style);
     p_poke8(PS_EEP_VAR, ps.orig_var);
+    ps.wrote = 1u;
     if (ps.pub_req && ps.pub_pre) ps_call_pub();
     e = ps_rd_eep(); r = ps_rd_ram(); m = ps_rd_mir();
     ps.sync = (e == ps_pair(ps.orig_style, ps.orig_var) &&
@@ -396,7 +417,7 @@ int ps_restore(u32 why, u32 force)
     ps.mask_bad = (u32)ps_mask_bad_now(ps.pub_called);
     ps.ok = (ps.sync == 1u && !ps.mask_bad) ? 1u : 0u;
     ps_build_line("psrest", why);
-    (void)ps_log_write();
+    (void)pst_log_write();
     return (int)ps.ok;
 }
 
@@ -404,9 +425,9 @@ int ps_restore(u32 why, u32 force)
  * republish (any settings-setter tail -- 130 measured b.w sites).  This turns "deferred" into a
  * measured ok at the end of the flight.  It never turns it into FAIL: with no republish event the
  * honest reading is "not published yet", and the card file keeps the original. */
-void ps_defer_check(void)
+void pst_defer_check(void)
 {
-    if (!ps.set_req || !ps.ran || ps.pub_called || ps.sync != 0u) return;
+    if (!ps.set_req || !ps.ran || !ps.wrote || ps.pub_called || ps.sync != 0u) return;
     if (ps_rd_eep() == ps_pair(ps.req_style, ps.req_var) &&
         ps_rd_ram() == ps_pair(ps.req_style, ps.req_var) &&
         ps_rd_mir() == ps_pair(ps.req_style, ps.req_var)) {

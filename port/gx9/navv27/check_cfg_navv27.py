@@ -7,13 +7,13 @@ It judges one a:\\NOVAHOLD.CFG against THIS payload's contract:
   * the file is at most 512 B (the payload truncates above that) and every line is KEY=VALUE,
   * EVERY key the payload parses is allowed, and any other key is an ERROR -- a typo'd switch is
     silently ignored by the payload, which is exactly the kind of quiet no-op a card must not ship,
-  * the navv26 switches carry the values that make the card do what its name says, selected by
+  * the navv27 switches carry the values that make the card do what its name says, selected by
     --profile main|off (see below), or no profile for a plain syntax/range check,
   * the numeric ranges the payload enforces (LUTSTR 0..4, PSTYLE_ITEM <= 0xFFFF, ...).
 
   --profile style  GX9卡-navv27-换风格 : REAL=1 SUBMIT_GUARD=1 PSTYLE_SET=1 PSTYLE_STYLE=2
-                   PSTYLE_VAR=1 PSTYLE_PUB=1 PSTYLE_RESTORE=0, every navv26 switch at its default.
-  --profile main   navv26's product card : REAL=1 SUBMIT_GUARD=1 LUTHOOK=0, every other navv26 switch
+                   PSTYLE_VAR=1 PSTYLE_PUB=1 PSTYLE_RESTORE=0, every navv27 switch at its default.
+  --profile main   navv27's product card : REAL=1 SUBMIT_GUARD=1 LUTHOOK=0, every other navv27 switch
                    at its default (LUTPROBE=0 LUTSTR=0 EXITWATCH=1 UNINSTALL=0 GUARD_WIN=1
                    GUARD_MEASURE=0 PSTYLE_PROBE=0 PSTYLE_ITEM=0x001F PSTYLE_VALUE=0).
   --profile off    the all-off list, spelled:
@@ -21,7 +21,7 @@ It judges one a:\\NOVAHOLD.CFG against THIS payload's contract:
                    GUARD_MEASURE=0 (EXITWATCH absent = the watchdog, which is not a log-visible
                    switch; GUARD_WIN=1 is navv23's default and only matters with the guard on).
 
-usage: python port/gx9/navv26/check_cfg_navv27.py <CFG> [--profile main|off] [--quiet]
+usage: python port/gx9/navv27/check_cfg_navv27.py <CFG> [--profile main|off] [--quiet]
 exit 0 = the card is valid.
 """
 from __future__ import annotations
@@ -61,7 +61,7 @@ KNOWN = {
 }
 
 PROFILES = {
-    # navv27's delivery card: the ONE new switch on, the direct publisher opt-in, and every navv26
+    # navv27's delivery card: the ONE new switch on, the direct publisher opt-in, and every navv27
     # switch at the product default (the navv23/25 write configuration).
     "style": {"REAL": 1, "SUBMIT_GUARD": 1, "PSTYLE_SET": 1, "PSTYLE_STYLE": 2, "PSTYLE_VAR": 1,
               "PSTYLE_PUB": 1, "PSTYLE_RESTORE": 0,
@@ -95,10 +95,10 @@ def main() -> int:
     a = ap.parse_args()
     p = Path(a.cfg)
     if not p.exists():
-        print("check_cfg_navv26: no such file: %s" % p)
+        print("check_cfg_navv27: no such file: %s" % p)
         return 2
     raw = p.read_bytes()
-    print("check_cfg_navv26: %s  %d B%s" % (p.name, len(raw),
+    print("check_cfg_navv27: %s  %d B%s" % (p.name, len(raw),
                                             "  profile=%s" % a.profile if a.profile else ""))
     ck(len(raw) <= CFG_MAX, "the CFG is at most %d B (the payload truncates above)" % CFG_MAX,
        len(raw))
@@ -126,11 +126,11 @@ def main() -> int:
     out_of_range = [(k, v) for k, v in kv.items() if k in KNOWN and not
                     KNOWN[k][0] <= v <= KNOWN[k][1]]
     ck(not out_of_range, "every value is inside the range the payload enforces", out_of_range)
-    # navv26's own switches
+    # navv27's own switches
     for k in ("LUTHOOK", "LUTPROBE", "LUTSTR", "SUBMIT_GUARD", "GUARD_WIN", "GUARD_MEASURE",
               "PSTYLE_PROBE", "PSTYLE_ITEM", "PSTYLE_VALUE", "UNINSTALL",
               "PSTYLE_SET", "PSTYLE_STYLE", "PSTYLE_VAR", "PSTYLE_PUB", "PSTYLE_RESTORE"):
-        ck(k in kv, "the navv26 switch %s is spelled on the card" % k)
+        ck(k in kv, "the navv27 switch %s is spelled on the card" % k)
     ck(kv.get("EXITWATCH", 1) in (0, 1), "EXITWATCH is 0 or 1 (default 1 = the watchdog)")
     if a.profile:
         want = PROFILES[a.profile]
@@ -146,13 +146,13 @@ def main() -> int:
         if a.profile in ("main", "style"):
             ck(kv.get("OSDOFF") in (0, 1), "profile %s: OSDOFF is a legal value" % a.profile)
             ck(kv.get("MUTEKEY") in (0, 1, 2), "profile main: MUTEKEY is a legal value")
-    print("check_cfg_navv26: %d checks, %d failed" % (len(PASSES), len(FAILS)))
+    print("check_cfg_navv27: %d checks, %d failed" % (len(PASSES), len(FAILS)))
     if FAILS:
         for w, d in FAILS:
             print("  FAILED:", w, d)
         print("FAIL")
         return 1
-    print("PASS -- %s is a valid navv26 card%s" % (p.name,
+    print("PASS -- %s is a valid navv27 card%s" % (p.name,
                                                    " (%s)" % a.profile if a.profile else ""))
     return 0
 
