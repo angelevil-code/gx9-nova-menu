@@ -1,0 +1,673 @@
+/* lut_hook.c -- see lut_hook.h.  Freestanding; integer only; no file I/O on the hook path.
+ *
+ * navv20 (this file): the hook is installed at TWO firmware branches that both enter the same
+ * LUT apply 0x0403E990:
+ *   0x0403F31E  bl 0x0403E990   (dispatcher / live view; LR at apply = 0x0403F322)
+ *   0x0403F7B6  b.w 0x0403E990  (alternate fixed image; the caller's LR 0x0403E07A is still live
+ *                                because the function ends with a tail call after pop {..,lr})
+ * Both are pointed at the same 8-byte trampoline; the relay is lut_relay.S (NOT this file) and it
+ * decides by LR which path it came from.  The relay has no stack frame, no local variables and no
+ * `bl` -- that is a hard requirement (the apply hook's stack is tiny; a previous attempt with
+ * locals froze the menu).  install()/release() here only manage the two sites and the trampoline.
+ */
+#include "lut_hook.h"
+#include "lut3d_lite.h"
+#include "smp_sync.h"
+#include "lut9.h"          /* navv21: upstream lutc.c arithmetic (byte-exact port)              */
+#include "lut_str.h"       /* navv21: rung -> packed table (the mix rule)                        */
+#include "lut_cfg.h"       /* navv21: the rung on the card (a:\NOVAUI.CFG)                     */
+
+/* --------------------------------------------------------------------------- constants */
+#define LUT_SITE_CONT_DELTA LUT_CONT_DELTA
+
+/* --------------------------------------------------------------------------- state */
+/* The globals below are read by lut_relay.S, so they have external linkage and stable names. */
+u8  g_lut3d_ready;                  /* identity table generated, originals captured            */
+u8  g_lut3d_card_ok;                /* a:\NOVALUT.BIN parsed and validated                     */
+u8  g_lut3d_card_why;               /* LUT_OK / LUT_WHY_FILE / LUT_WHY_SIZE / LUT_WHY_TABLE     */
+u8  g_lut3d_on;                     /* menu: LUT on                                             */
+u8  g_lut3d_sel;                    /* menu: 0 = identity, 1 = card                             */
+u8  g_lut3d_probe_only;             /* 1 = observe-only relay (LUTPROBE=1, LUTHOOK=0)           */
+u8  g_lut3d_lr_on;                  /* 1 = keep the distinct-LR ring (LUTPROBE=1)               */
+u8  g_touched;                      /* menu wrote at least one live section                     */
+u8  g_patched;                      /* site A currently holds OUR BL                            */
+u8  g_patched2;                     /* site B currently holds OUR B.W                           */
+u8  g_hook_ok;                      /* a LUT hook is armed in this flight                       */
+u8  g_why;                          /* last install code                                        */
+u8  g_rel;                          /* last release code                                        */
+
+/* counters (apbl= is g_lut3d_writes, apfix= is g_lut3d_apfix) */
+u32 g_lut3d_frames;
+u32 g_lut3d_writes;
+u32 g_lut3d_apfix;
+
+/* the LR ring (LUTPROBE): up to 8 distinct apply LRs.  ring[9]/[10] are padding so a one-slot
+ * SMP race can never write past the array.  Diagnostic only. */
+u32 g_lut3d_lr_ring[10];
+u32 g_lut3d_lr_n;
+
+/* relay-facing state: the prepared tables and the serial each one carries */
+u16 g_lut3d_pack[2][LUT3D_PACKED_U16] __attribute__((aligned(4)));
+u32 g_lut3d_serial[2] = { 0x4E564C31u, 0u };   /* "NVL1" identity; card file's serial            */
+
+u32 lut3d_relay(u8 *sec);           /* lut_relay.S; its address is the trampoline literal        */
+
+static u32 g_menu_writes;
+
+static u8  g_id_lut[LUT3D_NODES * 3];
+static u8  g_file[LUT_FILE_LEN];
+
+/* navv21: the strength rung.  g_lut3d_card_pack is the PURE card table (a:\NOVALUT.BIN, hardware
+ * order); g_lut3d_pack[1] is the EFFECTIVE table for the rung in force and is what the relay and
+ * lut3d_menu_apply() read, so nothing below the menu has to know strength exists. */
+static u16 g_lut3d_card_pack[LUT3D_PACKED_U16];
+static u32 g_lut3d_card_serial;
+static u8  g_lut3d_str = LUT_STR_DEFAULT;      /* rung; 4 = 100% = navv20's behaviour by default */
+static u8  g_lut3d_str_src;                    /* 0 = default, 1 = read from a:\NOVAUI.CFG      */
+static u32 g_lut3d_str_sets;                   /* how many times set() rebuilt the table         */
+
+/* navv32: the multi-LUT slots.  The names are the CARD's (LUTNAME0..7); an empty entry means the
+ * slot keeps its built-in default below.  g_lutfile points at either a g_names entry or a string
+ * literal, so it is never freed and never points into a buffer that gets reused. */
+static const char *const g_defname[LUT_SLOTS] = {
+    "NOVALUT.BIN",   /* slot 0: the fixed name every earlier payload read                   */
+    "NOVALU0.BIN", "NOVALU1.BIN", "NOVALU2.BIN", "NOVALU3.BIN",
+    "NOVALU4.BIN", "NOVALU5.BIN", "NOVALU6.BIN"
+};
+static char g_names[LUT_SLOTS][LUT_SLOT_NAME];
+static const char *g_lutfile;              /* 0 until init() names the default */
+static u32 g_lutslot;                          /* the slot in force                     */
+static u8  g_lutslot_cfg;                      /* 1 = this card is a multi-LUT card     */
+static u8  g_lutfell;                          /* 1 = the table came from the fallback  */
+static char g_path[3 + LUT_SLOT_NAME];         /* "a:\" + name + NUL                    */
+
+static void lut3d_str_refresh(void);
+
+typedef struct { u32 unit, flags, value, mode; u8 sig[8]; } lut_orig_t;
+static lut_orig_t g_orig[2][2];                 /* [kind][idx 0/1]                              */
+
+/* --------------------------------------------------------------------------- helpers */
+static u32 ro_u32(const u8 *p)
+{
+    return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
+}
+static u16 ro_u16(const u8 *p) { return (u16)((u16)p[0] | ((u16)p[1] << 8)); }
+static void wr_u32(u8 *p, u32 v)
+{
+    p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24);
+}
+
+static u32 crc32(const u8 *p, u32 n)
+{
+    u32 c = 0xFFFFFFFFu, i, k;
+    for (i = 0; i < n; i++) {
+        c ^= (u32)p[i];
+        for (k = 0; k < 8u; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
+
+/* section pointer of a known image slot */
+static u8 *slot_sec(u32 kind, u32 idx)
+{
+    u32 base = kind ? LUT_IMG1_BASE : LUT_IMG0_BASE;
+    return (u8 *)(base + idx * LUT_IMG_STRIDE + LUT_SEC_OFF);
+}
+
+static u32 sec_ok(u32 a)
+{
+    if (a & 3u) return 0;
+    if (a < 0x04000000u || a >= 0x40000000u) return 0;
+    return 1;
+}
+
+/* Thumb-2 BL: same immediate as B.W, second halfword base 0xD000 instead of 0x9000. */
+static int enc_bl(u32 at, u32 to, u8 out[4])
+{
+    int off = (int)((to & ~1u) - (at + 4u));
+    u32 o;
+    u16 h1, h2;
+    if (off < -0x1000000 || off > 0xFFFFFE) return -1;
+    o = (u32)off;
+    h1 = (u16)(0xF000u | (((o >> 24) & 1u) << 10) | ((o >> 12) & 0x3FFu));
+    h2 = (u16)(0xD000u
+               | (((~(((o >> 23) & 1u) ^ ((o >> 24) & 1u))) & 1u) << 13)
+               | (((~(((o >> 22) & 1u) ^ ((o >> 24) & 1u))) & 1u) << 11)
+               | ((o >> 1) & 0x7FFu));
+    out[0] = (u8)h1; out[1] = (u8)(h1 >> 8); out[2] = (u8)h2; out[3] = (u8)(h2 >> 8);
+    return 0;
+}
+
+/* Thumb-2 B.W (unconditional, T4): identical immediate; second halfword base 0x9000.  Used for
+ * 0x0403F7B6, where the displaced instruction is a tail branch (a BL there would destroy the
+ * caller's LR 0x0403E07A, which is exactly the value the relay must see). */
+static int enc_bw(u32 at, u32 to, u8 out[4])
+{
+    int off = (int)((to & ~1u) - (at + 4u));
+    u32 o;
+    u16 h1, h2;
+    if (off < -0x1000000 || off > 0xFFFFFE) return -1;
+    o = (u32)off;
+    h1 = (u16)(0xF000u | (((o >> 24) & 1u) << 10) | ((o >> 12) & 0x3FFu));
+    h2 = (u16)(0x9000u
+               | (((~(((o >> 23) & 1u) ^ ((o >> 24) & 1u))) & 1u) << 13)
+               | ((1u) << 12)
+               | (((~(((o >> 22) & 1u) ^ ((o >> 24) & 1u))) & 1u) << 11)
+               | ((o >> 1) & 0x7FFu));
+    out[0] = (u8)h1; out[1] = (u8)(h1 >> 8); out[2] = (u8)h2; out[3] = (u8)(h2 >> 8);
+    return 0;
+}
+
+/* decode a BL/B.W's target address (only used to recognise OUR patch / adopt it).  The J1/J2/imm11
+ * fields are shared by both encodings; bits 15:14 and 12 are not part of the offset. */
+static u32 dec_branch(u32 at, u32 word)
+{
+    u32 h1 = word & 0xFFFFu, h2 = (word >> 16) & 0xFFFFu;
+    u32 s = (h1 >> 10) & 1u;
+    u32 j1 = (h2 >> 13) & 1u, j2 = (h2 >> 11) & 1u;
+    u32 i1 = (~(j1 ^ s)) & 1u, i2 = (~(j2 ^ s)) & 1u;
+    u32 imm = (s << 24) | (i1 << 23) | (i2 << 22) | ((h1 & 0x3FFu) << 12) | ((h2 & 0x7FFu) << 1);
+    if (s) imm |= 0xFE000000u;                 /* sign-extend the 25-bit offset from bit 24 */
+    return (u32)(at + 4u + imm);
+}
+
+/* the trampoline's expected bytes with the CURRENT build's relay literal */
+u32 lut3d_stub_bytes(u8 out[LUT_STUB_LEN])
+{
+    u32 relay = ((u32)(void *)&lut3d_relay) | 1u;
+    wr_u32(out + 0, LUT_STUB_W0);
+    wr_u32(out + 4, relay);
+    return LUT_STUB_LEN;
+}
+
+u32 lut3d_site_word(u32 *word)
+{
+    u8 bl[4];
+    if (enc_bl(LUT_SITE, LUT_STUB, bl)) return 0;
+    *word = ro_u32(bl);
+    return 1;
+}
+
+u32 lut3d_site2_word(u32 *word)
+{
+    u8 bw[4];
+    if (enc_bw(LUT_SITE2, LUT_STUB, bw)) return 0;
+    *word = ro_u32(bw);
+    return 1;
+}
+
+static u32 stub_is_ours(void)
+{
+    u8 want[LUT_STUB_LEN];
+    u32 i, relay;
+    if (p_peek32(LUT_STUB) != LUT_STUB_W0) return 0;
+    relay = p_peek32(LUT_STUB + 4);
+    if (!(relay & 1u)) return 0;
+    /* the literal must point into THIS payload's 1 MiB window; a stale literal from another
+     * build is not "ours" and must not be silently kept. */
+    if (relay < 0x00A13001u || relay >= 0x00B13001u) return 0;
+    (void)lut3d_stub_bytes(want);
+    for (i = 0; i < 4u; i++) if (p_peek8(LUT_STUB + i) != want[i]) return 0;
+    return 1;
+}
+
+u32 lut_hook_slot_matches(void)
+{
+    u32 i;
+    for (i = 0; i < LUT_STUB_LEN; i++) if (p_peek8(LUT_STUB + i) != 0xFFu) break;
+    if (i == LUT_STUB_LEN) return 1u;                  /* free */
+    return stub_is_ours();
+}
+
+u32 lut3d_ready(void) { return g_lut3d_ready ? 1u : 0u; }
+u32 lut3d_card_ok(void) { return g_lut3d_card_ok ? 1u : 0u; }
+u32 lut3d_card_reason(void) { return g_lut3d_card_why; }
+u32 lut3d_card_serial(void) { return g_lut3d_serial[1]; }
+u32 lut3d_hook_active(void) { return g_hook_ok ? 1u : 0u; }
+u32 lut3d_hook_why(void) { return g_why; }
+u32 lut3d_hook_rel(void) { return g_rel; }
+u32 lut3d_relay_frames(void) { return g_lut3d_frames; }
+u32 lut3d_relay_writes(void) { return g_lut3d_writes; }
+u32 lut3d_relay_apfix(void) { return g_lut3d_apfix; }
+u32 lut3d_probe_only(void) { return g_lut3d_probe_only ? 1u : 0u; }
+u32 lut3d_lr_count(void) { return g_lut3d_lr_n > 8u ? 8u : g_lut3d_lr_n; }
+u32 lut3d_lr_at(u32 i) { return i < 8u ? g_lut3d_lr_ring[i] : 0u; }
+u32 lut3d_menu_writes(void) { return g_menu_writes; }
+void lut3d_menu_state(u32 *on, u32 *sel) { *on = g_lut3d_on; *sel = g_lut3d_sel; }
+
+/* --------------------------------------------------------------------------- navv21: strength */
+u32 lut3d_strength(void) { return (u32)g_lut3d_str; }
+u32 lut3d_strength_pct(void) { return lut_str_pct((u32)g_lut3d_str); }
+u32 lut3d_strength_src(void) { return (u32)g_lut3d_str_src; }
+u32 lut3d_strength_sets(void) { return g_lut3d_str_sets; }
+
+u32 lut3d_strength_set(u32 rung)
+{
+    if (!g_lut3d_ready) lut3d_init();
+    if (!g_lut3d_ready) return LUT_WHY_INIT;
+    if (!lut_str_valid(rung)) return LUT_WHY_RUNG;
+    if (!g_lut3d_card_ok) return LUT_WHY_NOCARD;       /* no card table: nothing to mix          */
+    g_lut3d_str = (u8)rung;
+    lut3d_str_refresh();
+    g_lut3d_str_sets++;
+    return LUT_OK;
+}
+
+const u16 *lut3d_pack_table(u32 sel)
+{
+    if (!g_lut3d_ready) lut3d_init();
+    return g_lut3d_pack[sel ? 1u : 0u];
+}
+
+void lut3d_relay_config(u32 engine, u32 lr_probe)
+{
+    g_lut3d_lr_on = lr_probe ? 1u : 0u;
+    g_lut3d_probe_only = (lr_probe && !engine) ? 1u : 0u;
+    g_lut3d_lr_n = 0u;
+}
+
+/* --------------------------------------------------------------------------- init */
+static void capture_orig(void)
+{
+    u32 k, i, j;
+    for (k = 0; k < 2u; k++)
+        for (i = 0; i < 2u; i++) {
+            u8 *sec = slot_sec(k, i);
+            g_orig[k][i].unit = p_peek32((u32)(void *)sec);
+            g_orig[k][i].flags = p_peek8((u32)(void *)(sec + 0x04));
+            g_orig[k][i].value = p_peek16((u32)(void *)(sec + 0x06));
+            g_orig[k][i].mode = p_peek32((u32)(void *)(sec + 0x08));
+            for (j = 0; j < 8u; j++) g_orig[k][i].sig[j] = p_peek8((u32)(void *)(sec + LUT3D_SIG_OFF + j));
+        }
+}
+
+/* navv21: rebuild the effective card table for the rung in force.  Called once after parse_card()
+ * and on every strength change; it never touches a section. */
+static void lut3d_str_refresh(void)
+{
+    if (!g_lut3d_card_ok) return;
+    lut_str_build(g_lut3d_card_pack, (u32)g_lut3d_str, g_lut3d_card_serial,
+                  g_lut3d_pack[1], &g_lut3d_serial[1]);
+}
+
+/* --------------------------------------------------------------------------- navv32: slots */
+/* 8.3 file name: 1..8 base chars, '.', 1..3 extension chars, A-Z/a-z/0-9/_/-.  The payload must
+ * never build a path from anything else: a name with a '\' or a ':' would escape the card root. */
+static u32 name_ok(const char *n)
+{
+    u32 i = 0, base = 0, ext = 0, dot = 0;
+    for (; n[i]; i++) {
+        char c = n[i];
+        if (c == '.') { if (dot) return 0; dot = 1u; continue; }
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '-')) return 0;
+        if (!dot) { if (++base > 8u) return 0; }
+        else      { if (++ext  > 3u) return 0; }
+    }
+    return (base >= 1u && dot && ext >= 1u) ? 1u : 0u;
+}
+
+static const char *slot_name(u32 slot)
+{
+    return g_names[slot][0] ? g_names[slot] : g_defname[slot];
+}
+
+/* "a:\" + name; the returned buffer is static (p_file_read is called immediately, and this module
+ * is documented as menu-task-only, i.e. not reentrant). */
+static const char *path_of(const char *name)
+{
+    u32 i = 0;
+    g_path[0] = 'a'; g_path[1] = ':'; g_path[2] = '\\';
+    while (name[i] && i + 3u < (u32)sizeof g_path - 1u) { g_path[3u + i] = name[i]; i++; }
+    g_path[3u + i] = 0;
+    return g_path;
+}
+
+static u32 name_is(const char *a, const char *b)
+{
+    u32 i = 0;
+    while (a[i] && a[i] == b[i]) i++;
+    return (a[i] == 0 && b[i] == 0) ? 1u : 0u;
+}
+
+/* Read and validate ONE card file.  `hash_serial` = 1 signs the table with the CONTENT hash (the
+ * CRC-32 over the 2916 node bytes, which the format already stores and this function recomputes and
+ * compares); 0 keeps the header's serial (the navv28 path).  Nothing is published on failure. */
+static u32 parse_card_at(const char *name, u32 hash_serial)
+{
+    u32 i, nodes, crc, want;
+    if (!name_ok(name)) return LUT_WHY_FILE;                 /* unusable name: nothing to open */
+    if (p_file_read(path_of(name), g_file, (u32)sizeof g_file) != (int)LUT_FILE_LEN)
+        return LUT_WHY_FILE;
+    if (g_file[0] != 'N' || g_file[1] != 'V' || g_file[2] != 'L' || g_file[3] != 'U' ||
+        g_file[4] != 'T' || g_file[5] != 'B' || g_file[6] != 'I' || g_file[7] != 'N') return LUT_WHY_SIZE;
+    if (ro_u16(g_file + 8) != 1u) return LUT_WHY_SIZE;                 /* version */
+    if (ro_u16(g_file + 10) != LUT_FILE_HDR) return LUT_WHY_SIZE;
+    nodes = ro_u32(g_file + 12);
+    if (nodes != LUT3D_NODES) return LUT_WHY_SIZE;
+    if (ro_u32(g_file + 16) != LUT3D_MODE_CUSTOM) return LUT_WHY_SIZE;
+    if (ro_u32(g_file + 20) != LUT3D_FLAGS_FULL) return LUT_WHY_SIZE;
+    crc = ro_u32(g_file + 28);
+    want = crc32(g_file + LUT_FILE_HDR, LUT3D_PACKED_BYTES);
+    if (crc != want) return LUT_WHY_SIZE;
+    for (i = 0; i < LUT3D_PACKED_U16; i++)
+        g_lut3d_card_pack[i] = ro_u16(g_file + LUT_FILE_HDR + 2u * i);
+    if (!lut3d_packed_valid(g_lut3d_card_pack)) return LUT_WHY_TABLE;
+    g_lut3d_card_serial = hash_serial ? want : ro_u32(g_file + 24);
+    g_lutfile = name;
+    return LUT_OK;
+}
+
+/* The boot/switch loader: the requested slot first, then a:\NOVALUT.BIN.  g_lutfell says which one
+ * the table in force came from; a slot that already IS NOVALUT.BIN has nothing to fall back to. */
+static u32 load_slot(u32 slot)
+{
+    const char *nm = slot_name(slot);
+    u32 why = parse_card_at(nm, 1u);
+    if (why == LUT_OK) { g_lutfell = 0u; return LUT_OK; }
+    if (name_is(nm, "NOVALUT.BIN")) return why;
+    why = parse_card_at("NOVALUT.BIN", 1u);
+    if (why == LUT_OK) { g_lutfell = 1u; return LUT_OK; }
+    return why;
+}
+
+void lut3d_slot_name(u32 slot, const char *name)
+{
+    u32 i = 0;
+    if (slot >= LUT_SLOTS) return;
+    if (!name || !name_ok(name)) return;                    /* keep the default */
+    while (name[i] && i + 1u < LUT_SLOT_NAME) {
+        char c = name[i];
+        g_names[slot][i] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : c;
+        i++;
+    }
+    g_names[slot][i] = 0;
+}
+
+void lut3d_slot_config(u32 slot)
+{
+    g_lutslot_cfg = 1u;
+    g_lutslot = (slot < LUT_SLOTS) ? slot : 0u;
+}
+
+u32 lut3d_slot(void) { return g_lutslot; }
+u32 lut3d_slot_cfg(void) { return g_lutslot_cfg ? 1u : 0u; }
+u32 lut3d_slot_fallback(void) { return g_lutfell ? 1u : 0u; }
+const char *lut3d_slot_file(void) { return g_lutfile; }
+u32 lut3d_slot_serial(void) { return g_lut3d_card_serial; }
+
+u32 lut3d_slot_set(u32 slot)
+{
+    u32 why;
+    if (slot >= LUT_SLOTS) return LUT_WHY_SLOTNUM;
+    if (!g_lut3d_ready) lut3d_init();
+    if (!g_lut3d_ready) return LUT_WHY_INIT;
+    g_lutslot_cfg = 1u;                    /* from here on this IS a multi-LUT flight */
+    why = load_slot(slot);
+    if (why != LUT_OK) return why;         /* previous table, slot and sections untouched */
+    g_lutslot = slot;
+    g_lut3d_card_ok = 1u;
+    g_lut3d_card_why = LUT_OK;
+    lut3d_str_refresh();                   /* the rung in force applies to the NEW table  */
+    return LUT_OK;
+}
+
+void lut3d_init(void)
+{
+    if (g_lut3d_ready) return;
+    lut3d_identity_lut(g_id_lut);
+    lut3d_pack(g_lut3d_pack[0], g_id_lut);
+    g_lut3d_serial[0] = 0x4E564C31u;
+    g_lutfile = "NOVALUT.BIN";             /* the name every earlier payload read */
+    if (g_lutslot_cfg) {
+        /* navv32: the slot the card asked for, with the NOVALUT.BIN fallback. */
+        g_lut3d_card_why = (u8)load_slot(g_lutslot);
+    } else {
+        /* navv28's exact path: one fixed name, the header's serial, no fallback, no extra log. */
+        g_lutslot = 0u;
+        g_lutfell = 0u;
+        g_lut3d_card_why = (u8)parse_card_at("NOVALUT.BIN", 0u);
+    }
+    g_lut3d_card_ok = (g_lut3d_card_why == LUT_OK) ? 1u : 0u;
+    g_lut3d_str = LUT_STR_DEFAULT;
+    g_lut3d_str_src = 0u;
+    /* navv21: the rung the operator left on the card.  Read only here (i.e. only when a LUT switch
+     * asked for this module), so LUTHOOK=0 LUTPROBE=0 still opens no file at all. */
+    {
+        int r = lut_cfg_read_rung();
+        if (r >= 0 && (u32)r < LUT_STR_STEPS) { g_lut3d_str = (u8)r; g_lut3d_str_src = 1u; }
+    }
+    lut3d_str_refresh();
+    capture_orig();
+    g_lut3d_ready = 1u;
+}
+
+/* --------------------------------------------------------------------------- probe */
+void lut3d_probe(u32 kind, u32 idx, lut_probe_t *out)
+{
+    u32 a = (u32)(void *)slot_sec(kind, idx);
+    u32 i;
+    u8 sig[8];
+    out->valid = sec_ok(a);
+    out->unit = out->flags = out->value = out->mode = out->sig0 = out->sig1 = out->serial = 0;
+    if (!out->valid) return;
+    out->unit = p_peek32(a);
+    out->flags = p_peek8(a + 0x04);
+    out->value = p_peek16(a + 0x06);
+    out->mode = p_peek32(a + 0x08);
+    for (i = 0; i < 8u; i++) sig[i] = p_peek8(a + LUT3D_SIG_OFF + i);
+    out->sig0 = ro_u32(sig);
+    out->sig1 = ro_u32(sig + 4);
+    out->serial = (u32)sig[0] | ((u32)sig[1] << 8) | ((u32)sig[2] << 16) | ((u32)sig[4] << 24);
+}
+
+/* --------------------------------------------------------------------------- menu */
+u32 lut3d_menu_apply(u32 on, u32 sel)
+{
+    u32 k;
+    if (!g_lut3d_ready) lut3d_init();
+    if (!g_lut3d_ready) return LUT_WHY_INIT;
+    if (sel > 1u) sel = 0u;
+    if (sel == 1u && !g_lut3d_card_ok) return LUT_WHY_NOCARD;
+    g_lut3d_on = on ? 1u : 0u;
+    g_lut3d_sel = (u8)sel;
+    for (k = 0; k < 2u; k++) {
+        u8 *sec = slot_sec(k, 0u);
+        if (!sec_ok((u32)(void *)sec)) continue;
+        if (g_lut3d_on) lut3d_apply_packed(sec, g_lut3d_pack[g_lut3d_sel], g_lut3d_serial[g_lut3d_sel]);
+        else lut3d_disable(sec);
+        g_touched = 1u;
+        g_menu_writes++;
+    }
+    /* idx 1 of each kind is left alone: it is the camera's own shadow slot; the probe logs it. */
+    return LUT_OK;
+}
+
+/* --------------------------------------------------------------------------- hook install */
+u32 lut3d_hook_install(void)
+{
+    u8 stub[LUT_STUB_LEN], bl[4], bw[4];
+    u32 sitea, siteb, wa = 0, wb = 0, i, ok;
+
+    if (!g_lut3d_ready) lut3d_init();
+    if (!g_lut3d_ready) return g_why = (u8)LUT_WHY_INIT;
+
+    /* (a) site A: the dispatcher's `bl 0x0403E990` and its two neighbours. */
+    sitea = p_peek32(LUT_SITE);
+    if (p_peek32(LUT_SITE - 6u) != 0x40E4F241u) return g_why = (u8)LUT_WHY_SITE;  /* movw r0,#0x14E4 */
+    if (p_peek16(LUT_SITE - 2u) != 0x4420u) return g_why = (u8)LUT_WHY_SITE;      /* add r0,r4       */
+    if (p_peek16(LUT_SITE + 4u) != 0x4658u) return g_why = (u8)LUT_WHY_SITE;      /* mov r0,fp       */
+
+    /* (a2) site B: the fixed-image path's `b.w 0x0403E990`, its POP neighbour and the branch
+     * target right after it.  A wrong word here means the firmware moved: refuse, write nothing. */
+    siteb = p_peek32(LUT_SITE2);
+    if (p_peek32(LUT_SITE2 - 4u) != LUT_SITE2_PREV) return g_why = (u8)LUT_WHY_SITE2;
+    if (p_peek16(LUT_SITE2 + 4u) != LUT_SITE2_NEXT) return g_why = (u8)LUT_WHY_SITE2;
+
+    /* (b) the trampoline slot: 0xFF, or OUR OWN trampoline from a previous flight (adopted). */
+    if (p_peek32(LUT_STUB) != 0xFFFFFFFFu && !stub_is_ours())
+        return g_why = (u8)LUT_WHY_SLOT;
+
+    /* (c) build and encode both sites; prove each branch decodes back before writing. */
+    lut3d_stub_bytes(stub);
+    if (ro_u32(stub) != LUT_STUB_W0 || ((ro_u32(stub + 4) & 1u) == 0u))
+        return g_why = (u8)LUT_WHY_BLOB;
+    if (enc_bl(LUT_SITE, LUT_STUB, bl)) return g_why = (u8)LUT_WHY_ENC;
+    if (enc_bw(LUT_SITE2, LUT_STUB, bw)) return g_why = (u8)LUT_WHY_ENC;
+    wa = ro_u32(bl);
+    wb = ro_u32(bw);
+    if (dec_branch(LUT_SITE, wa) != (LUT_STUB | 0u)) return g_why = (u8)LUT_WHY_ENC;
+    if (dec_branch(LUT_SITE2, wb) != (LUT_STUB | 0u)) return g_why = (u8)LUT_WHY_ENC;
+
+    /* (d) each site is ORIG, or already OUR branch word (adopted).  Never write foreign bytes. */
+    if (sitea != LUT_SITE_ORIG && sitea != wa) return g_why = (u8)LUT_WHY_SITE;
+    if (siteb != LUT_SITE2_ORIG && siteb != wb) return g_why = (u8)LUT_WHY_SITE2;
+
+    /* (e) write the trampoline, read it back. */
+    gx9_code_write(LUT_STUB, stub, LUT_STUB_LEN);
+    for (i = 0; i < LUT_STUB_LEN; i++)
+        if (p_peek8(LUT_STUB + i) != stub[i]) return g_why = (u8)LUT_WHY_READBK;
+
+    /* (f) patch site A, then site B, read each back; a partial write restores both originals. */
+    gx9_code_write(LUT_SITE, bl, 4u);
+    if (p_peek32(LUT_SITE) != wa) {
+        u8 orig[4];
+        wr_u32(orig, LUT_SITE_ORIG);
+        gx9_code_write(LUT_SITE, orig, 4u);
+        return g_why = (u8)LUT_WHY_VERIFY;
+    }
+    gx9_code_write(LUT_SITE2, bw, 4u);
+    if (p_peek32(LUT_SITE2) != wb) {
+        u8 orig[4];
+        wr_u32(orig, LUT_SITE_ORIG);
+        gx9_code_write(LUT_SITE, orig, 4u);
+        wr_u32(orig, LUT_SITE2_ORIG);
+        gx9_code_write(LUT_SITE2, orig, 4u);
+        return g_why = (u8)LUT_WHY_VERIFY;
+    }
+    g_patched = 1u;
+    g_patched2 = 1u;
+    g_hook_ok = 1u;
+    (void)ok;
+    return g_why = LUT_OK;
+}
+
+/* --------------------------------------------------------------------------- release */
+static u32 restore_sections(void)
+{
+    u32 k, i, bad = 0;
+    if (!g_touched) return 1u;
+    for (k = 0; k < 2u; k++) {
+        u8 *sec = slot_sec(k, 0u);
+        if (!sec_ok((u32)(void *)sec)) { bad++; continue; }
+        p_poke8((u32)(void *)(sec + 0x04), (u8)g_orig[k][0].flags);
+        p_poke16((u32)(void *)(sec + 0x06), (u16)g_orig[k][0].value);
+        p_poke32((u32)(void *)(sec + 0x08), g_orig[k][0].mode);
+        for (i = 0; i < 8u; i++) p_poke8((u32)(void *)(sec + LUT3D_SIG_OFF + i), g_orig[k][0].sig[i]);
+        if (p_peek32((u32)(void *)(sec + 0x08)) != g_orig[k][0].mode) bad++;
+    }
+    g_touched = 0u;
+    g_lut3d_on = 0u;
+    return bad ? 0u : 1u;
+}
+
+/* ---- navv22: read-back of the section mode, and the UNINSTALL leftover restore ------------------
+ * The report after a release wants the section's mode word as it is NOW and as it was captured at
+ * init; the uninstall card wants the standard "off" state even though this flight never ran
+ * lut3d_init().  Both are pure reads/writes of the known slot 0 of each kind, the same two slots
+ * restore_sections() owns. */
+u32 lut3d_section_mode(u32 kind)
+{
+    u8 *sec;
+    if (kind > 1u) return 0u;
+    sec = slot_sec(kind, 0u);
+    if (!sec_ok((u32)(void *)sec)) return 0u;
+    return p_peek32((u32)(void *)(sec + 0x08));
+}
+
+u32 lut3d_orig_mode(u32 kind)
+{
+    /* navv26: navv21 renamed the ready flag to g_lut3d_ready; navv22's body said g_ready. */
+    if (kind > 1u || !g_lut3d_ready) return 0u;
+    return g_orig[kind][0].mode;
+}
+
+u32 lut3d_hook_restore_leftover(void)
+{
+    u8 bl[4];
+    u32 word = 0, k, ok = 1u;
+    if (enc_bl(LUT_SITE, LUT_STUB, bl) == 0) word = ro_u32(bl);
+    if (p_peek32(LUT_SITE) == LUT_SITE_ORIG) {
+        /* the hook was never installed on this camera: the sections are the OPERATOR's LUT state,
+         * not ours -- put nothing back and switch nothing off. */
+        g_rel = (u8)LUT_REL_OK;
+        return LUT_REL_OK;
+    }
+    if (word && p_peek32(LUT_SITE) == word) {
+        u8 orig[4];
+        wr_u32(orig, LUT_SITE_ORIG);
+        gx9_code_write(LUT_SITE, orig, 4u);
+        if (p_peek32(LUT_SITE) != LUT_SITE_ORIG) {
+            gx9_code_write(LUT_SITE, orig, 4u);
+            ok = (p_peek32(LUT_SITE) == LUT_SITE_ORIG) ? 1u : 0u;
+        }
+        g_patched = 0u;
+    } else {
+        return LUT_REL_NOTOURS;                 /* somebody else's bytes: never touch them */
+    }
+    /* the hook WAS ours: the previous flight may have written the sections, so the standard
+     * "no 3D LUT" state is flags/value/mode 0 on both known slots. */
+    for (k = 0; k < 2u; k++) {
+        u8 *sec = slot_sec(k, 0u);
+        if (!sec_ok((u32)(void *)sec)) { ok = 0u; continue; }
+        lut3d_disable(sec);
+        if (p_peek32((u32)(void *)(sec + 0x08)) != 0u) ok = 0u;
+    }
+    g_rel = (u8)(ok ? LUT_REL_OK : LUT_REL_READBK);
+    g_hook_ok = 0u;
+    g_touched = 0u;
+    return ok ? LUT_REL_OK : LUT_REL_READBK;
+}
+
+u32 lut3d_hook_release(void)
+{
+    u8 orig[4], bl[4], bw[4];
+    u32 wa = 0, wb = 0, oka = 1u, okb = 1u, ours_a = 0u, ours_b = 0u;
+
+    if (!g_patched && !g_patched2) {
+        (void)restore_sections();
+        g_rel = (u8)LUT_REL_NONE;
+        g_hook_ok = 0u;
+        return LUT_REL_NONE;
+    }
+    if (enc_bl(LUT_SITE, LUT_STUB, bl) == 0) wa = ro_u32(bl);
+    if (enc_bw(LUT_SITE2, LUT_STUB, bw) == 0) wb = ro_u32(bw);
+    if (g_patched && p_peek32(LUT_SITE) == wa) {
+        ours_a = 1u;
+        wr_u32(orig, LUT_SITE_ORIG);
+        gx9_code_write(LUT_SITE, orig, 4u);
+        oka = (p_peek32(LUT_SITE) == LUT_SITE_ORIG) ? 1u : 0u;
+        if (!oka) {                                  /* one retry, like the other modules */
+            gx9_code_write(LUT_SITE, orig, 4u);
+            oka = (p_peek32(LUT_SITE) == LUT_SITE_ORIG) ? 1u : 0u;
+        }
+    }
+    if (g_patched2 && p_peek32(LUT_SITE2) == wb) {
+        ours_b = 1u;
+        wr_u32(orig, LUT_SITE2_ORIG);
+        gx9_code_write(LUT_SITE2, orig, 4u);
+        okb = (p_peek32(LUT_SITE2) == LUT_SITE2_ORIG) ? 1u : 0u;
+        if (!okb) {
+            gx9_code_write(LUT_SITE2, orig, 4u);
+            okb = (p_peek32(LUT_SITE2) == LUT_SITE2_ORIG) ? 1u : 0u;
+        }
+    }
+    g_patched = 0u;
+    g_patched2 = 0u;
+    g_hook_ok = 0u;
+    (void)restore_sections();
+    if (!oka || !okb) g_rel = (u8)LUT_REL_READBK;
+    else if (!ours_a || !ours_b) g_rel = (u8)LUT_REL_NOTOURS;
+    else g_rel = (u8)LUT_REL_OK;
+    return g_rel;
+}
