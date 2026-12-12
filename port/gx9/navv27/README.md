@@ -157,12 +157,15 @@ sh port/gx9/navv27/build_navv27.sh          # ~8 min（含全部 parent 套件�
 |---|---:|---|
 | `check_navv27.py` | **76** | 产物/seal/entry、**复制规则**、5 键接线、写纪律、13 码表与发布器前导字从固件重推 |
 | `test_navv27_equiv.py` | **52** | `PSTYLE_SET=0` 是 navv26 **逐字节**（9 场景 × 帧/日志/站点/store/卡文件）；OFF 时 EEP 连读都不读 |
-| `test_navv27_set.py` | **94** | 写 2 字节、13 码全遍历、variant、越界拒绝、publisher 一次、读回三处、mask 三种破坏、回滚、同机/跨重启/菜单还原、preflight、**真 publisher 未证** |
-| navv26 原套件（未改动，跑在本 BIN） | 112+90+42+53 = **297** | 六模块零回归（PSTYLE 关时整卡仍是 navv26） |
-| navv19..navv25 parent 套件 | **2311** | 从 navv19 到 navv25 的每一条历史断言 |
-| **合计（navv27 自身 + 原套件）** | **519** | 其中本轮新写 **222** 条 |
+| `test_navv27_set.py` | **116** | 写 2 字节、13 码全遍历、variant、越界拒绝、publisher 一次、读回三处、mask 三种破坏、回滚、同机/跨重启/菜单还原、preflight、**真 publisher 未证** |
+| `test_navv27_features/combo/release.py`（改名副本） | 90+42+53 = **185** | 三个 navv26 套件跑在 navv27 harness 上 |
+| navv26 原套件（**未改动**，跑在本 BIN） | 112+90+42+53 = **297** | 六模块零回归（PSTYLE 关时整卡仍是 navv26） |
+| **navv27 相关合计** | **726** | 本轮新写 244 + 改名副本 185 + 原套件 297 |
+| navv19..navv25 parent 套件 | **2,311** | 从 navv19 到 navv25 的每一条历史断言 |
+| **总计** | **3,037** | 其中本轮新写 **244** 条 |
 
-另有 `test_navv27_features.py / _combo.py / _release.py`（navv26 三套件的改名副本，90/42/53）；
+`test_navv27_features.py / _combo.py / _release.py` 是 navv26 三套件的改名副本（90/42/53）；
+正式构建同时跑 navv26 目录里**未改动**的原件（更强的"未改动"证明），两者都计入 726。
 正式构建跑的是 `navv26/` 里**未改动**的原件（更强的"未改动"证明），三者不重复计数。
 
 关键复算（脚本，不手算）：

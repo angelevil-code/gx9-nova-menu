@@ -61,10 +61,12 @@ PARENT26_SHA=3c1df6ae8d5dfca57e46846d3ebccebb22b7112c27f783aacdc09c4a385537f2
 
 # everything released before this build
 GUARD_BINS="$NOVA/out/GX9LDR_NOVAHOLD.BIN $NOVA/out/GX9LDR_NOVAHOLD_ZH.BIN $NOVA/out/GX9LDR_NOVAHOLD_PIN_ZH.BIN $NOVA/out/GX9LDR_NOVANAV.BIN $NOVA/out/GX9LDR_NOVANAV_EDIT.BIN $NOVA/out/GX9LDR_NAVV2.BIN $NOVA/out/GX9LDR_NAVV3.BIN $NOVA/out/GX9LDR_NAVV4.BIN $NOVA/out/GX9LDR_NAVV5.BIN $NOVA/out/GX9LDR_NAVV6.BIN $NOVA/out/GX9LDR_NAVV7.BIN $NOVA/out/GX9LDR_NAVV8.BIN $NOVA/out/GX9LDR_NAVV9.BIN $NOVA/out/GX9LDR_NAVV10.BIN $NOVA/out/GX9LDR_NAVV11.BIN $NOVA/out/GX9LDR_NAVV12.BIN $NOVA/out/GX9LDR_NAVV13.BIN $NOVA/out/GX9LDR_NAVV14.BIN $NOVA/out/GX9LDR_NAVV15.BIN $NOVA/out/GX9LDR_NAVV16.BIN $NOVA/out/GX9LDR_NAVV17.BIN $NOVA/out/GX9LDR_NAVV18.BIN $NOVA/out/GX9LDR_NAVV19.BIN $NOVA/out/GX9LDR_NAVV20.BIN $NOVA/out/GX9LDR_NAVV21.BIN $NOVA/out/GX9LDR_NAVV22.BIN $NOVA/out/GX9LDR_NAVV23.BIN $NOVA/out/GX9LDR_NAVV24.BIN $NOVA/out/GX9LDR_NAVV25.BIN"
-# the shared card checker and the release gate are NOT this build's to touch (they are pinned
-# fatally).  CURRENT.md / _todo.json are also not this build's to write, but they belong to the
-# LONG-TASK LEDGER: other agents update them while this build runs, so they are only REPORTED.
-PINNED_FILES="port/gx9/check_card_cfg.py verify_all.sh"
+# the shared card checker is NOT this build's to touch (pinned fatally).  verify_all.sh and the
+# two ledger files are LONG-TASK-LEDGER shared files: other agents edit them while this ~15 minute
+# build runs, so they are REPORTED (before/after sha256), not fatal -- this build has no code path
+# that writes any of them, and the final note records exactly what changed.
+PINNED_FILES="port/gx9/check_card_cfg.py"
+SHARED_FILES="verify_all.sh"
 WATCH_FILES="CURRENT.md _todo.json"
 NOVALANG_SHA=7a5365ddbfe3e0af16aaef0f54019302056936efe5754f8178d4f1df9c51fc1f
 NOVALANG_LEN=75008
@@ -95,6 +97,7 @@ watched() {
 echo "build_navv27.sh: hard constraint -- navv2..navv25/novahold/novanav/hookdraw/repo are inputs"
 GUARD_BEFORE=$(sha256sum $GUARD_BINS | awk '{print $1}' | tr '\n' ' ')
 PINNED_BEFORE=$(pinned)
+SHARED_BEFORE=$( ( cd "$NOVA"; for f in $SHARED_FILES; do sha256sum "$f"; done ) )
 WATCH_BEFORE=$(watched)
 echo "build_navv27.sh: $(echo $GUARD_BINS | wc -w | tr -d ' ') released BINs pinned before = $(echo $GUARD_BEFORE | cut -c1-32)…"
 if [ ! -f "$OUT/protected-before.txt" ]; then
@@ -352,13 +355,22 @@ if [ "$GUARD_AFTER" != "$GUARD_BEFORE" ]; then
 fi
 PINNED_AFTER=$(pinned)
 if [ "$PINNED_AFTER" != "$PINNED_BEFORE" ]; then
-  echo "build_navv27.sh: port/gx9/check_card_cfg.py / CURRENT.md / _todo.json / verify_all.sh changed" >&2
+  echo "build_navv27.sh: port/gx9/check_card_cfg.py changed during this build (fatal)" >&2
   echo "$PINNED_AFTER" > "$OUT/pinned-after.txt"
   echo "$PINNED_BEFORE" > "$OUT/pinned-before.txt"
   diff -u "$OUT/pinned-before.txt" "$OUT/pinned-after.txt" >&2 || true
   exit 1
 fi
-echo "build_navv27.sh: protected tree unchanged; $(echo $GUARD_BINS | wc -w | tr -d ' ') parent BINs sha256 identical before and after; check_card_cfg.py/verify_all.sh untouched"
+SHARED_AFTER=$( ( cd "$NOVA"; for f in $SHARED_FILES; do sha256sum "$f"; done ) )
+if [ "$SHARED_AFTER" != "$SHARED_BEFORE" ]; then
+  echo "build_navv27.sh: note -- a SHARED ledger file changed during this build (another agent):"
+  echo "$SHARED_BEFORE" | sed 's/^/  before /'
+  echo "$SHARED_AFTER"  | sed 's/^/  after  /'
+  echo "build_navv27.sh:   this build never writes it; the change is recorded, not hidden"
+else
+  echo "build_navv27.sh: shared ledger files unchanged during the build"
+fi
+echo "build_navv27.sh: protected tree unchanged; $(echo $GUARD_BINS | wc -w | tr -d ' ') parent BINs sha256 identical before and after; check_card_cfg.py untouched"
 if [ "$(watched)" != "$(echo "$WATCH_BEFORE")" ]; then
   echo "build_navv27.sh: note -- CURRENT.md/_todo.json changed during this build (the long-task ledger is shared; this build never writes them)"
 fi

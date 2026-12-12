@@ -2234,7 +2234,18 @@ u32 hook_swap(u32 surface, u32 *idxp)
                 if (svc == 2u) return 0u;
             }
             if (kw != st.keyword) {
-                u32 press = (kw & ~st.away_key) & ~st.keyword;
+                /* The window must not see the toggle bits, the rest of the BACK mask, or the
+                 * AF/AE bit:
+                 *   - the toggle bits belong to the tap/hold machine above;
+                 *   - on the hardware cards KEY_BACK is 0x480, i.e. it CONTAINS the AF/AE bit
+                 *     (Fn2 sets both; reports/lut-jpeg-test 0 rule 3), so `press & key_back` is
+                 *     true for a bare AF/AE bit.  Leaving it in would make the FIRST Fn2 tap
+                 *     release the whole payload instead of opening the menu.  navv26 never hits
+                 *     this because it does not split a press from its release; AWAY does.
+                 * So on an AWAY card navv26's "single BACK = release" is replaced by
+                 * "tap = menu, hold = exit" -- which is the documented product rule (README 2.3),
+                 * not an accident of masking. */
+                u32 press = (kw & ~(st.away_key | cfg.key_back | cfg.key_afae)) & ~st.keyword;
                 st.keyword = kw;
                 if (press && nav_key(press)) {
                     if (!st.exit_req) st.exit_req = EXIT_FN2;

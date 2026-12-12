@@ -220,6 +220,18 @@ def verify_cards(blob: bytes, lutbin: bytes, cases) -> int:
                                m.u32(0x0403F31E) == 0xFB37F7FF
                                and m.u32(0x0403F7B6) == 0xB8EBF7FF))
             checks.append(("no suppression machinery ran (eglw=0)", tok("eglw") == "0"))
+            # THE PRODUCT RULE, on the card's OWN masks (KEY_BACK=0x480 contains the AF/AE bit):
+            # one tap must open the menu, not release the payload.
+            H.press(m, 0x480)
+            H.release_key(m)
+            H.call(m, syms, "log_periodic")
+            checks.append(("a Fn2 tap opens the menu (no release)",
+                           tok("awaystate") == "menu" and tok("released") is None))
+            H.press(m, 0x480)
+            H.release_key(m)
+            H.call(m, syms, "log_periodic")
+            checks.append(("a second tap returns to the live view",
+                           tok("awaystate") == "pass" and tok("awaysw") == "2"))
         except (SystemExit, Exception) as exc:                        # noqa: BLE001
             checks.append(("boots", False))
             print("     x %s: %s" % (type(exc).__name__, exc))

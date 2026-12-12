@@ -21,7 +21,7 @@ It judges one a:\\NOVAHOLD.CFG against THIS payload's contract:
                    GUARD_MEASURE=0 (EXITWATCH absent = the watchdog, which is not a log-visible
                    switch; GUARD_WIN=1 is navv23's default and only matters with the guard on).
 
-usage: python port/gx9/navv27/check_cfg_navv27.py <CFG> [--profile main|off] [--quiet]
+usage: python port/gx9/navv27/check_cfg_navv27.py <CFG> [--profile style|main|off] [--quiet]
 exit 0 = the card is valid.
 """
 from __future__ import annotations

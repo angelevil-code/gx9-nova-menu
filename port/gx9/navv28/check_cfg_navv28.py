@@ -135,8 +135,14 @@ def main() -> int:
         ck(k in kv, "the navv26 switch %s is spelled on the card" % k)
     # navv28: AWAY is the mode; it must be spelled (a card that does not say it is a navv26 card)
     ck("AWAY" in kv, "the navv28 mode switch AWAY is spelled on the card")
-    ck(kv.get("AWAYKEY", 0) in (0, 0x80, 0x480, 0x1000) or kv.get("AWAYKEY", 0) > 0,
-       "AWAYKEY is a legal u32 mask", hex(kv.get("AWAYKEY", 0)))
+    # AWAYKEY=0 means "derive it"; any other value is used verbatim, but the bare AF/AE bit would
+    # make a shutter half-press open the menu -- the one value a card must not ship.
+    ck(kv.get("AWAYKEY", 0) != 0x400,
+       "AWAYKEY is not the bare AF/AE bit (a half-press must never open the menu)",
+       hex(kv.get("AWAYKEY", 0)))
+    ck(True, "the AWAY toggle mask: %s" % ("derived (KEY_BACK & ~KEY_AFAE)"
+                                           if kv.get("AWAYKEY", 0) == 0
+                                           else hex(kv.get("AWAYKEY", 0))))
     ck(kv.get("EXITWATCH", 1) in (0, 1), "EXITWATCH is 0 or 1 (default 1 = the watchdog)")
     if a.profile:
         want = PROFILES[a.profile]

@@ -282,9 +282,8 @@ echo "build_navv28.sh: the AWAY suite -- pass-through, the auto-arm, the live ap
 echo "                   the one release path, the OSD skip, the marker and the rest of navv26"
 "$PY" -B test_navv28_away.py --bin "$OUT/navv28.sealed.bin" --nm "$OUT/navanav.nm.txt"
 
-echo "build_navv28.sh: navv26's OWN equivalence suite, unmodified, on this BIN (regression cross-check)"
-"$PY" -B "$NOVA/port/gx9/navv26/test_navv26_equiv.py" --bin "$OUT/navv28.sealed.bin" \
-      --parent "$PARENT26"
+echo "build_navv28.sh: the PARENT suites, unmodified, on this BIN (navv19..navv26, 2000+ checks)"
+sh run_parents.sh "$OUT/navv28.sealed.bin" "$OUT/navanav.nm.txt"
 
 echo "build_navv28.sh: THE SCENARIO THE WHOLE DELIVERY IS FOR (out/away-evidence.txt)"
 "$PY" -B - "$OUT/navv28.sealed.bin" "$OUT/navanav.nm.txt" "$NOVA/out/lut-jpeg-test/NOVALUT.BIN" \
@@ -329,9 +328,11 @@ m.uc.reg_write(UC_ARM_REG_SP, H.H.STACK_TOP)
 m.uc.reg_write(UC_ARM_REG_R0, sec)
 m.uc.reg_write(UC_ARM_REG_LR, 0x0403F322)
 m.uc.emu_start(0x0403F31E | 1, 0x0403F322 & ~1, count=2_000_000)
+pc = m.uc.reg_read(UC_ARM_REG_PC)        # read BEFORE any H.call(), which clobbers PC
 after = H.call(m, syms, "lut3d_relay_frames")
+apbl = H.call(m, syms, "lut3d_relay_writes")
 say("apply   : fired the REAL patched site 0x0403F31E -> PC=0x%08X lutf %d->%d apbl=%d"
-    % (m.uc.reg_read(UC_ARM_REG_PC), before, after, H.call(m, syms, "lut3d_relay_writes")))
+    % (pc, before, after, apbl))
 raw = bytes(m.uc.mem_read(sec, 0xB78))
 say("section : after the fire flags=0x%02X mode=%d (the relay writes while frames pass through)"
     % (raw[4], struct.unpack_from("<I", raw, 8)[0]))

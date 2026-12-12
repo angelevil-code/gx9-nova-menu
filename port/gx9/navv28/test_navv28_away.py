@@ -86,6 +86,12 @@ def cfg_of(**kw):
     return T.keyed_cfg(**base)
 
 
+def hw_cfg(**kw):
+    """the hardware cards' key masks: KEY_BACK=0x480 already CONTAINS the AF/AE bit (0x400).
+    keyed_cfg() pins KEY_BACK=0x80, so the line is rewritten exactly as the real card does it."""
+    return cfg_of(**kw).replace(b"KEY_BACK=0x80", b"KEY_BACK=0x480")
+
+
 def new_machine(blob, cfg, files=None, snap_fb=False):
     m = H.Machine(blob, cfg)
     for p, d in (files or {}).items():
@@ -324,6 +330,40 @@ def main() -> int:
     ck(int(tok(m, "frames")) == int(tok(m, "apass")) + int(tok(m, "asupp")),
        "A6: frames == apass + asupp (the counter bookkeeping is closed)",
        "%s vs %s+%s" % (tok(m, "frames"), tok(m, "apass"), tok(m, "asupp")))
+
+    # =====================================================================================
+    print("\nA6b THE HARDWARE CARD'S MASKS (KEY_BACK=0x480 contains the AF/AE bit): a tap must "
+          "NOT release")
+    mh, _ = boot(blob, hw_cfg(AWAY=1, LUTHOOK=1, LUTSTR=4), {LUT_PATH: lutbin})
+    ck(tok(mh, "m_back") == "0x00000480" and tok(mh, "m_afae") == "0x00000400",
+       "A6b: the card's masks are the hardware ones (BACK=0x480 AFAE=0x400)",
+       "%s/%s" % (tok(mh, "m_back"), tok(mh, "m_afae")))
+    ck(tok(mh, "awaykey") == "0x00000080",
+       "A6b: the derived toggle is still the narrow 0x80", tok(mh, "awaykey"))
+    T.write_key(mh, 0x480)
+    mh.wrapper()
+    T.write_key(mh, 0)
+    mh.wrapper()
+    live(mh, syms)
+    ck(tok(mh, "awaystate") == "menu" and tok(mh, "awaysw") == "1",
+       "A6b: ONE tap opens the menu (it does not release the payload)",
+       "%s/%s" % (tok(mh, "awaystate"), tok(mh, "awaysw")))
+    ck(tok(mh, "released") is None and tok(mh, "exit") is None,
+       "A6b: and nothing was released", tok(mh, "released"))
+    T.write_key(mh, 0x480)
+    mh.wrapper()
+    T.write_key(mh, 0)
+    mh.wrapper()
+    live(mh, syms)
+    ck(tok(mh, "awaystate") == "pass" and tok(mh, "awaysw") == "2",
+       "A6b: the second tap goes back to pass (still no release)",
+       "%s/%s" % (tok(mh, "awaystate"), tok(mh, "awaysw")))
+    T.write_key(mh, 0x480)
+    mh.wrapper()
+    mh.clock += 2100
+    mh.wrapper()
+    ck(tok(mh, "exit") == "hard" and tok(mh, "released") == "1",
+       "A6b: only a HOLD releases (exit=hard)", "%s/%s" % (tok(mh, "exit"), tok(mh, "released")))
 
     # =====================================================================================
     print("\nA7 hold Fn2 for 2.1 s in PASS: the ONE release path")

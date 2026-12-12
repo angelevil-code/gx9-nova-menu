@@ -88,7 +88,7 @@ TAIL = """════ navv27：换 Photo Style（在第一张"真的能改风�
       0x10000000（dump 模型没映射），最后跳到 dump 不带的 RAM 结构里。
   所以真机是否安全 = "未证"。如果你不想冒这个险：把 NOVAHOLD.CFG 里的
       PSTYLE_PUB=1  改成  PSTYLE_PUB=0
-  这样只写两个字节，等固件下一次自己 republish（任何设置二改的 setter 尾部，共 130 个 b.w
+  这样只写两个字节，等固件下一次自己 republish（任何设置更改的 setter 尾部，共 130 个 b.w
   调用点）。日志会是 sync=eep:mir:eff=defer，代表"还没发布"，不是失败。
 
 【上机判据（一句话）】
@@ -199,7 +199,10 @@ def main() -> int:
     card_cfg = (d / "NOVAHOLD.CFG").read_bytes()
     m = H.boot(blob, card_cfg)
     H.step(m, 4)                                  # run at frame 2; no budget release yet
-    line = H.line_with(m, "psset=")
+    # the card holds FRAMES=6000, so the log file is not written yet -- read the payload's own
+    # psset line buffer (exactly the line the log will carry).
+    syms = H.load_syms(HERE / "out" / "navanav.nm.txt")
+    line = bytes(m.uc.mem_read(syms["ps_line_buf"], 360)).split(b"\0")[0].decode("latin-1")
     checks = [
         ("verdict HOOKED", H.tok(m, "verdict") == "HOOKED"),
         ("psset=0x11/0x01", "psset=0x11/0x01" in line),

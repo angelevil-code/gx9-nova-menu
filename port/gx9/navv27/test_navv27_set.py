@@ -371,6 +371,100 @@ def main() -> int:
     ck(m.eep_word() == b"\x0b\x01" and m.ram_word() == b"\x0b\x01" and m.eff_word() == b"\x0b\x01",
        "G18 the menu restore put all three back")
 
+    # G19..G24 the card file, the gates and the page model (more navv27-only facts)
+    m = fly(cfg(PSTYLE_RESTORE=1, SUBMIT_GUARD=1, REAL=1, PSTYLE_PUB=1),
+            files={H.PS_ORIG: b"XXXX\x00\x01\xf4\xfe"})
+    s0 = eep_snapshot(m)
+    H.step(m, 5)
+    ck("why=no-orig" in rest_line(m).get("raw", ""), "G19 a bad magic in NAVPS27.ORIG is refused",
+       rest_line(m).get("raw"))
+    ck(eep_snapshot(m) == s0, "G19 and writes nothing")
+    m = fly(cfg(PSTYLE_RESTORE=1, SUBMIT_GUARD=1, REAL=1, PSTYLE_PUB=1),
+            files={H.PS_ORIG: b"PS27\x0b\x01\x00\x00"})
+    s0 = eep_snapshot(m)
+    H.step(m, 5)
+    ck("why=no-orig" in rest_line(m).get("raw", ""), "G20 a broken complement is refused")
+    ck(eep_snapshot(m) == s0, "G20 and writes nothing")
+    m = fly(cfg(PSTYLE_RESTORE=1, SUBMIT_GUARD=1, REAL=0, PSTYLE_PUB=1),
+            files={H.PS_ORIG: b"PS27\x0b\x01\xf4\xfe"})
+    s0 = eep_snapshot(m)
+    H.step(m, 5)
+    ck("why=real" in rest_line(m).get("raw", ""), "G21 restore without REAL=1 refuses (why=real)",
+       rest_line(m).get("raw"))
+    ck(eep_snapshot(m) == s0, "G21 and writes nothing")
+    m = fly(cfg(PSTYLE_RESTORE=1, SUBMIT_GUARD=1, REAL=1, PSTYLE_PUB=0),
+            files={H.PS_ORIG: b"PS27\x0b\x01\xf4\xfe"})
+    m.uc.mem_write(H.PS_EEP + 2, b"\x11\x01")
+    m.uc.mem_write(H.PS_RAM + 2, b"\x11\x01")
+    m.uc.mem_write(H.PS_MIR + 0x47C, b"\x11\x01")
+    H.step(m, 5)
+    d = rest_line(m)
+    ck(m.eep_word() == b"\x0b\x01", "G22 PUB=0 restore writes the EEP pair", m.eep_word().hex())
+    ck(d.get("sync") == "eep:mir:eff=defer", "G22 ... and says the effective copy is still deferred",
+       d.get("raw"))
+    m_off = fly(cfg(PSTYLE_SET=0, REAL=0, PAGE=8))
+    n_off = H.call(m_off, SYMS, "v11_page_count")
+    rows_off = H.call(m_off, SYMS, "v11_page_rows", n_off - 1)
+    m_on = fly(cfg(PSTYLE_SET=1, SUBMIT_GUARD=1, REAL=0, PAGE=8))
+    n_on = H.call(m_on, SYMS, "v11_page_count")
+    rows_on = H.call(m_on, SYMS, "v11_page_rows", n_on - 1)
+    ck(n_on == n_off and rows_on == rows_off,
+       "G23 PSTYLE_SET=1 with REAL=0 adds no row (the control is inert)",
+       (n_off, rows_off, n_on, rows_on))
+    m = fly(cfg(PSTYLE_SET=1, SUBMIT_GUARD=1, REAL=1, PAGE=12))
+    ck(H.call(m, SYMS, "v11_page_is_restore_row", 12, 22) == 1,
+       "G24 the restore row answers only at last-page/base+1")
+    ck(H.call(m, SYMS, "v11_page_is_restore_row", 11, 22) == 0,
+       "G24 ... and not on the previous page")
+
+    # C5..C9 the table API and the publisher pair, one more pass (navv27-only)
+    ck(H.call(m, SYMS, "pst_style_count") == 13, "C5 pst_style_count() == 13")
+    bad = [i for i in range(13) if H.call(m, SYMS, "pst_style_code", i) != CODES[i]]
+    ck(not bad, "C5 pst_style_code(i) is the measured code for every i", bad)
+    ck(H.call(m, SYMS, "pst_style_code", 13) == 0xFFFFFFFF,
+       "C5 pst_style_code(13) is 0xFFFFFFFF (the refusal sentinel)")
+    pairs_bad = []
+    for idx, code in enumerate(CODES):
+        mm = run(cfg(PSTYLE_SET=1, SUBMIT_GUARD=1, PSTYLE_PUB=1, PSTYLE_STYLE=idx, PSTYLE_VAR=1))
+        if mm.pub_calls != [(code, 1)]:
+            pairs_bad.append((idx, hex(code), mm.pub_calls))
+    ck(not pairs_bad, "C6 the publisher is asked for exactly the requested pair, every code",
+       pairs_bad)
+    defer_bad = []
+    for idx, code in enumerate(CODES):
+        mm = fly(cfg(PSTYLE_SET=1, SUBMIT_GUARD=1, PSTYLE_PUB=0, PSTYLE_STYLE=idx, PSTYLE_VAR=1))
+        H.step(mm, 2)
+        if mm.eep_word() != bytes([code, 1]) or mm.ram_word() != b"\x0b\x01" or \
+           mm.eff_word() != b"\x0b\x01":
+            defer_bad.append((idx, mm.eep_word().hex(), mm.ram_word().hex(), mm.eff_word().hex()))
+    ck(not defer_bad, "C7 PUB=0 writes the EEP pair but leaves RAM/effective untouched", defer_bad)
+    m = run(cfg(PSTYLE_SET=1, SUBMIT_GUARD=1, PSTYLE_PUB=1, PSTYLE_STYLE=0, PSTYLE_VAR=1))
+    d = set_line(m)
+    ck(d.get("sync") == "eep:mir:eff=ok" and m.pub_calls == [(0x0B, 1)],
+       "C8 a no-op request (same pair) still publishes and is judged ok", d.get("raw"))
+    m = run(cfg(PSTYLE_SET=1, SUBMIT_GUARD=1, PSTYLE_PUB=1, PSTYLE_STYLE=13))
+    ck(m.pub_stub_hits == 0 and "why=style" in set_line(m).get("raw", ""),
+       "C9 an out-of-range style never reaches the publisher")
+    # A5: the five new keys really cost five cfg= units (and nothing else)
+    base = cfg(PSTYLE_SET=0, FRAMES=2)
+    m = fly(base); H.step(m, 3)
+    n0 = H.tok(m, "cfg")
+    m = fly(cfg(PSTYLE_SET=1, PSTYLE_STYLE=2, PSTYLE_VAR=1, PSTYLE_PUB=1, PSTYLE_RESTORE=0, FRAMES=2))
+    H.step(m, 3)
+    n1 = H.tok(m, "cfg")
+    ck(n0 is not None and n1 is not None and int(n1) - int(n0) == 4,
+       "A5 the four additional PSTYLE_* keys cost exactly four cfg= units "
+       "(PSTYLE_SET is already on both cards)", (n0, n1))
+    m = fly(cfg(PSTYLE_SET=1, SUBMIT_GUARD=1, PSTYLE_PUB=1, PSTYLE_STYLE=13)); H.step(m, 5)
+    ck(H.PS_ORIG not in m.files,
+       "H4 a refused flight does not save an original pair (nothing was written)")
+    ck(H.PS_LOG in m.files and b"why=style" in H.ps_log(m),
+       "H4 ... but it DOES write its own refusal line to NAVPS27.LOG", H.ps_log(m)[:90])
+    m_ok = run(cfg(PSTYLE_SET=1, SUBMIT_GUARD=1, PSTYLE_PUB=1, PSTYLE_STYLE=2, PSTYLE_VAR=1))
+    d = set_line(m_ok)
+    ck(d.get("why") is None and d.get("sync") == "eep:mir:eff=ok",
+       "D13 a clean line has no why= token (success is the absence of a refusal)", d.get("raw"))
+
     print("\nH the publisher preflight")
     m = fly(cfg(PSTYLE_SET=1, SUBMIT_GUARD=1, PSTYLE_PUB=1, PSTYLE_STYLE=2))
     m.uc.mem_write(H.PUB, struct.pack("<I", 0))     # not the measured V1.51 prelude

@@ -332,8 +332,10 @@ def main() -> int:
     ck("if (cfg.draw && !cfg.away) {" in src,
        "H: the install paint is skipped (AWAY paints nothing at boot)")
     # the menu state's key handling owns the toggle bits
-    ck("u32 press = (kw & ~st.away_key) & ~st.keyword;" in src,
-       "H: the menu keys are decoded with the toggle bits removed")
+    ck("u32 press = (kw & ~(st.away_key | cfg.key_back | cfg.key_afae)) & ~st.keyword;" in src,
+       "H: the menu keys are decoded with the toggle bits, the BACK mask and the AF/AE bit removed")
+    ck("cfg.key_back | cfg.key_afae" in src,
+       "H: the AF/AE bit can never reach nav_key() (on hardware KEY_BACK contains it)")
     ck("if (act == AWAY_ACT_MENU_OFF) {" in src,
        "H: a tap in the menu is a state latch, not a release")
 
