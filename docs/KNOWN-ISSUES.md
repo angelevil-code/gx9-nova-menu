@@ -2,13 +2,16 @@
 
 > **这份文件只列"现在还没修好"的东西**，每条都写：现象 → 我们知道的根因（以及知道到哪一步）→
 > 临时绕法 → 证据。**"有根因"不等于"有修复"**；"离线修好"不等于"真机通过"。
-> 适用于 Panasonic Lumix DC-GX9（固件 1.5x）的卡载荷线 `navv34`–`navv50`。
+> 适用于 Panasonic Lumix DC-GX9（固件 1.5x）的卡载荷线 `navv34`–**`navv51`（终版）**。
 > 证据标记沿用全仓库：**A** = GX9 字节/日志可复算 · **B** = 上游源码或真机日志明写、未在 GX9 独立复算 ·
 > **C** = 未证。真机日志在工作区 `out/`（不在 git），本文件引用时给出字段与文件名。
 > 另见 [`README.md`](../README.md) 的「已知限制」与 [`docs/USAGE.md`](USAGE.md) 的操作步骤。
 >
 > **2026-12-13 更新**：新增 **KI-06 / KI-07 / KI-08**（装完 ≈1 s 复位 · 上一趟残留打死下一次开机 ·
 > 熔断从来没生效），并把 KI-02 从"离线修好"升级到**真机指纹已出现**。
+> **2026-12-13 收尾更新（navv51）**：**KI-03 标记为已修**（双触发 = 两个生产者喂同一个 0→1 沿，navv51 改单消费者；
+> 环形队列本体已在 navv50 真机跑起来），并新增 **KI-09**（选完胶卷 `SET` 后不回页面 / Fn2 回不去）也标为**已修**。
+> 这两条的修法都在 **navv51（离线 1,690 条断言）**，**navv51 本身未上机**——状态写的是"已修"，不是"已验证"。
 > 六个根因的完整复盘（现象→根因→证据→怎么避免）在 [`ROOT-CAUSES.md`](ROOT-CAUSES.md)。
 
 ## 一页速查
@@ -17,12 +20,13 @@
 |---|---|---|---|---|---|
 | **KI-01** | 插卡后第一次开机不加载，第二次/热插才行 | ⚠️ 能绕 | 卡插入后要等 **4000 ms 静默**再读卡；我们的 loader 没等（B） | 热插卡；或二次开机 | 未修（要改闪存 loader 或只写进文档） |
 | **KI-02** | navv40 胶卷选择器界面在、LUT 却不开（`apbl=0`） | ❌ 该版不能用 | `NOVAHOLD.CFG` 616 B > 旧读缓冲 511 B，`AWAY=1` 被截断丢掉（A） | 用 navv36 卡；或把 CFG 减到 <511 B | ✅ **已修，且真机指纹已出现**（navv41 离线 1104 断言；navv45 真机 `cfg=47 cfgfile=1 awaycfg=1 lutarm=1` + `luton=1 lutf=2 apbl=2`） |
-| **KI-03** | 连按几次才翻页 / 单击丢 | ⚠️ 能绕 | 按键事件是**单 latch 不是队列**，交换又慢（≈184 ms/次）（A） | 按慢一点、按住再松 | navv42 的 32 深环离线；**真机仍未验**——navv45 那趟采样任务仍是 `awayktlive=0` |
+| **KI-03** | 连按几次才翻页 / 单击丢 / **按一下跳两格** | ⚠️ 旧卡能绕 | ① 按键事件是**单 latch 不是队列**，交换又慢（≈184 ms/次）（A）② **双触发**：5 ms 采样任务与交换钩子喂同一个 0→1 沿（A，navv50 现场） | 按慢一点、按住再松；`awaydup=` 非零说明 ② 还在发生 | **② 已修（navv51，离线）**：单消费者去重；① 的环形队列本体**已在 navv50 真机跑起来**（`awayktlive=1 awayqpush=9 awayqpop=9 awayqdrop=0`） |
 | **KI-04** | 菜单中英混 | ✅ 能用 | 三份语言包（75,008 / 80,736 / 95,744 B）没合并；屏上仍剩 84 条英文（A/B） | 无（不影响功能） | 未修 |
 | **KI-05** | 菜单挂着会"自己退出"（旧卡约 60 s） | ⚠️ 看卡 | 60 s 是**我们自加的上限**，上游没有 idle 计时器（B） | 用 `AWAY=1` 的卡；navv41 起调 `HOLDMAX` | navv41 已删上限（离线）；navv45 真机已见 `holdmax=1800000` **被正确解析**，但那一趟 ≈1 s 就复位，**长挂仍未验** |
 | **KI-06** | 装上了、青橙也上屏了，**约 1 秒后整机复位**，之后每 ~2 s boot loop | ❌ 该版不能用（navv45 及更早） | 任务上下文与 `entry()` **共用一个无锁文件流** `g_stream`（`plat_gx9.c:76`）⇒ 日志写卡时被抢（A） | 换 navv46+ 的卡 | navv46 修（AWAY 下看门狗零文件 I/O，`cardprobe=0`），**离线，真机未跑** |
 | **KI-07** | 菜单开着关机/复位过之后，**下一次开机白屏或复位循环**，日志只有 install、之后为空 | ⚠️ 只能靠拔电池躲开 | **上一趟的 4 字节站点残留 + 跳板**还在 RAM 里，固件在载荷被调起**之前**就执行它（I；队友 FuchaZ 同机型先命名） | 拔电池 ≥2 分钟；别在菜单里直接关机 | navv47 开机守卫（7 站点三态 + 回读，离线 306 断言），**真机未跑** |
-| **KI-08** | "崩溃自动熔断"从来没拦下过任何一次 boot loop | ❌ 旧版等于没有 | 计数器在 `0x03E9F100`，落在 **`program` 段装载跨度内**，每次开机被镜像重写成 0（A） | — | navv49 搬到 `0x00B2F000`（镜像/RAM 窗口之外），`fail>=3` 熔断；**离线 270 断言，真机未跑** |
+| **KI-08** | "崩溃自动熔断"从来没拦下过任何一次 boot loop | ❌ 旧版等于没有 | 计数器在 `0x03E9F100`，落在 **`program` 段装载跨度内**，每次开机被镜像重写成 0（A） | — | navv49 搬到 `0x00B2F000`（镜像/RAM 窗口之外），`fail>=3` 熔断；**离线 270 断言**。**navv50 真机 `fuse=ok`、boot#2 `fuse_kept1`** ⇒ 记录跨复位保留（选址与保留前提都已成立） |
+| **KI-09** | 胶片页按 `SET` 后没反应 / Fn2 回不去取景（navv50 现场） | ⚠️ 旧卡只能绕 | ① **双触发**（KI-03 ②）把页面状态带偏（`page=0`、`awayex=0`）② `SET` 后没有"留在胶片页"的语义，Fn2 也没有独立回取景的路径 ③ 该趟胶片页 `SET` **根本没触发**（`filmpend=0`）（A，navv50 现场） | 换 navv51 卡；旧卡先 Fn2 再长按 2 s | **已修（navv51，离线）**：`SET` 留在胶片页、首末行翻页、Fn2 往返（`M12(3)/(3b)`） |
 
 > 还有两条**不是缺陷**、但最容易被当成故障：**取景里没有相机图标**（整会话 `OSDOFF=1`，见
 > [`USAGE`](USAGE.md) §4.5）和**相机自己的字段名是英文**（相机原始文本，不是漏译）。见本文 §三。
@@ -137,9 +141,15 @@
   - `prev_raw` **每次扫描无条件更新**，**绝不合成 release**；
   - 菜单开着时 `ks[0] = ks[1] = 0`（整字清零，相机一个键都收不到）；
   - 短按组合键被扣下的那一下用 **`replay_scans = 8`** 补回相机（≈80 ms，按 ~10 ms/扫描）。
-- **我们的实现（navv42，在建，离线）**：`AWAY_KPQ_N 32`，唯一生产者（5 ms 采样器，或 `KEYPOLL=0` 时的看门狗）
-  逐扫描比较、只压 0→1 位图；消费者每次交换 `pop` 一条；队列满**丢最新**并记 `awayqdrop=`；
-  另加"按住 400 ms 后每 90 ms 重复方向键"。**真机未验。**
+- **我们的实现（navv42 起）**：`AWAY_KPQ_N 32`；5 ms 采样任务（`KEYPOLL=0` 时是看门狗）逐扫描比较、
+  只压 0→1 位图；消费者每次交换 `pop` 一条；队列满**丢最新**并记 `awayqdrop=`；
+  另加"按住 400 ms 后每 90 ms 重复方向键"。
+- **navv50 真机（A）**：`awayktlive=1 awayktask=21600 awaykpri=120`、`awayqpush=9 awayqpop=9 awayqdrop=0`
+  —— 采样任务这次**真的跑起来了**、环形队列也没丢事件；但同一趟暴露了**双触发**（见下）。
+- **navv51 的修法（离线）**：两个生产者喂同一个 0→1 沿 ⇒ **队列只补电平、不再自己发事件**
+  （`qn = q & ~st.keyword`，只有电平解码器"没见过"的位才解码）；重复的被抑制并计入 **`awaydup=`**
+  （只在非零时打印，保证没被扰动的飞行日志与 navv50 逐 token 相同）。断言：`test_navv43_fix.py`
+  111/111（含 K2"20 ms 快速点按不丢"、K3/K5b"两次点按 = 两次事件"）与 `M12(1)`"一次 LEFT 只移动一格"。
 
 **临时绕法**
 
@@ -155,13 +165,13 @@
 
 **状态 / 下一步**
 
-- 未修完。navv42 的环形队列源码已实现、离线套件在跑，下一趟真机看 `away_kpq` / `awayqdrop` / `awaytap`
-  三个数即可判定"一次点按 = 一个事件"是否成立。
-- **2026-12-13 坏消息（A）**：navv45 那趟真机仍然 `awayktask=235 awayktcb=4 awaykpset=1` 但
-  **`awayktlive=0`** —— 采样任务被内核接受了、一次都没跑起来。所以"32 深环"在真机上**仍然等于没生效**，
-  进菜单实际靠每帧一次的旧路径。下一版要么修调度（先看 KT-1 的优先级/栈），要么接受"每帧一次"并把它写进文档。
-- 与之配套的根因已经查清（见 [`ROOT-CAUSES.md`](ROOT-CAUSES.md) 第 1 条）：这两个任务的优先级
-  200/210 → 125/120 是"死代码第一次跑起来"的开关；`awayktlive=0` 说明采样任务还没跨过那道门。
+- **已修（navv51，离线）**：双触发（"按一下跳两格"）由**单消费者**解决；环形队列本体**已在 navv50 真机上成立**。
+  注意措辞：这里是"已修"，不是"已验证"——**navv51 本身未上机**。
+- 上机判据（卡上就能看，三条）：① 一次点按 = 一次事件（菜单只动一格）；② `awaydup=` 若常驻非零
+  ⇒ 两个生产者仍在赛跑，把日志报上来；③ `awayqdrop=` 保持 `0`。
+- 历史别丢：navv45 那趟 `awayktlive=0` —— 采样任务被内核接受了、一次都没跑起来，进菜单实际靠
+  每帧一次的旧路径。这个坑的根因见 [`ROOT-CAUSES.md`](ROOT-CAUSES.md) 第 1 条（优先级 200/210 → 125/120
+  是"死代码第一次跑起来"的开关）。
 
 ---
 
@@ -337,10 +347,56 @@
   **之外**（高出 `0x1C000` = 112 KiB），也在 `program` 段之外。判据不是"数复位次数"，而是
   **"这一趟走到 `install()`（第一次写固件）却没有回来证明自己"**；**连续 3 次**之后第 4 次开机
   **零固件写、零任务、零 `dly_tsk`**；`NOVAFUSE.OK`（一次性）或开机按住 Fn2+SET 恢复。
-- **还缺一条真机事实（C）**：**复位后 RAM 是否保留**。navv49 把它做成卡上实验：`fuse_kept<N>` 字段 +
-  两根 canary（A = `0x00B12000` 在窗口内、B = `0x00B2E000` 在窗口外），5 分钟步骤见
-  `reports/fuse-2026-12-13.md` §0.3。**真机未跑**。
-- navv50 把熔断与守卫合成一版（`fuse_boot` 是第一个动作，比守卫还早）；**离线，真机未跑**。
+- **还缺一条真机事实（C）→ 已关闭（A，2026-12-13 真机）**：**复位后 RAM 是否保留**。
+  navv49 把它做成卡上实验：`fuse_kept<N>` 字段 + 两根 canary（A = `0x00B12000` 在窗口内、
+  B = `0x00B2E000` 在窗口外）。navv50 上机后，**boot#2 出现 `fuse_kept1`** ⇒ 那条 32 B 记录
+  **跨过了这次关机/复位** ⇒ **DRAM 保留成立**，熔断的生死前提有答案了（同趟 `guard=0 stale=0 fuse=ok`）。
+- navv50 真机：守卫 + 熔断 + 菜单同趟成立（活 136 s）；但 `fail>=3` 的**熔断路径本身**
+  仍未在真机上触发过（离线 270 条断言），这一条保持 🧪。
+
+---
+
+## KI-09 胶片页按 `SET` 后"没反应" / Fn2 回不去取景
+
+**现象（A，navv50 真机 2026-12-13）**
+
+- 在十二格胶片页选好一格按 `SET`：画面不变、菜单还停在那里；再按 `Fn2` 回不到取景。
+- 同一趟日志指纹：`filmpend=0 filmapply=0 filmread_ms=0 filmto=0`、`page=0`、`awayex=0`、
+  `awaystate=menu`（菜单一直占着屏）。
+
+**根因（两条叠在一起）**
+
+1. **双触发把页面状态带偏**（KI-03 ②）：一次按下被算两次，`page` / `sel` 一次跳两格，于是"以为在胶片页"、
+   实际 `page=0`（`Interface` 页）；`filmpend=0` 说明胶片页的 `SET` 根本没被处理到。
+2. **`SET` / `Fn2` 的行为本身没定死**：旧版 `SET` 成功后没有"留在胶片页"的语义，`Fn2` 也没有一条
+   "任意页一次回取景、再点一次回菜单"的独立路径；页面状态一乱就回不去。
+
+**修法（navv51，离线）**
+
+- `SET` ⇒ 只置挂起位（`filmpend=1`）、把 `LUTSEL` 落到所选槽并写 `NOVAUI.CFG`；**菜单留在胶片页**
+  （退出一律走 Fn2）。换表的卡 I/O 由看门狗任务在 200 ms 预算内完成，**不经交换回调**
+  （ROOT-CAUSES 第 3 条那条纪律）。
+- `Fn2` 任意页一次点按 ⇒ 回取景（`awaystate=pass`、`awayex=1`）；**再点一次** ⇒ 回菜单。
+- 断言：`test_navv43_grid.py` 315 条（含 `SET` 换表）+ `M12(3)`（`SET` 后留在胶片页）+
+  `M12(3b)`（`menu → pass(awayex=1) → menu`：三条）。
+
+**证据**
+
+- `out/hwlog-2026-12-13-navv50-film.log` boot#1：`awaystate=menu`、`awayex=0`、`page=0`、
+  `filmpend=0 filmapply=0`（字段上下文见 [`USAGE`](USAGE.md) §12.1d）。
+- `reports/navv51-2026-12-13.md` §8 ②③（修法与断言）与 §6（1,690 条断言表）。
+- 同期还修了**胶片页键位冲突**：旧版 ←/→ 在所有页都是翻页，网格页里用户期待"格内移动"。
+  navv51：←/→ 一格、↑/↓ 一行、**首行 ↑ = 上一页、末行 ↓ = 下一页**。
+  `test_navv43_grid.py` 里 `UP wraps row 1 -> row 3 (0 -> 8)` 这一条**按新要求作废**，check51 逐条点名。
+
+**状态 / 下一步**
+
+- **已修（navv51，离线：1,690 条断言 / 1,688 绿 + 2 条点名红）**；**navv51 未上机**。
+- 上机判据：胶片页 `SET` 之后 ① 画面当场变 ② 菜单**仍停在 `FILM` 页**（`ui=Film`、`page=6`、
+  右上 `7/9`）③ `NOVAUI.CFG` 里 `LUTSEL=n` 已写 ④ `Fn2` 一次 `awaystate=pass`、再一次回到 `menu`
+  ⑤ 对应时刻 `filmpend` / `filmapply` 为 `1`。
+- 旧的临时绕法（navv50 及更早）：`SET` 之后先按 `Fn2`；不行再**长按 Fn2 2 秒**释放回原厂；
+  别在胶片页反复点按（双触发会让页面跳得更远）。
 
 ---
 
@@ -377,19 +433,20 @@
 
 # English summary
 
-> The same eight issues, one line each. The Chinese sections above are authoritative; this is a
+> The same nine issues, one line each. The Chinese sections above are authoritative; this is a
 > reading aid, not a second source of truth.
 
 | # | Issue | Known root cause | Workaround | Status |
 |---|---|---|---|---|
 | **KI-01** | First boot after inserting the card does nothing; the second boot or a hot-plug works | Upstream waits **4000 ms of silence** after a card is inserted (`CARD_SETTLE_MS`, `fw.c:102`); our loader stub does not (B). Not a bad card: it still reproduced after an in-camera format | Hot-plug after the camera UI appears, or boot a second time | Unfixed (needs a loader-stub change or documentation only) |
 | **KI-02** | navv40’s film picker UI works but the LUT is off (`apbl=0`) | The card’s `NOVAHOLD.CFG` is 616 B, past the old 511 B buffer; `AWAY=1` is truncated away, so the install-time arm never runs (A) | Use a navv36 card, or trim the CFG below 511 B | ✅ **Fixed, hardware fingerprint seen**: navv41 offline; navv45 hardware shows `cfg=47 cfgfile=1 awaycfg=1 lutarm=1` and `luton=1 lutf=2 apbl=2` |
-| **KI-03** | Several presses are needed to turn one page; single taps are lost | `away_kp_press` is **one latch, not a queue**, and one exchange takes ≈184 ms (A) | Press more slowly / press-and-release clearly | navv42’s 32-deep ring is offline only; navv45 still logged `awayktlive=0` (the sampler never ran) |
+| **KI-03** | Several presses are needed to turn one page; single taps are lost; **one press jumps two cells** | ① `away_kp_press` was **one latch, not a queue**, and one exchange takes ≈184 ms (A) ② **double trigger**: the 5 ms sampler and the swap-hook poll feed the same 0→1 edge (A, navv50 scene) | Press more slowly / press-and-release clearly; a non-zero `awaydup=` means ② is still happening | **② fixed (navv51, offline)**: single consumer; ① the ring itself **did run on navv50 hardware** (`awayktlive=1 awayqpush=9 awayqpop=9 awayqdrop=0`) |
 | **KI-04** | Mixed Chinese/English in the menu | Three language packs were never merged (75,008 / 80,736 / 95,744 B); 84 visible strings remain English | None (function unaffected) | Unfixed |
 | **KI-05** | The menu exits by itself after ~60 s (old cards) | The 60 s cap is **self-added**; upstream has no idle timer at all (B) | Use an `AWAY=1` card; after navv41 raise `HOLD` up to `HOLDMAX` | Cap removed in navv41 (offline); navv45 parsed `holdmax=1800000` but reset after ≈1 s, so a long hold is still unverified |
 | **KI-06** | The payload installs and the teal look reaches the panel, then the camera resets after ≈1 s and loops every ~2 s | The task context and `entry()` share **one unlocked file stream** (`static fs_file g_stream`, `plat_gx9.c:76`); the watchdog opens a file while `log_entry()` is writing (A) | Use a navv46+ card | Fixed in navv46 (no file I/O in the AWAY watchdog, new `cardprobe=` field), **offline, not on hardware** |
 | **KI-07** | After a power-off/reset with the menu open, the **next boot** goes white or resets in a loop (log has only `install`, then nothing) | The **previous flight’s 4-byte site words and trampoline survive in RAM**; the firmware executes that site *before* the payload is entered (I; named first by teammate FuchaZ on the same model) | Pull the battery for ≥2 min; do not power off from inside the menu | navv47 boot guard (7 sites, three-state, restore + read-back; 306 offline assertions), **not on hardware** |
-| **KI-08** | The "crash fuse" has never stopped a single boot loop | The counter sat at `0x03E9F100`, **inside the `program` segment**, rewritten to zero on every boot (A) | — | navv49 moves it to `0x00B2F000` (outside the loader window and `program`), `fail>=3` ⇒ zero writes; **270 offline assertions, not on hardware** |
+| **KI-08** | The "crash fuse" has never stopped a single boot loop | The counter sat at `0x03E9F100`, **inside the `program` segment**, rewritten to zero on every boot (A) | — | navv49 moves it to `0x00B2F000` (outside the loader window and `program`), `fail>=3` ⇒ zero writes; **270 offline assertions**. **navv50 hardware: `fuse=ok`, boot#2 `fuse_kept1`** ⇒ the record survives a reset (both the siting and the survival premise now hold) |
+| **KI-09** | On the film page, `SET` does nothing and Fn2 cannot get back to the live view (navv50 scene) | ① the **double trigger** (KI-03 ②) drags the page state off (`page=0`, `awayex=0`) ② `SET` had no "stay on the film page" semantics and Fn2 had no independent way back ③ on that flight the film-page `SET` **never fired at all** (`filmpend=0`) (A) | Use a navv51 card; on older cards press Fn2 and then hold 2 s | **Fixed (navv51, offline)**: `SET` stays on the film page, first/last row turn the page, Fn2 round-trip (`M12(3)/(3b)`) |
 
 **Card hygiene (not a code defect)**: format in the camera (Panasonic requires it for cards formatted on a
 PC); “safely eject” before pulling the card; a card that Windows reports as

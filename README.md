@@ -30,8 +30,9 @@
 | **`navv45` 第一次 `when=install` 成功**：`verdict=HOOKED t_install_ms=3775 … lutw=4 luton=1 lutf=2 apbl=2 awaylutsrc=2` | `out/hwlog-2026-12-13-navv45-install-ok.log` boot#1 行 |
 | **青橙真的上屏了**（用户目视），不是只写了 section | 同上日志 + 目视；上屏后约 **1 秒整机复位**，之后每 ~2 s boot loop（日志没有 `when=final`） |
 
-**现在该放哪张卡**：日常用仍是 **navv36 + 青橙卡**（真机验证过、能干净退出）。`navv45` 是"装上并上屏"的
-证明，但它会复位；`navv46`–`navv50` 是修法与防线，**都在等下一趟真机**。别把"离线全绿"当"能上机"。
+**现在该放哪张卡**：稳妥仍是 **navv36 + 青橙卡**（真机验证过、能干净退出）。**`navv50` 已在真机上站住**
+（守卫 + 熔断 + 菜单同趟成立、活 136 s、boot#2 `fuse_kept1`），但它那趟暴露的**三处键位缺陷**只有
+**`navv51`（终版）**修 —— 而 navv51 **本版未上机**。别把"离线全绿"当"能上机"：navv51 要等下一趟真机才算数。
 
 **今天查清的六个真根因**（每条的"现象 → 根因 → 证据 → 怎么避免"见 [`docs/ROOT-CAUSES.md`](docs/ROOT-CAUSES.md)）：
 
@@ -43,7 +44,7 @@
 6. **复位后 RAM 不一定被清** ⇒ 残留会活到下一次开机（这也是我们**旧的熔断从来没生效**的另一半：
    计数器 `0x03E9F100` 在 `program` 段内，每次开机被镜像重写）。
 
-**今天做出来的三个东西（全部离线，真机未跑 —— 别当成已验证）**：
+**今天做出来的三个东西**（写这一段时全部离线；当晚 **navv50 已上机**，**navv51 仍未上机** —— 别把"离线全绿"当"已验证"）：
 
 - **`navv47` 开机守卫**：`entry()` 第一件事，7 个站点**三态判定**（原厂 / 我们的残留 / 别人的），
   是我们的就写回原厂字并**回读**（`guard=1 stale=N`），是别人的就 `guard=2` **整趟拒绝、零字节写**。
@@ -72,10 +73,13 @@ then the camera reset about one second later and boot-looped every ~2 s. Six roo
 never-scheduled code run for the first time; `NOVAHOLD.CFG` silently truncated at 511 B, dropping `AWAY=1`;
 SD-card I/O inside the display swap callback; an unlocked file stream shared between the task context and
 `entry()`; **last flight's patched site words in RAM killing the next boot** (named first by teammate
-FuchaZ / gx9-nova-lab); and RAM surviving a reset. Three fixes are built but **offline only**:
-navv47 boot guard (7 sites, three-state, restore + read-back, refuse with zero writes), navv49/navv50 RAM
-fuse at `0x00B2F000` (`fail>=3`), and navv48's 864-wide three-column Luminol-style UI with per-frame
-geometry re-reads. **9³ really is the ceiling** (eight immediates = 729, 500 B clamp = `⌈9/2⌉³`, three bank
+FuchaZ / gx9-nova-lab); and RAM surviving a reset. Three fixes were built: navv47 boot guard (7 sites,
+three-state, restore + read-back, refuse with zero writes), navv49/navv50 RAM fuse at `0x00B2F000`
+(`fail>=3`), and navv48's 864-wide three-column Luminol-style UI with per-frame geometry re-reads.
+**navv50 then ran on hardware** (guard + fuse + menu in one flight, alive 136 s, `fuse_kept1` at boot#2),
+and **navv51 is the final build** (`285,376 B / 563e7dc9…`): navv50 + navv48 + three key fixes
+(single consumer, film-page keys, `SET` stays / Fn2 toggles) — **1,690 assertions, 1,688 green + 2 named
+red, and none of navv51 has been on hardware yet**. **9³ really is the ceiling** (eight immediates = 729, 500 B clamp = `⌈9/2⌉³`, three bank
 registers with no dimension field), so the gain comes from **least-squares fitting** the 729 nodes instead of
 point-sampling them: +1.35 dB on average over 48 looks (offline, 17³ RGB PSNR). Credit for the visual design
 goes to FuchaZ; the interaction is ours.
@@ -220,19 +224,22 @@ ui=Film rows=12 sel=8 ... lutsel=0 lutf=926 apbl=0 ... frames=85 held_ms=15455 c
 | 拍出的 JPEG 带 LUT | ✅ 真机（navv28，同一张反相表） |
 | **真 look（青橙）取景 + JPEG 双端** | ✅ 真机 2026-12-12 20:33（`lutf=18588 apbl=18574`；照片在工作区，见上一节） |
 | **`navv45`：第一次 `when=install` 成功，青橙真的上屏** | ✅ 真机 2026-12-13（`t_install_ms=3775 … lutw=4 luton=1 lutf=2 apbl=2 awaylutsrc=2`，用户目视上屏）；**≈1 s 后整机复位**，见 [`KI-06`](docs/KNOWN-ISSUES.md) |
-| 胶卷选择器：4×3 十二格，方向键选、`SET` 换 look、记住 `LUTSEL` | ⚠️ **界面真机**（navv40 `ui=Film rows=12`），但该版 **LUT 没开（`apbl=0`）** —— 功能回归；navv41 的修法已被 navv45 真机证实（`cfg=47 awaycfg=1 apbl=2`）。**864 全宽三列的新界面（navv48）离线，真机未跑** |
-| 开机守卫（防"上一趟的残留打死下一次开机"） | 🧪 离线（navv47：7 站点三态 + 回读 + 别人的字整趟拒绝零写，306 断言）；**真机未跑** |
-| 复位熔断（`fail>=3` 后零补丁、零任务） | 🧪 离线（navv49 / navv50：记录在 `0x00B2F000`，`NOVAFUSE.OK` 恢复）；**真机未跑**，且"复位是否保留 RAM"要在卡上测 |
+| 胶卷选择器：4×3 十二格，方向键选、`SET` 换 look、记住 `LUTSEL` | ⚠️ **界面真机**（navv40 `ui=Film rows=12`），但该版 **LUT 没开（`apbl=0`）** —— 功能回归；navv41 的修法已被 navv45 真机证实（`cfg=47 awaycfg=1 apbl=2`），navv50 又证实 `lutf=8153 apbl=8153`。**864 全宽三列的新界面（navv48/navv51）离线，真机未跑** |
+| **菜单：864 全宽三列界面 + 十二格胶卷选择器**（navv51 终版） | ⚠️ 菜单本身真机可用（navv34 点 Fn2 进、navv50 `awaystate=menu` 活 136 s）；**"864 三列 + 十二格"这个组合只有 🧪 离线**（`artifacts/navv51-ui.png` 是 unicorn 真实像素，`test_navv51_ui.py` 272 条），**navv51 未上机**。胶片页键位、`SET` 留页、Fn2 往返按 navv50 现场修进 navv51，见 [`docs/USAGE.md`](docs/USAGE.md) §4 |
+| **按键：一次按下 = 一次事件**（单消费者；重复事件计入 `awaydup=`） | 🧪 离线（navv51：`test_navv43_fix.py` 111/111 + `M12`）；真机现场是 navv50 的"按一下跳两格"（双触发） |
+| 开机守卫（防"上一趟的残留打死下一次开机"） | ✅ 真机 2026-12-13（navv50 `guard=0 stale=0` = 守卫跑过、没有残留要清）；清残留（`guard=1 stale=N`）与拒绝别人的字（`guard=2`，零字节写）是 🧪 离线断言（navv47 306 条） |
+| 复位熔断（`fail>=3` 后零补丁、零任务） | ✅ 真机 2026-12-13（navv50 `fuse=ok`；boot#2 **`fuse_kept1`** ⇒ 32 B 记录跨复位保留，熔断的生死前提成立）；`fail>=3` 熔断路径本身仍是 🧪 离线（navv49 270 条，`NOVAFUSE.OK` 恢复） |
 | 729 个节点"拟合"而不是"采样" | 🧪 离线（`--fit`：48 条 look 的 17³ 全域 PSNR 平均 **41.75 → 43.10 dB**，最大 +5.22；门禁 `psnr9_fit ≥ 24 dB`） |
 | **OSD 全关**（整会话 `OSDOFF=1`，取景里没有相机图标） | ⚠️ 已决定改回整会话（上游 NOVA 在接管屏幕期间整段关相机叠层；队友 FuchaZ 在 GX9 上用整会话 `OSDOFF=1`）；**我们自己的卡还没上机**；代价见「已知限制」 |
-| 按键事件队列（32 深环 + 只认 0→1 沿 + replay 8 扫描） | 🧪 上游 GX80 源码做法；我们的下一版（navv42，在建）离线，**真机未验** |
+| 按键事件队列（32 深环 + 只认 0→1 沿 + replay 8 扫描） | 🧪 上游 GX80 源码做法；环形队列本体**已在 navv50 真机跑起来**（`awayktlive=1`、`awayqpush=9 awayqpop=9 awayqdrop=0`）；navv51 的**单消费者去重**仍是 🧪 离线 |
 | 菜单持有上限 | 🧪 自加的 60 s 上限已删（navv41 `HOLDMAX` 默认 30 min；上游本来就没有 idle 计时器）；真机未验 |
 | `AWAY=1` 直通：钩子装着、界面不占屏、相机实时取景上屏 | ✅ 真机（`awaystate=pass`） |
 | `.cube → NOVALUT.BIN` 转换器（2..65 点、DOMAIN、`--gamut`） | ✅ 离线可复算：自检 35 条；逐字节复现恒等表与已上机的反相表（用 `--serial` 复刻旧 serial） |
 | 12 条胶片 look（`out/luts/`：`.cube` + `NOVALUT.BIN` + 预览） | 🧪 离线（工作区构建产物，不在 git 里） |
 | 一张卡最多 8 个 LUT 槽位，菜单里当场切换 | 🧪 离线（navv32/navv33；**真机未验**） |
 | 强度 `LUTSTR=0..4`（0/25/50/75/100%，4 = 卡表原样） | 🧪 离线（navv21；**在菜单里改强度真机未验**，卡上 `LUTSTR` 已随 navv28/navv34 上机） |
-| 直通下点一下 Fn2 进菜单 / 再点回取景 | ✅ 真机 2026-12-12（navv34；日志 `awaystate=menu awaytap=1 awayfn2=214`） |
+| 直通下点一下 Fn2 进菜单 | ✅ 真机（navv34 `awaystate=menu awaytap=1 awayfn2=214`；navv50 同趟活 136 s） |
+| Fn2 一次回取景、再按一次回菜单 | 🧪 离线（navv51 `M12(3b)`：`menu → pass(awayex=1) → menu`）；navv50 真机 `awayex=0` 正是它当时没成立 |
 | 按住 Fn2 约 2 秒 → `Restored: OK` 回原厂 | ✅ 真机（同一次飞行干净退出；navv22/navv33 另有 145 条离线断言托底） |
 | 回放不二次上色（按调用者 LR 分流） | 🧪 离线（navv20） |
 | 冷启动（装/换电池后）第一次开机 | ⚠️ **载荷可能不加载** —— 二次开机或热插卡即可。2026-12-13 读上游 GX80 源码：卡插入后先 **4000 ms 静默**、之后再碰文件系统（`CARD_SETTLE_MS`）；我们的 loader 没等这道闸门 ⇒ **很可能是没等够 4 秒**（推断，见 [`docs/KNOWN-ISSUES.md`](docs/KNOWN-ISSUES.md) KI-01）。卡文件系统 `Full Repair Needed` 是另一条独立风险（先机内格式化） |
@@ -256,13 +263,15 @@ ui=Film rows=12 sel=8 ... lutsel=0 lutf=926 apbl=0 ... frames=85 held_ms=15455 c
 | `navv47` | 283,748 B / `45bdac0b…` | `navv46` + **开机守卫**（7 站点三态 + 回读；别人的字整趟拒绝零写） | 🧪 离线（306 断言），**未上机** |
 | `navv48` | 280,968 B / `8d3b50e2…` | `navv46` + **864 全宽三列**视觉（交互仍是 navv46 的） | 🧪 离线，见 `out/navv48-ui.png`（unicorn 真实像素），**未上机** |
 | `navv49` | 285,536 B / `e5b5f193…` | `navv46` + **RAM 熔断**（`0x00B2F000`，`fail>=3` 熔断） | 🧪 离线（270 断言），**未上机** |
-| `navv50` | 286,720 B / `91663184…` | **`navv49` + `navv47` 合并 = 最终安全版**（`fuse_boot` 先于守卫） | 🧪 离线，**未上机** |
+| `navv50` | 286,720 B / `91663184…` | **`navv49` + `navv47` 合并 = 安全半**（`fuse_boot` 先于守卫）；navv51 的安全部分就是它 | ⚠️ **2026-12-13 真机**：守卫 + 熔断 + 菜单同趟成立（`guard=0 stale=0 fuse=ok`，活 136 s；boot#2 `fuse_kept1`）；同趟暴露三处键位缺陷 |
+| **`navv51`** | **285,376 B / `563e7dc9…`** | **终版** = `navv50`（守卫 + 熔断）+ `navv48`（864 全宽三列）+ **三处真机键位修复**（单消费者去重 / 胶片页键位 / `SET` 留页 + Fn2 往返）；`port/gx9/navv46..50` 的源文件一个字节没改 | 🧪 离线（**1,690 条断言：1,688 绿 + 2 条点名红**，`sh check51.sh`），**未上机** |
 | `navv33` | 271,920 B / `9d098472…` | `navv32` 的 8 槽位 + `navv31` 的 Fn2 + `navv28` 直通 | 🧪 离线，**未上机** |
 
-真机 LUT 结论来自五张卡：**navv28**（取景 + JPEG 双端）、**navv34**（Fn2 进菜单、2–3 秒上屏、干净退出）、
+真机 LUT 结论来自六张卡：**navv28**（取景 + JPEG 双端）、**navv34**（Fn2 进菜单、2–3 秒上屏、干净退出）、
 **navv36**（柯达 2383 / R↔B 互换 / 青橙三趟：真 look 两端成立）、**navv40**（胶卷选择器界面成立，
-但该版 LUT 回归、`apbl=0`）、**navv45**（2026-12-13：第一次 `when=install` + 青橙上屏，≈1 s 后复位）。
-`navv46`–`navv50` 一次都**没上机**。
+但该版 LUT 回归、`apbl=0`）、**navv45**（2026-12-13：第一次 `when=install` + 青橙上屏，≈1 s 后复位）、
+**navv50**（2026-12-13：守卫 + 熔断 + 菜单同趟成立、活 136 s，boot#2 `fuse_kept1`；三处键位缺陷也在这趟暴露）。
+`navv46 / navv47 / navv48 / navv49` 与**终版 `navv51`** 一次都**没上机**。
 
 ## 实时 LUT 怎么用
 
@@ -300,10 +309,12 @@ ui=Film rows=12 sel=8 ... lutsel=0 lutf=926 apbl=0 ... frames=85 held_ms=15455 c
 | `NOVALUT.BIN` | 2,948 B | 你要用的 LUT（32 B 头 + 729 节点 × 4 B） |
 | `NOVALANG.BIN` | 75,008 B | 中文语言包 |
 
-> **载荷怎么选** —— 三张卡都是 `AWAY=1` 直通，差别只在修了什么、有没有上过机：
+> **载荷怎么选** —— 这几张卡都是 `AWAY=1` 直通，差别只在修了什么、有没有上过机：
 >
 > | 载荷 | 大小 | 多了什么 | 上过机？ |
 > |---|---:|---|---|
+> | **navv51（终版）** | 285,376 B | navv50 的守卫 + 熔断，加 864 全宽三列与三处键位修复 | 🧪 离线（1,690 条断言），**未上机** |
+> | **navv50** | 286,720 B | 守卫 + 熔断 + 菜单（安全半；也是三处键位缺陷的现场） | ⚠️ 2026-12-13 真机，活 136 s |
 > | **navv34** | 270,824 B | 直通 LUT + **Fn2 5 ms 快采样**（点按就进菜单）+ 长按 2 s 退出 | ✅ 2026-12-12：取景反相、Fn2 进菜单、干净退出 |
 > | navv35 | 271,364 B | navv31 + **每趟开机换签名**（治“第一次开机不生效”）+ 右上角品红点 | 🧪 离线（门闸仿真 + unicorn），**未上机** |
 > | navv33 | 271,920 B | navv32 的 **8 个槽位** + navv31 的 Fn2 | 🧪 离线，**未上机** |
@@ -490,7 +501,9 @@ OSDOFF、真写相机设置的一部分）。它现在仍然可用，也仍然�
 
 ### 现在能做什么
 
-菜单线的最后一个载荷是 **`navv19`**（载荷线见上，最新上机的是 LUT 线 `navv34`）；按 **2026-12-11** 的真机证据分档：
+**这一节是菜单线的历史基线**：纯菜单载荷停在 **`navv19`**，按 **2026-12-11** 的真机证据分档；
+**现在用的菜单在 `navv51` 里**（864 三列 + 十二格，键位见 [`docs/USAGE.md`](docs/USAGE.md) §4；
+真机跑过的最新一版是 `navv50`）。
 **只有 10 项算"已验证"**（逐项判据、载荷和日志在「[硬件验证里程碑](#硬件验证里程碑)」）；
 离线断言全绿不等于真机通过。
 
@@ -1071,19 +1084,22 @@ offline (2048 B buffer, `cfgtrunc=1`, `HOLDMAX`), not yet on hardware. Usage: [`
 | The JPEG carries the LUT | ✅ hardware (navv28, same inverting table) |
 | **A real look (teal-orange) in the live view and the JPEG** | ✅ hardware, 2026-12-12 20:33 (`lutf=18588 apbl=18574`; photos in the workspace) |
 | **`navv45`: the first successful `when=install`, and the teal look really reached the panel** | ✅ hardware 2026-12-13 (`t_install_ms=3775 … lutw=4 luton=1 lutf=2 apbl=2 awaylutsrc=2`, user-visible); **the camera reset ≈1 s later** — see [`KI-06`](docs/KNOWN-ISSUES.md) |
-| Film picker: 4×3 twelve cells, arrows select, `SET` applies, `LUTSEL` remembered | ⚠️ **UI on hardware** (navv40 `ui=Film rows=12`), but that build’s **LUT was off (`apbl=0`)**; navv41’s fix is now confirmed on hardware by navv45 (`cfg=47 awaycfg=1 apbl=2`). The **864-wide three-column redesign (navv48) is offline only** |
-| Boot guard against "the previous flight’s leftovers kill the next boot" | 🧪 offline (navv47: 7 sites, three-state, read-back, refuse with zero writes; 306 assertions); **not on hardware** |
-| Reset fuse (`fail>=3` ⇒ no patches, no tasks) | 🧪 offline (navv49 / navv50: record at `0x00B2F000`, `NOVAFUSE.OK` recovers); **not on hardware**, and "does RAM survive a reset" must be measured on the card |
+| Film picker: 4×3 twelve cells, arrows select, `SET` applies, `LUTSEL` remembered | ⚠️ **UI on hardware** (navv40 `ui=Film rows=12`), but that build’s **LUT was off (`apbl=0`)**; navv41’s fix is now confirmed on hardware by navv45 (`cfg=47 awaycfg=1 apbl=2`) and navv50 (`lutf=8153 apbl=8153`). The **864-wide three-column redesign (navv48/navv51) is offline only** |
+| **Menu: 864-wide three-column layout + the twelve-cell film picker** (navv51, final) | ⚠️ the menu itself works on hardware (navv34 tap-to-open; navv50 `awaystate=menu` for 136 s); the **combination** is 🧪 offline (`artifacts/navv51-ui.png` = real unicorn pixels, `test_navv51_ui.py` 272 assertions) and **navv51 has not flown**. Film-page keys, `SET` staying and the Fn2 round-trip were fixed from the navv50 scene — see [`docs/USAGE.md`](docs/USAGE.md) §4 |
+| **Keys: one press = one event** (single consumer; duplicates counted in `awaydup=`) | 🧪 offline (navv51: `test_navv43_fix.py` 111/111 + `M12`); the hardware scene was navv50’s “one press jumps two cells” |
+| Boot guard against "the previous flight’s leftovers kill the next boot" | ✅ hardware 2026-12-13 (navv50 `guard=0 stale=0` = the guard ran and had nothing to restore); clearing leftovers (`guard=1 stale=N`) and refusing someone else’s bytes (`guard=2`, zero writes) are 🧪 offline (navv47, 306 assertions) |
+| Reset fuse (`fail>=3` ⇒ no patches, no tasks) | ✅ hardware 2026-12-13 (navv50 `fuse=ok`; boot#2 **`fuse_kept1`** ⇒ the 32 B record survived the reset, which is the fuse’s make-or-break premise); the `fail>=3` path itself is still 🧪 offline (navv49, 270 assertions, `NOVAFUSE.OK` recovers) |
 | Fitting the 729 nodes instead of point-sampling them | 🧪 offline (`--fit`: 48 looks, mean 17³ PSNR **41.75 → 43.10 dB**, max +5.22; entry gate `psnr9_fit ≥ 24 dB`) |
 | **System OSD fully off** (whole session `OSDOFF=1`, no camera icons in the live view) | ⚠️ decided: upstream NOVA keeps the overlay planes off while it owns the screen, and teammate FuchaZ uses whole-session `OSDOFF=1` on GX9; **our own card has not run it yet**; cost below |
-| Key event queue (32-deep ring + 0→1 edges only + replay 8 scans) | 🧪 upstream GX80 source solution; our next build (navv42, in progress) is offline, **not on hardware** |
+| Key event queue (32-deep ring + 0→1 edges only + replay 8 scans) | 🧪 upstream GX80 source solution; the ring itself **did run on navv50 hardware** (`awayktlive=1`, `awayqpush=9 awayqpop=9 awayqdrop=0`); navv51’s **single-consumer de-duplication** is still 🧪 offline |
 | Menu hold limit | 🧪 the self-added 60 s cap is gone (navv41 `HOLDMAX` default 30 min; upstream has no idle timer); not hardware-verified |
 | `AWAY=1` pass-through: hooks installed, UI off-screen, camera live view on the panel | ✅ hardware (`awaystate=pass`) |
 | `.cube → NOVALUT.BIN` converter (2..65 points, DOMAIN, `--gamut`) | ✅ offline, re-computable: 35 self-tests; byte-exact reproduction of the identity table and the hardware-tested inverter (with `--serial`, to reproduce the old serial) |
 | 12 film looks (`out/luts/`: `.cube` + `NOVALUT.BIN` + preview) | 🧪 offline (workspace build output, not in git) |
 | Up to 8 LUT slots on one card, switched live in the menu | 🧪 offline (navv32/navv33; **never on hardware**) |
 | Strength `LUTSTR=0..4` (0/25/50/75/100%, 4 = the card table untouched) | 🧪 offline (navv21; **changing it from the menu has never been on hardware**; the card-level `LUTSTR` did run with navv28/navv34) |
-| Tap Fn2 once in pass-through to open the menu / tap again to return to the live view | ✅ hardware, 2026-12-12 (navv34; log `awaystate=menu awaytap=1 awayfn2=214`) |
+| Tap Fn2 once in pass-through to open the menu | ✅ hardware (navv34 `awaystate=menu awaytap=1 awayfn2=214`; navv50 stayed up 136 s) |
+| Fn2 once back to the live view, tap again to return to the menu | 🧪 offline (navv51 `M12(3b)`: `menu → pass(awayex=1) → menu`); navv50’s hardware `awayex=0` is exactly why it did not hold |
 | Hold Fn2 for about 2 s → `Restored: OK`, back to stock | ✅ hardware (clean exit on the same flight; 145 offline assertions from navv22/navv33 back it up) |
 | No double colouring on playback (caller-LR split) | 🧪 offline (navv20) |
 | First boot after a cold start (battery fitted/changed) | ⚠️ **the payload may not load** — boot a second time or hot-plug the card; see “Known limitations” |
@@ -1107,14 +1123,17 @@ offline (2048 B buffer, `cfgtrunc=1`, `HOLDMAX`), not yet on hardware. Usage: [`
 | `navv47` | 283,748 B / `45bdac0b…` | navv46 + **boot guard** (7 sites, three-state, read-back; someone else’s bytes ⇒ refuse with zero writes) | 🧪 offline (306 assertions), **not on hardware** |
 | `navv48` | 280,968 B / `8d3b50e2…` | navv46 + the **864-wide three-column** look (interaction is still navv46’s) | 🧪 offline (`out/navv48-ui.png`, real unicorn pixels), **not on hardware** |
 | `navv49` | 285,536 B / `e5b5f193…` | navv46 + the **RAM boot fuse** (`0x00B2F000`, `fail>=3`) | 🧪 offline (270 assertions), **not on hardware** |
-| `navv50` | 286,720 B / `91663184…` | **`navv49` + `navv47` merged = final safety build** (`fuse_boot` first) | 🧪 offline, **not on hardware** |
+| `navv50` | 286,720 B / `91663184…` | **`navv49` + `navv47` merged = the safety half** (`fuse_boot` first); navv51’s safety part is exactly this | ⚠️ **hardware 2026-12-13**: guard + fuse + menu all working in one flight (`guard=0 stale=0 fuse=ok`, alive 136 s; boot#2 `fuse_kept1`); the same flight exposed the three key defects |
+| **`navv51`** | **285,376 B / `563e7dc9…`** | **Final**: `navv50` (guard + fuse) + `navv48` (864-wide three columns) + **three hardware-driven key fixes** (single consumer, grid keys, `SET` stays / Fn2 toggles); `navv46/47/48/49/50` are byte-identical | 🧪 offline (**1,690 assertions: 1,688 green + 2 named red**, `sh check51.sh`), **not on hardware** |
 | `navv33` | 271,920 B / `9d098472…` | `navv32`’s 8 slots + `navv31`’s Fn2 + `navv28` pass-through | 🧪 offline, **not on hardware** |
 
-The hardware LUT result comes from five cards: **navv28** (live view + JPEG), **navv34** (Fn2 opens the
+The hardware LUT result comes from six cards: **navv28** (live view + JPEG), **navv34** (Fn2 opens the
 menu, effect in 2–3 s, clean exit), **navv36** (Kodak 2383 / R↔B / teal-orange: a real look on both ends),
-**navv40** (film-picker UI works, but that build’s LUT regressed, `apbl=0`) and **navv45** (2026-12-13: the
-first successful `when=install` plus the teal look on the panel, reset ≈1 s later). **navv46–navv50 have never
-been on hardware.**
+**navv40** (film-picker UI works, but that build’s LUT regressed, `apbl=0`), **navv45** (2026-12-13: the
+first successful `when=install` plus the teal look on the panel, reset ≈1 s later) and **navv50**
+(2026-12-13: guard + fuse + menu in one flight, alive 136 s, boot#2 `fuse_kept1`; the three key defects
+also showed up there). **navv46 / navv47 / navv48 / navv49 and the final `navv51` have never been on
+hardware.**
 
 ## Using the real-time LUT
 
@@ -1369,9 +1388,10 @@ historical baseline**, split by the 2026-12-11 hardware evidence. The LUT line�
 
 ### What works
 
-The menu line’s last payload is **`navv19`** (the current combined payload is navv33, see above).
-The state is split by the **2026-12-11** hardware evidence: **only the 10 items count as "verified"**
-(criteria, payload and logs are in
+**This section is the menu line’s historical baseline**: the standalone menu payload stops at **`navv19`**,
+split by the **2026-12-11** hardware evidence. **The menu we actually ship now lives in `navv51`**
+(864 three-column + twelve cells; key map in [`docs/USAGE.md`](docs/USAGE.md) §4; the newest build that has
+flown is `navv50`). **Only the 10 items below count as "verified"** (criteria, payload and logs are in
 [Hardware verification milestone](#hardware-verification-milestone)); green offline gates are not
 a hardware pass.
 

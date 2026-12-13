@@ -22,7 +22,7 @@
 | 3 | **显示交换回调里做 SD 卡 I/O** ⇒ 画面冻结 / 相机卡死 | 2026-12-12 20:15 卡死安全事件（写卡灯常转、画面冻结、拔电池恢复） | A（代码）/ B（硬件因果） | navv43 修（回调只落 3 个 store，I/O 全进任务 + 200 ms 预算） |
 | 4 | 任务上下文与 `entry()` **共用无锁文件流** `g_stream` ⇒ 复位 | 青橙上屏 ≈1 s 后整机复位，之后每 ~2 s 重启 | A（日志）/ I（机制） | navv46 修（AWAY 飞行看门狗零文件 I/O，`cardprobe=0`） |
 | 5 | **上一趟飞行的补丁残留会打死下一次开机**（队友 FuchaZ 命名并先给补丁） | 菜单开着关机 → 下次开机白屏/复位循环、日志只有 install | I（机制）/ B（FuchaZ 对照） | navv47 加**开机守卫**（7 站点三态 + 回读）；navv50 与熔断合并 |
-| 6 | **复位后 RAM 不一定被清** ⇒ 残留与计数器都能活到下一次开机 | 同 5 与"熔断从来没生效" | A（软关机/真机）/ I（复位） | navv49 把熔断计数器搬到 `0x00B2F000`（镜像装载范围外），并把"复位是否保留"做成卡上实验 |
+| 6 | **复位后 RAM 不一定被清** ⇒ 残留与计数器都能活到下一次开机 | 同 5 与"熔断从来没生效" | A（软关机/真机）；复位那一半**已由 `fuse_kept1` 证实** | navv49 把熔断计数器搬到 `0x00B2F000`（镜像装载范围外），并把"复位是否保留"做成卡上实验；**2026-12-13 navv50 真机 boot#2 `fuse_kept1` ⇒ 保留成立** |
 
 > **两条最贵的教训合起来**：① 一段代码"从来没被执行过"≠"它是对的"（1、4）；
 > ② 一条路径"从来没输出"≠"它成功了"（2 的静默截断、4 的零日志）。
@@ -216,8 +216,9 @@
 **现象 / 事实**
 
 - GX9 的电源开关是**软开关**：正常关机**不清 RAM**，载荷会跨"关机"存活，直到**拔电池 ≥ 2 分钟**。
-- **复位（watchdog / 异常）之后是否保留，我们没有单独做过实验** —— 但 10:15 之后的 boot loop 与
-  "熔断能跨趟计数"都建立在"保留"上，所以 navv49 把它做成**卡上可测的实验**，而不是假设。
+- **复位（watchdog / 异常）之后是否保留**：2026-12-13 之前**没有做过实验**；现在有真机答案了 ——
+  navv50 那趟 boot#2 打出 **`fuse_kept1`**，说明那条 32 B 记录**跨过了一次关机/复位**（证据见下）。
+  原来"10:15 之后的 boot loop"与"熔断能跨趟计数"都建立在这个假设上，现在它被证实了。
 
 **为什么它是根因级的一条**
 
@@ -238,8 +239,14 @@
   也在 `program` 段装载跨度之外，且不在任何镜像段里。
 - 离线：`reports/fuse-2026-12-13.md`（navv49：判据是"走到 `install()` 却没回来证明自己"；
   **连续 3 次**后第 4 次开机**零固件写、零任务**；`NOVAFUSE.OK` 一次性恢复；1708 条断言 1705 绿 + 3 条继承红）。
-- **还缺的那一条（C）**：复位是否保留 —— navv49 用 `fuse_kept<N>` 与两根 canary
-  （A = `0x00B12000` 在窗口内、B = `0x00B2E000` 在窗口外）在卡上测量，**真机未跑**。
+- **A（真机，2026-12-13，这条实验要的读数）**：`out/hwlog-2026-12-13-navv50-film.log` 的 **boot#2**
+  安装行出现 **`fuse_kept1`** —— 放在 `0x00B2F000` 的那条 32 B 记录**跨过了那次关机/复位**；
+  同一份日志 boot#1 是 `guard=0 stale=0 fuse=ok`。⇒ **DRAM 跨复位保留成立**，`fail>=3` 熔断的
+  生死前提有答案了（上下文与两趟摘要：`reports/navv51-2026-12-13.md` §8、[`USAGE.md`](USAGE.md) §12.1d）。
+- **已关闭（C → A）**：原先"复位是否保留"只能靠 `fuse_kept<N>` 与两根 canary
+  （A = `0x00B12000` 在窗口内、B = `0x00B2E000` 在窗口外）在卡上测，**真机未跑**；`fuse_kept1`
+  就是这条实验要的读数，不必再等一次单独上机。仍属离线的是**熔断路径本身**（`fail>=3` 之后
+  零固件写、零任务）—— 真机还没触发过那一步。
 
 **怎么避免**
 
@@ -283,7 +290,7 @@ hardware record · **C** = unproven · *offline* = unicorn/assertions, never on 
 | 3 | **SD-card I/O inside the display swap callback** froze the panel (A: code + address-counted I/O hooks, 17 real exchanges, zero file calls after navv43; B for direct hardware causation) | navv43 (callback only stores three words; I/O moves to a task with a 200 ms budget) |
 | 4 | The task context and `entry()` **shared one unlocked file stream** (`static fs_file g_stream`, `plat_gx9.c:76`) → reset about 1 s after the teal look reached the panel (`wdruns=1` inside a log that `log_entry()` was still writing) | navv46 (`cardprobe=0`: the watchdog touches no file system in an AWAY flight) |
 | 5 | **The previous flight's patched site words survive in RAM and kill the next boot** — the firmware executes a site *before* the payload is entered and jumps into a stale trampoline. Named first by teammate FuchaZ / gx9-nova-lab (same camera, patch `0017`, `f741f9e0`) | navv47 boot guard: 7 sites, three-state classification, restore + read-back; someone else's bytes ⇒ refuse the whole flight with zero writes |
-| 6 | **RAM is not necessarily cleared by a reset** (soft power-off definitely does not clear it) → both the stale patch and a boot counter can survive. Our old fuse counter at `0x03E9F100` sat **inside** the `program` segment and was rewritten every boot, which is why it never worked | navv49: 32 B record at `0x00B2F000`, outside the loader's 1 MiB window (112 KiB above it) and outside `program`; `fail>=3` ⇒ zero writes, zero tasks; `NOVAFUSE.OK` recovers |
+| 6 | **RAM is not necessarily cleared by a reset** (soft power-off definitely does not clear it) → both the stale patch and a boot counter can survive. Our old fuse counter at `0x03E9F100` sat **inside** the `program` segment and was rewritten every boot, which is why it never worked | navv49: 32 B record at `0x00B2F000`, outside the loader's 1 MiB window (112 KiB above it) and outside `program`; `fail>=3` ⇒ zero writes, zero tasks; `NOVAFUSE.OK` recovers. **Hardware (2026-12-13): `fuse_kept1` appeared on navv50's boot#2, so the record survived a power-off/reset — DRAM retention is now a measured fact, not an assumption** |
 
 **Three lessons.** (1) "Never executed" is not "correct". (2) "Never printed anything" is not "it worked" —
 every silent path needs a number on the card that proves it ran. (3) All-offline-green is not hardware:

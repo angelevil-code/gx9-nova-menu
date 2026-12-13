@@ -133,7 +133,7 @@ kind8 → 0x074F0438（1 槽）
 | navv48 | 864 全宽三列界面（只抄视觉） | 离线，渲染图 `out/navv48-ui.png` |
 | navv49 | RAM 熔断（`0x00B2F000`） | 离线 |
 | **navv50** | **守卫 + 熔断合并** | ✅ **136 秒稳定、青橙、Fn2 出菜单** |
-| navv51 | 50 + 48 + 三处按键修复 | **编译中** |
+| **navv51** | **50 + 48 + 三处按键修复** | **已出（285,376 B `563e7dc9…`），已写进卡，待真机验证** |
 
 ---
 
@@ -207,9 +207,9 @@ OSDOFF=0 OSDMENU=1 OSDV8=1 OSDV9=0 AUTOBACK=1 KEYPOLL=5`（navv50 卡实测 710 
 ## 9. 下一步（新会话从这里接）
 
 ```
-① 等 navv51 编译完（`sh port/gx9/navv51/build_navv51.sh` 可重跑）
-② 核对：断言数、有无预期外红、BIN 哈希
-③ 写进卡（只换 GX9LDR.BIN，CFG 用 navv50 那张 710 B 的）
+① navv51 已出且已写进卡（285,376 B `563e7dc9…`；`sh port/gx9/navv51/build_navv51.sh` 可重跑，`check51.sh` 1,690 条）
+② 核对已完成：1,688 绿 + 2 条点名红（grid 旧绕回断言、io 的 R4）
+③ 卡已写：只换了 GX9LDR.BIN，CFG 沿用 navv50 的 710 B
 ④ 让用户上机验五条：
      ① 左右键一次只走一格（不再是两格）
      ② 胶片页 SET 后画面换、菜单不退出
@@ -222,8 +222,8 @@ OSDOFF=0 OSDMENU=1 OSDV8=1 OSDV9=0 AUTOBACK=1 KEYPOLL=5`（navv50 卡实测 710 
 **未解/待做（优先级从高到低）**
 ```
 · 插卡后第一次开机不加载（原因未定；可能是 loadmark/settle 时序）
-· 按键双触发（navv51 在修）
-· 网格页键位冲突（navv51 在修）
+· ~~按键双触发~~（navv51 已修，离线验证）
+· ~~网格页键位冲突~~（navv51 已修，离线验证）
 · 首启静默期 4 s 与 SETTLE 的关系
 · OSD 全关（OSDOFF=1）尚未真机验证
 · 33³ 只能走 CPU 给照片（大工程，暂不做）
@@ -255,6 +255,6 @@ port/gx9/navv50/           当前稳定版源码
 > `D:\deepseek-harness\default-workspace\nova-gx9\HANDOFF.md`（这份很详细，含所有地址与踩坑），
 > 再读 `CURRENT.md` 顶部和 `docs/ROOT-CAUSES.md`。
 > 卡上现在是 navv50（真机已验证稳定：2 秒青橙、Fn2 出菜单、136 秒不崩）。
-> navv51（安全 + 864 三列界面 + 三处按键修复）在编译中。
-> 请把 navv51 收尾写进卡，然后按 HANDOFF §9 的五条让用户验。
+> navv51（终版）已写进卡但**还没上机**。请按 HANDOFF §9 的五条让用户验，
+> 然后读日志里的 guard= / stale= / fuse= / fuse_kept= / geochg= / awaydup=。
 > 纪律：一次只改一个变量；绝不承诺 100%；每个结论都要能指到真机日志或可复跑脚本。

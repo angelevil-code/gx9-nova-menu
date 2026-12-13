@@ -1,8 +1,11 @@
 # 使用手册：把实时 LUT 用起来
 
-> **适用**：Panasonic Lumix DC-GX9（固件 1.5x），卡载荷 **`navv34`**（2026-12-12 真机跑过的稳定版）。
-> **胶卷选择器**（12 格，navv39 起）见 **§5A**；**整会话 OSD 全关**（取景里没有相机图标）见 **§4.5**。
-> 这两条一个"界面真机成立、功能回归待修"，一个"已决定、我们自己的卡未上机"，正文都写明了。
+> **适用**：Panasonic Lumix DC-GX9（固件 1.5x）。**键位与界面以终版 `navv51` 为准**
+> （`artifacts/GX9LDR_NAVV51.BIN`，285,376 B / sha256 `563e7dc9…`；**离线 1,690 条断言，真机未跑**，
+> 见 [`reports/navv51-2026-12-13.md`](../reports/navv51-2026-12-13.md)）。
+> 真机跑过的最近一版是 **`navv50`**（2026-12-13：开机守卫 + RAM 熔断 + 菜单，`out/hwlog-2026-12-13-navv50-film.log`）。
+> **胶卷选择器**（12 格）见 **§5A**；**整会话 OSD 全关**（取景里没有相机图标）见 **§4.5**。
+> 每一处"已验证"都写着它指到哪个**真机日志字段**；没有真机字段的一律标 **🧪 离线**。
 >
 > **先读**：根目录 [`README.md`](../README.md) 的「⚠️ 已知限制（务必先读）」和救回手册
 > [`reports/recovery.md`](../reports/recovery.md)。**只在你自己的机器上用，自担风险。**
@@ -108,24 +111,48 @@ GX9 开机早期，loader 在文件系统完全就绪前读卡；这一趟读不
 
 ---
 
-## 4. 进菜单
+## 4. 进菜单与键位（navv51 定稿）
 
-**直通模式下点一下 Fn2** —— **按下就生效，不用等松开**。✅ 真机 2026-12-12（navv34）。
+**直通模式下点一下 Fn2** —— **按下就生效，不用等松开**。✅ 真机 2026-12-12（navv34）与
+2026-12-13（navv50：`awaystate=menu`，菜单连开 136 秒、`held_ms=136042`）。
 
 **预期**：屏幕被我们的菜单占住，第一页是 `Interface`；相机自己的取景停止刷新（这就是“占屏”）。
+navv51 的版面是 **864 全宽三列**（L1 页轨 180 / L2 行轨 160 / 列表余宽，页眉 60 px、行高 52、7 行、
+页脚基线 458），真实像素见 `artifacts/navv51-ui.png`（unicorn 跑 BIN 读 front buffer，不是 mockup）。
 
-按键：
+**键位表（navv51 定稿 —— 以这张为准）**
 
-| 键 | 作用 |
-|---|---|
-| ↑ / ↓ | 选行 |
-| `SET`（MENU/SET） | 进改值态（黄框 + `>`）；再按一次确认 |
-| ← / → | 翻页（`Looks` 是第 7 页） |
-| Fn2 | 回取景（**不退出**，钩子和 LUT 都还在） |
-| 按住 Fn2 2 s | 退出（见 §8） |
+| 键 | 普通页 | 胶片页（十二格选择器，标题 `FILM`，右上 `7/9`） |
+|---|---|---|
+| ↑ / ↓ | 移动行 | 格内上下移动（**一格一行**） |
+| ← / → | 翻页 | 格内左右移动（一格一格走） |
+| — | — | **首行再按 ↑ = 上一页；末行再按 ↓ = 下一页**（不再在格网两头绕回） |
+| `SET`（MENU/SET） | 进入编辑 / 确认 | 应用该胶卷（**画面立即换**），**菜单留在胶片页** |
+| `BACK` | 取消编辑 / 退回 | 取消编辑 / 退回 |
+| `Fn2` 一次 | 回取景（**不退出**，钩子与 LUT 都还在） | 同左；**再按一次**重新进菜单 |
+| `Fn2` 长按 2 秒 | 释放并回原厂，屏上 `Restored: OK`（§8） | 同左 |
 
-**如果按不出来**：短按可能落在两次采样之间而整次丢失（§10 第 6 条）。**再点一次**即可；
-连续几次都不行，就长按 2 秒退出再重来，或者用硬退出。
+**这一版修掉的三个真机缺陷**（2026-12-13 navv50 上机现场，日志 `out/hwlog-2026-12-13-navv50-film.log`）：
+
+1. **双触发**：一次按下被算两次（左右一格跳两格）。根因是两个生产者喂同一个 0→1 沿
+   （5 ms 采样任务 + 交换钩子的每帧轮询）。navv51 改成**单消费者**：队列只补电平、不自己发事件，
+   重复事件被抑制并计数（`awaydup=`，非零才打印）。
+2. **胶片页键位冲突**：旧版左右也是翻页，网格页里用户期待"格内移动"。navv51 按上表分开。
+3. **`SET` 后不退出 / Fn2 回不去**：navv50 真机 `awayex=0`、`page=0`（Fn2 没把页面带回取景）。
+   navv51：`SET` 只置挂起位、选槽与 `LUTSEL` 落盘，**菜单留在胶片页**；`Fn2` 任意页一次回取景、
+   再点一次回菜单。
+
+**证据级别（必须看清）**：上面"Fn2 进菜单 / 长按 2 秒退出 / 菜单占屏"有真机日志；
+**胶片页的键位语义、`SET` 后留在胶片页、Fn2 往返，都是 navv51 的 🧪 离线断言**
+（`sh check51.sh`：1,690 条，1,688 绿 + 2 条点名红）。**navv51 本身还没上机**——
+navv50 那趟恰恰是这三处键位的故障现场。三个缺陷各自的机器判据写在
+[`reports/navv51-2026-12-13.md`](../reports/navv51-2026-12-13.md) §8。
+
+> 点名作废的一条断言：`test_navv43_grid.py` 的 `UP wraps row 1 -> row 3 (0 -> 8)` 就是本轮
+> **要求改掉**的行为（首行 ↑ 现在翻上一页），check51 把它逐条点名，不藏。
+
+**如果按不出来**：短按仍可能落在两次采样之间（§10 第 13 条 / KI-03）。**再点一次**即可；
+连续几次都不行，就长按 2 秒退出再重来，或者用硬退出（BACK + AF/AE 2 秒）。
 
 ### 4.5 画面为什么没有相机图标了（OSD 全关）
 
@@ -194,17 +221,20 @@ GX9 开机早期，loader 在文件系统完全就绪前读卡；这一趟读不
 `Looks` 页从三行文字变成 **4×3 = 12 个胶卷筒**：每格上半是这条 look 自己的颜色烘表（4 个探针色 +
 11 级灰楔），下边是名字。**看图选，不用先换卡。**
 
-### 5A.1 界面与按键
+### 5A.1 界面与按键（navv51 定稿）
 
 | 动作 | 键 | 结果 |
 |---|---|---|
-| 移动选中格 | ← / →（左右一格）、↑ / ↓（上下跳 4 格） | 琥珀框移到相邻格；到边界不循环 |
-| 应用这张 look | `SET` | 立刻把 `NOVALU<n>.BIN` 写进 LUT section（画面当场变），**留在菜单里**，可以接着选 |
-| 回取景 | `Fn2` | 回实时取景；刚选的 look 保持 |
+| 移动选中格 | ← / →（左右一格）、↑ / ↓（上下**一行**） | 琥珀框移到相邻格；到格网边界**不再绕回** |
+| 换页 | 首行按 ↑ = 上一页；末行按 ↓ = 下一页 | 翻到相邻页；普通页仍是 ← / → 翻页 |
+| 应用这张 look | `SET` | 立刻把 `NOVALU<n>.BIN` 写进 LUT section（画面当场变），**菜单留在胶片页**，可以接着选 |
+| 回取景 | `Fn2` 一次 | 回实时取景；刚选的 look 保持；**再按一次**回菜单 |
 | 退出 | 按住 Fn2 约 2 秒 | `Restored: OK`（§8） |
 
-> **这张表是 navv41 的离线契约**：真机上目前只验证了 navv40 的**界面**（12 格画出来、方向键能移），
-> `SET` 换表与 `LUTSEL` 记住**还没在真机上成立**（navv40 那趟 LUT 没开，见 §5A.4）。
+> **这张表是 navv51 的离线契约**（`test_navv43_grid.py` 315 条 + `test_navv51_merge.py` M12）。
+> 真机上验证过的是**两件不同的事**：navv40 的**界面**（`ui=Film rows=12 sel=8`，12 格画出来、方向键能移）；
+> 以及 navv50 的**故障现场**（`filmpend=0` = 胶片页 `SET` 根本没触发，`page=0` = 页面状态被双触发带偏）。
+> `SET` 换表、`LUTSEL` 记住、首末行翻页**都还没在真机上成立**。
 
 - 12 格 = `NOVALU0.BIN` … `NOVALU11.BIN`；**`NOVALUT.BIN` 是开机默认那张**（发布卡里通常与某一格同字节）。
 - 名字读卡根 `NOVALU.TXT`（一行一个）；没有就用载荷里烘死的名字。
@@ -230,9 +260,14 @@ GX9 开机早期，loader 在文件系统完全就绪前读卡；这一趟读不
 - **界面在真机上成立**：2026-12-12 22:35 navv40，日志 `ui=Film rows=12 sel=8`（12 格真的画出来了）。
 - **但 navv40 的 LUT 是关的**：同一行 `apbl=0`（`lutf=926`），画面不会变。根因已定位：卡上
   `NOVAHOLD.CFG` **616 B** 超过旧读缓冲 **511 B**，`AWAY=1` 被截断丢弃。navv41 已离线修好
-  （缓冲 2048 B / 超限打 `cfgtrunc=1` / arm 门 `AWAY|LUTARM` / 三档表回落），**真机未跑**。
-- **一句话：界面做出来了，功能回归待修。** navv41 真机通过之前，日常换 look 请仍用 §5.1
-  （换卡上的 `NOVALUT.BIN`）。
+  （缓冲 2048 B / 超限打 `cfgtrunc=1` / arm 门 `AWAY|LUTARM` / 三档表回落）。
+- **这条回归已经有真机答案**：navv45 真机 `cfg=47 awaycfg=1 lutarm=1 luton=1 apbl=2`，
+  navv50 真机 `luton=1 lutf=8153 apbl=8153` —— "CFG 被截断 ⇒ LUT 整趟不开"不再成立。
+- **还缺的是选择器自己的那一步**：navv50 真机 `filmpend=0 filmapply=0`，说明胶片页的 `SET` **一次都没触发**
+  （同趟 `page=0 awayex=0`，页面状态被双触发带偏）。navv51 的 `SET`/首末行翻页/Fn2 往返只有 🧪 离线断言
+  （`test_navv43_grid.py` 315 条 + `M12`），**navv51 未上机**。
+- **日常换 look 的稳妥做法仍是 §5.1**（直接换卡上的 `NOVALUT.BIN`）：它每一步都有真机日志，
+  而选择器要等 navv51 上机。
 
 ---
 
@@ -320,6 +355,26 @@ away=1 awaystate=menu awaytap=1 awayseen=1 awayfn2=214 awaykp=5 awaykptask=1
 | `apfix` | `0` | `>0` = 走了 fixed-image 路径（那条路径每帧把 section 清零） |
 | `rel` / `restore` / `rbad` / `rsite` | `0` / `ok` / `0` / 站点数 | 释放结果：`rel=0` = 原字节已恢复并回读一致；`restore=ok rbad=0` 跟着 `exit=` 一起打印（`AWAY=0` 的 `EXIT_FN2` 除外） |
 | `exit` | `menu` / `hard` / `card` | 哪条路退出的：**直通卡按住 Fn2 = `hard`**；`Exit NOVA` 行 = `menu`；拔卡 = `card`（`AWAY=0` 菜单模式按 Fn2 的 `EXIT_FN2` 不打这个字段） |
+| `guard` / `stale` | `0/0` · `1/N` · `2/…` | navv47 开机守卫的三态：`0` = 7 个站点全是原厂字（干净）；`1` = 清掉上一趟**我们自己的**残留 `stale=N` 个并回读一致；`2` = 站点上是**别人的**字 ⇒ 整趟拒绝、零字节写，此时附 `gwhy=0x… gsite=0x… gsitew=0x…`。**`AWAY=1` 的每一趟都打印**，所以 `guard=0 stale=0` 本身就是"守卫跑过、没找到残留"的卡上事实 |
+| `fuse_kept<N>` | 出现即"跨开机记录还在" | navv49+ 的 RAM 熔断：**读到一条有效记录**，`N` = 这一趟之前它已经记录过几次开机。**第二次开机能看见 `fuse_kept1` ⇔ 这条记录跨过了那次关机/复位**（§12.1d 就是这种；也是"复位不清 DRAM"的实验读数） |
+| `fuse_fail<N>` / `fuse_try<N>` | 出现即"在循环里" | `fuse_fail<N>` = 这一趟继承的**连续未证明**次数（0 不打印）；`fuse_try<N>` = 这一趟自己写下的计数，**只在 >1 时打印**（说明本趟已经在一轮 loop 里面） |
+| `fuse` | `ok` / `recovered` | `ok` = 这一趟**自证成功**（活满 30 s / 120 次交换，或完整释放）；`recovered` = 操作者在这一趟清掉了熔断记录（`NOVAFUSE.OK` 或开机按住 Fn2+SET）。两个都没有 = 熔断这一趟什么都没做（首次开机的正常形态） |
+| `geochg` | 不出现 / `1`、`2`… | 交换之间几何（`w/h/stride/front`）变了几次；**只在 >0 时打印**。出现即说明相机中途切过分辨率，我们往**新 front** 重绘了一帧（竞品 novax9 正栽在这上面） |
+| `awaydup` | 不出现 / `N` | navv51 的新字段：被抑制的**重复按键事件**数（同一个 0→1 沿被两个生产者各喂了一次）。**只在非零时打印**；若真机上常驻非零 ⇒ 去重还在救场，把这个日志报上来 |
+
+navv50 真机（2026-12-13，`out/hwlog-2026-12-13-navv50-film.log` boot#1）里这些字段长这样：
+
+```
+boot#1 t_entry=656 ... seal=0 guard=0 stale=0 refuse=- fuse=ok when=final verdict=HOOKED ... cfg=47 cfgfile=1 awaycfg=1 holdmax=1800000 lutarm=1
+frames=2279 suppressed=400 passed=1879 ... held_ms=136042
+away=1 awaystate=menu awaysw=1 apass=1878 asupp=400 ... awayktcb=4 awayktlive=1 awayktask=21600 awaykpri=120 ... awayqpush=9 awayqpop=9 awayqdrop=0
+filmpend=0 filmapply=0 filmread_ms=0 filmto=0 filmcfg=0 lutrt=0
+```
+
+判读：`guard=0 stale=0` = 守卫跑过、没有残留要清；`fuse=ok` = 这一趟自证成功（活 136 s）；
+`awaystate=menu` + `asupp=400` = 菜单真的占屏；`awayktlive=1` = 5 ms 采样任务**这次真的跑起来了**
+（navv45 那趟是 `0`）；`awayqdrop=0` = 环形队列没丢事件；
+`filmpend=0 filmapply=0` = 胶片页 `SET` **一次都没触发**（navv51 ③ 的现场，修法见 §4）。
 
 > ⚠️ `lutflags=0x07` / `lutmode=7` 在 navv34 及更早是**编译期常量**，不能当证据；navv35 起才打印真值。
 
@@ -341,11 +396,11 @@ away=1 awaystate=menu awaytap=1 awayseen=1 awayfn2=214 awaykp=5 awaykptask=1
 | 10 | 卡上日志只有一行 / 看不出哪一趟 | 截断写：`final` 覆盖了 `install` | 看 `when=` | 下次先电源开关关机再取卡；或只看最后一次 |
 | 11 | 换卡后提示/什么都按不动 | 上次会话没退出，补丁留在 RAM，身份闸门拒绝新卡 | 日志 `REFUSE why=0x35` | 先 Fn2，再拔电池 ≥2 分钟 |
 | 12 | 菜单里直接关机了 | 软开关不清 RAM | — | 下次开机照常可用；养成“先 Fn2 再关机”的习惯 |
-| 13 | **连按几次才翻页 / 单击丢** | 我们的按键事件是**一个 latch，不是队列**（KI-03）；navv40 那趟 84 次交换 / 15.455 s（≈184 ms/次），两次点按挤在一起就只剩一个事件 | `awaytap` 涨了但菜单没动，多半是这类 | 按慢一点、按住再松；方向键长按可连发；navv42（在建）的 32 深环**真机未验** |
+| 13 | **连按几次才翻页 / 单击丢 / 按一下跳两格** | ① 旧卡按键事件是**一个 latch，不是队列**（KI-03）；navv40 那趟 84 次交换 / 15.455 s（≈184 ms/次）② **双触发**：采样任务与交换钩子喂同一个 0→1 沿 | `awaytap` 涨了但菜单没动 ⇒ ①；**按一次跳两格** ⇒ ②；`awaydup=` 非零就是 ② 还在发生 | 按慢一点、按住再松；② 已由 **navv51 修成单消费者**（离线）；环形队列本体**已在 navv50 真机跑起来**（`awayktlive=1 awayqpush=9 awayqpop=9 awayqdrop=0`） |
 | 14 | **取景/菜单里没有相机的电池、快门、对焦框** | 正常：整会话 `OSDOFF=1` 把相机 OSD 关了（§4.5） | 把 `OSDOFF=0` 改回来就出现 | 不用修；只想菜单里关 → 见 §4.5 的回退表 |
 | 15 | 菜单挂一会儿自己退回取景 | 旧卡的 `HOLD=` / `FRAMES=` 预算（自加的 60 s 上限是历史）；navv41 起 `HOLDMAX` 默认 30 min | 日志 `held_ms` / `exit=` | 改大 `HOLD`（navv41 受 `HOLDMAX` 约束）或升级 |
 | 16 | **卡插电脑提示“需要修复” / 相机插卡卡死（写卡符号常转、画面冻结）** | exFAT 文件系统损坏（Windows 报 `OperationalStatus: Full Repair Needed`） | Windows 侧检查；相机端卡死只能拔电池 | **机内格式化**（先备份照片）；**拔卡前一定“安全弹出”**；卡死时 关机 → 拔电池 → 拔卡 |
-| 17 | **选胶卷按 `SET` 了但画面不变** | 用的是 navv40 卡：该版 LUT 回归（`apbl=0`，KI-02） | 日志 `apbl=`；`cfg=30` 说明 CFG 被截断 | 换 navv36 卡；或等 navv41；或把 CFG 减到 <511 B |
+| 17 | **选胶卷按 `SET` 了但画面不变** | ① navv40 卡：该版 LUT 回归（`apbl=0`，KI-02）② navv50 卡：胶片页 `SET` 根本没触发（`filmpend=0 filmapply=0`，KI-09） | 日志 `apbl=` / `filmpend=`；`cfg=30` 说明 CFG 被截断 | ① 换 navv46+ 的卡（CFG 修复已被 navv45/navv50 真机证实）② 等 navv51 上机（`SET` 留在胶片页 + 首末行翻页已按 KI-09 修，🧪 离线） |
 
 ---
 
@@ -428,6 +483,37 @@ probe=0
 `cfg=30` = 只解析到 30 个键（616 B 的 CFG 被截在 511 B，`AWAY=1` 丢失）；`held_ms=15455` = 15.5 秒后
 被 `HOLD` 预算释放。这四项合起来就是 KI-02。
 
+### 12.1d 2026-12-13 navv50 真机日志（守卫 + 熔断 + 菜单；`when=final` 节选）
+
+工作区 `out/hwlog-2026-12-13-navv50-film.log`，两趟（boot#1 / boot#2）。**这不是全文**——
+10 行 × 每行 200+ token 太长，这里只抄与新字段有关的部分；字段顺序与卡上一致：
+
+```
+boot#1 t_entry=656 NOVA-GX9 NOVANAV-EDIT v1 gxld=0x00045FD8 seal=0 guard=0 stale=0 refuse=- fuse=ok when=final verdict=HOOKED why=0x00000000 cfg=47 cfgfile=1 awaycfg=1 holdmax=1800000 lutarm=1 site=0x0480A442 slot=0x03E9F098 stub=48 cleaned=0 rel=0 sitew=0xB5704A40
+frames=2279 suppressed=400 passed=1879 skip=0 eglw=400 rerenders=0 intact=50/50 repairs=0 rep_bands=0 composed=1 panelw=864 waited=0 held_ms=136042 band0=0x183B5E01
+lutprobe=0 luthook=1 lutst=1 luton=1 lutsel=1 lutcard=1 lutw=4 lutf=8153 lutr=8153 apbl=8153 apfix=0 … t_install_ms=3750 lutstr=4 lutstrp=100 lutstrsrc=1 lutstrset=2 lutcfgw=0 lutlive=1
+away=1 awaystate=menu awaysw=1 apass=1878 asupp=400 awayent=1 awayex=0 awaybad=0 awaylut=1 … holdms=1800000 holdmax=1800000 … awaytap=1 awayseen=1 awayfn2=175 … awaykp=5 awaykptask=235 awaykpset=1 awayktcb=4 awayktlive=1 awayktask=21600 awaykpri=120 … awayqpush=9 awayqpop=9 awayqdrop=0 …
+filmpend=0 filmapply=0 filmread_ms=0 filmto=0 filmcfg=0 lutrt=0
+```
+
+**判读**：
+
+- `guard=0 stale=0` = 开机守卫跑过、7 个站点全是原厂字（**没有残留要清**）；`fuse=ok` = 熔断这一趟自证成功。
+- `frames=2279 held_ms=136042` = 菜单连开 **136 秒**、这一趟**没有复位**（navv45 那趟 ≈1 s 就复位，KI-06）。
+- `luton=1 lutf=8153 apbl=8153` = LUT 整趟在写（`t_install_ms=3750`）；`awaystate=menu` + `asupp=400` = 菜单真的占屏。
+- `awayktlive=1 awayktask=21600 awaykpri=120` = **5 ms 采样任务这一次真的跑起来了**（navv45 是 `0`）；
+  `awayqpush=9 awayqpop=9 awayqdrop=0` = 环形队列没有丢事件。
+- `awayex=0` + `page=0` + `filmpend=0` = 这一趟的三个缺陷现场（Fn2 没回到取景、页面状态被带偏、
+  胶片页 `SET` 没触发），navv51 的 ①②③ 就是照这三条修的（[`reports/navv51-2026-12-13.md`](../reports/navv51-2026-12-13.md) §8）。
+
+**boot#2 的那一条（DRAM 实验）**：第二趟安装行出现 **`fuse_kept1`** ⇒ navv49/navv50 那条 32 B 记录
+**跨过了这次关机/复位** ⇒ **DRAM 保留成立**（这是 RAM 熔断方案的生死前提）。
+第二趟其余读数：`guard=0 stale=0 frames=272 held_ms=28215`、`awayent=3 awayex=2 awaytap=5`、`keys=25`。
+
+> **证据边界（照实说）**：记录这次读数的是 2026-12-13 工作区那份日志；**当前留在工作区里的副本只保留了
+> boot#1 的 10 行**（boot#2 的摘要在 [`reports/navv51-2026-12-13.md`](../reports/navv51-2026-12-13.md) §8
+> 与台账里；boot#1 的全文就是上面这段）。要复现，下一次上机时把两趟日志分别另存。
+
 ### 12.2 已归档的真机日志
 
 | 日志 | 日期 | 证明了什么 | 在哪 |
@@ -437,6 +523,7 @@ probe=0
 | `hwlog-2026-12-12-navv34-away-menu.log` | 12-12 | Fn2 进菜单 + 直通 LUT（全文见 §12.1） | 工作区 `out/`（**不在 git 里**，所以全文抄在上面） |
 | `hwlog-2026-12-12-navv36-teal-jpeg.log` | 12-12 | **青橙真 look** 取景 + JPEG（`apbl=18574`；全文见 §12.1b） | 工作区 `out/`（**不在 git 里**，全文见 §12.1b） |
 | `hwlog-2026-12-12-navv40-film.log` | 12-12 | 胶卷选择器界面成立 + LUT 回归（`ui=Film rows=12` / `apbl=0`；全文见 §12.1c） | 工作区 `out/`（**不在 git 里**，全文见 §12.1c） |
+| `hwlog-2026-12-13-navv50-film.log` | 12-13 | 守卫 + 熔断 + 菜单同趟成立（`guard=0 stale=0 fuse=ok`，活 136 s）；三处键位故障现场；boot#2 `fuse_kept1`（节选见 §12.1d） | 工作区 `out/`（**不在 git 里**，节选见 §12.1d） |
 
 ### 12.3 每条结论的出处
 
@@ -456,6 +543,10 @@ probe=0
 | **胶卷选择器 12 格界面在真机上画出来了** | ✅ 真机 2026-12-12 22:35 | `out/hwlog-2026-12-12-navv40-film.log`：`ui=Film rows=12 sel=8` |
 | **navv40 的 LUT 回归（`apbl=0`）** | ✅ 真机现象 + 🧪 根因（离线复现） | 同上日志 `apbl=0`；`reports/navv41-2026-12-12.md` §1.2（CFG 616 B 截在 511 B，`AWAY=1` 丢失） |
 | **整会话 OSD 关闭等价物（队友 GX9 真机）** | ✅ 真机（队友） | FuchaZ `OSDOFF=1` 日志 `osd0=0x10001C40` → 释放 `0x10001C41`；`reports/fuchaz-osd-2026-12-13.md` |
+| **navv50：守卫 + 熔断 + 菜单同趟成立** | ✅ 真机 2026-12-13 | `out/hwlog-2026-12-13-navv50-film.log` boot#1：`guard=0 stale=0 fuse=ok frames=2279 held_ms=136042 awaystate=menu awayktlive=1`（§12.1d） |
+| **DRAM 跨复位保留（RAM 熔断的生死前提）** | ✅ 真机 2026-12-13 | 同一份日志 boot#2：**`fuse_kept1`** ⇒ 32 B 记录跨过了那次关机/复位（摘要见 [`reports/navv51-2026-12-13.md`](../reports/navv51-2026-12-13.md) §8） |
+| **navv51 的键位**（胶片页 ↑/↓ 一格一行、首末行翻页、`SET` 留在胶片页、Fn2 往返） | 🧪 离线 | `sh check51.sh`：**1,690 条 / 1,688 绿 / 2 条点名红**；`test_navv43_grid.py` 315 + `test_navv51_merge.py` M12 |
+| **navv51 的 864 全宽三列版面** | 🧪 离线（真实像素） | `artifacts/navv51-ui.png`（unicorn 读 front buffer）+ `test_navv51_ui.py` 272 条 |
 | GX9 OSD 平面字段 `+0x1CC` / `+0x20C` | ✅（A，真机 dump 11 份 + 固件字节） | `reports/navv38-2026-12-12.md` §1.1、[`reports/osd-deep-2026-12-08.md`](../reports/osd-deep-2026-12-08.md) |
 | 上游"插卡后 4000 ms 静默" | 🧪 GX80 源码（B） | `repo/developer/src/fw.c:102` `CARD_SETTLE_MS 4000u`；GX9 侧只是推断 |
 | 上游"菜单没有 idle 计时器" | 🧪 GX80 源码（B） | `repo/developer/src/menu.c:785-817`；`fw.c:201` 心跳 150 次扫描 ≈1.5 s |
@@ -468,9 +559,18 @@ probe=0
 ### 12.4 还没证的（别当成能用）
 
 - 12 条 film look 在真机上的**颜色准确性**（青橙只有"看得到"，没有色度判据）；RAW 不带 LUT（预期，未证）；
-- **12 格选择器的换表功能**：界面真机成立，但 navv40 那趟 LUT 没开（`apbl=0`）；navv41 的修复只有离线；
+- **12 格选择器的换表功能**：界面（navv40 `ui=Film rows=12`）与"CFG 修好后的 LUT 链路"
+  （navv45 `luton=1 apbl=2` / navv50 `lutf=8153 apbl=8153`）分别真机成立，但**胶片页 `SET` → 换表 →
+  `LUTSEL` 记住**这一整条还没在真机上跑通（navv50 `filmpend=0 filmapply=0`）；
+- **navv51 本身没上机**：三处按键修复与 864 三列版面全部只有 🧪 离线断言（1,690 条）；上机要看哪些字段，
+  写在 [`reports/navv51-2026-12-13.md`](../reports/navv51-2026-12-13.md) §9；
+- **864 页面在真机上怎么显示**：面板 864、帧 1280，`864..1279` 填页面底色；真机是"只显示 864"还是
+  "整帧缩放"**未证**（若是缩放，右侧会是纯黑，视觉可接受，但没有真机图）；
+- **`awaydup=` 的真机含义**：常驻非零 ⇒ 两个生产者仍在赛跑（navv51 的去重还在救场），这正是要比对的证据；
 - **整会话 OSD 全关**：我们自己的卡还没上机（只有队友 FuchaZ 的 GX9 记录与上游设计）；
-- **按键队列**（32 深环 + 0→1 + replay 8）：上游源码 + 我们 navv42（在建）的离线实现，真机未验；
+- **按键队列**（32 深环 + 0→1 + replay 8）：队列本体在 **navv50 真机上真的跑起来了**
+  （`awayktlive=1 awayktask=21600`、`awayqpush=9 awayqpop=9 awayqdrop=0`）；navv51 的**单消费者去重**
+  （`awaydup=`）仍是离线断言；
 - 菜单里改强度、8 槽位切换、回放分流：**只有离线证据**；
 - `navv35` 的“第一次开机就生效”（每趟换签名）：**只有离线证据**；
 - 冷启动失败的**具体归因**（没等够 4 s / 载荷没跑 / 走了 fixed-image / 门闸判已加载）——现象确认，
@@ -482,10 +582,14 @@ probe=0
 
 # English · User manual: getting the real-time LUT working
 
-> **Applies to**: Panasonic Lumix DC-GX9 (firmware 1.5x) with the card payload **`navv34`** (the stable
-> version that ran on hardware on 2026-12-12). **Film picker** (12 cells, since navv39) is §5A;
-> **whole-session OSD off** (no camera icons in the live view) is §4.5. Both sections state their status:
-> one is “UI on hardware, function regressed”, the other is “decided, our own card not run yet”.
+> **Applies to**: Panasonic Lumix DC-GX9 (firmware 1.5x). **The key map and the layout follow the final
+> build `navv51`** (`artifacts/GX9LDR_NAVV51.BIN`, 285,376 B / sha256 `563e7dc9…`;
+> **1,690 offline assertions, not yet on hardware** — see
+> [`reports/navv51-2026-12-13.md`](../reports/navv51-2026-12-13.md)). The most recent build that ran on
+> hardware is **`navv50`** (2026-12-13: boot guard + RAM fuse + menu,
+> `out/hwlog-2026-12-13-navv50-film.log`). **Film picker** (12 cells) is §5A; **whole-session OSD off**
+> (no camera icons in the live view) is §4.5. Every “verified” claim names the **hardware log field** it
+> points at; anything without one is marked **🧪 offline**.
 > **Read first**: “⚠️ Known limitations (read this first)” in [`README.md`](../README.md) and the recovery
 > manual [`reports/recovery.md`](../reports/recovery.md). **Use it only on hardware you own, at your own
 > risk.**
@@ -597,24 +701,56 @@ display initialisation — sometimes before the payload has reinstalled. A norma
 
 ---
 
-## 4. Opening the menu
+## 4. Opening the menu, and the key map (navv51, final)
 
 **In pass-through, tap Fn2 once** — **it acts on the press, no need to wait for the release**.
-✅ hardware, 2026-12-12 (navv34).
+✅ hardware, 2026-12-12 (navv34) and 2026-12-13 (navv50: `awaystate=menu`, the menu stayed up for 136 s,
+`held_ms=136042`).
 
 **Expected**: our menu takes the screen and starts on `Interface`; the camera’s own live view stops
-refreshing (that is what “taking the screen” means).
+refreshing (that is what “taking the screen” means). navv51 lays the menu out as **864-wide three
+columns** (page rail 180 / row rail 160 / the rest for the list; 60 px header, 52 px rows, 7 rows,
+footer baseline 458). Real pixels: `artifacts/navv51-ui.png` (unicorn reads the front buffer — not a
+mockup).
 
-| Key | Action |
-|---|---|
-| ↑ / ↓ | select a row |
-| `SET` (MENU/SET) | enter edit mode (yellow frame + `>`); press again to confirm |
-| ← / → | page ( `Looks` is page 7 ) |
-| Fn2 | back to the live view (**does not exit**; hooks and LUT stay) |
-| hold Fn2 2 s | exit (§8) |
+**Key map (navv51, final — this table is authoritative)**
 
-**If it will not open**: a short tap can fall between two samples and be lost entirely (§10 item 6).
-**Tap again**; if several tries fail, hold 2 s to exit and start over, or use the hard exit.
+| Key | Ordinary pages | Film page (12-cell picker, title `FILM`, header `7/9`) |
+|---|---|---|
+| ↑ / ↓ | move the row | move inside the grid, **one row at a time** |
+| ← / → | page | move inside the grid, one cell at a time |
+| — | — | **↑ on the first row = previous page; ↓ on the last row = next page** (no more wrapping around the grid) |
+| `SET` (MENU/SET) | edit / confirm | apply that film (**the picture changes at once**); **the menu stays on the film page** |
+| `BACK` | cancel edit / go back | cancel edit / go back |
+| `Fn2` once | back to the live view (**no exit**; hooks and LUT stay) | same; **tap again** to return to the menu |
+| hold `Fn2` 2 s | release and go back to stock; `Restored: OK` on screen (§8) | same |
+
+**The three hardware defects this version fixes** (seen on navv50 on 2026-12-13,
+`out/hwlog-2026-12-13-navv50-film.log`):
+
+1. **Double trigger**: one press counted twice (one ←/→ press jumped two cells). Two producers fed the same
+   0→1 edge (the 5 ms sampler and the per-frame poll in the swap hook). navv51 makes it a **single
+   consumer**: the queue only fills in the level, it no longer emits events; suppressed duplicates are
+   counted in `awaydup=` (printed only when non-zero).
+2. **Film-page key conflict**: ←/→ used to page everywhere, but inside a grid users expect in-grid moves.
+   navv51 separates them as in the table.
+3. **`SET` never left the page / Fn2 could not get back**: navv50 logged `awayex=0`, `page=0`.
+   In navv51 `SET` only sets the pending bit and persists the slot + `LUTSEL`; **the menu stays on the
+   film page**; `Fn2` returns to the live view from any page and a second tap returns to the menu.
+
+**Evidence level (read this)**: “Fn2 opens the menu / hold 2 s exits / the menu owns the screen” have
+hardware logs. **The film-page key semantics, `SET` staying on the page and the Fn2 round-trip are navv51
+offline assertions** (`sh check51.sh`: 1,690 assertions, 1,688 green + 2 named red). **navv51 itself has
+not been on hardware** — navv50 is exactly where those three defects were seen. Machine criteria for each
+fix: [`reports/navv51-2026-12-13.md`](../reports/navv51-2026-12-13.md) §8.
+
+> One assertion is retired by name: `test_navv43_grid.py`’s `UP wraps row 1 -> row 3 (0 -> 8)` is the
+> behaviour this round was asked to change (↑ on the first row now turns the page). check51 names it
+> instead of hiding it.
+
+**If it will not open**: a short tap can still fall between two samples (§10 item 6 / KI-03).
+**Tap again**; if several tries fail, hold 2 s to exit and start over, or use the hard exit
+(BACK + AF/AE for 2 s).
 
 ### 4.5 Why are the camera icons gone? (system OSD fully off)
 
@@ -690,14 +826,17 @@ chart (4 probe colours + an 11-step grey wedge), the name is below. **Pick by ey
 
 | Action | Key | Result |
 |---|---|---|
-| move the selection | ← / → (one cell), ↑ / ↓ (four cells) | amber frame moves; no wrap at the edges |
-| apply this look | `SET` | writes `NOVALU<n>.BIN` into the LUT section at once (picture changes), **stays in the menu** |
-| back to the live view | `Fn2` | returns; the selected look stays |
+| move the selection | ← / → (one cell), ↑ / ↓ (one **row**) | amber frame moves; **no wrapping** at the grid edges |
+| change page | ↑ on the first row = previous page; ↓ on the last row = next page | goes to the adjacent page; ordinary pages still page with ← / → |
+| apply this look | `SET` | writes `NOVALU<n>.BIN` into the LUT section at once (picture changes), **the menu stays on the film page** |
+| back to the live view | `Fn2` once | returns; the selected look stays; **tap again** to come back to the menu |
 | exit | hold Fn2 ~2 s | `Restored: OK` (§8) |
 
-> **This table is navv41’s offline contract.** On hardware only navv40’s **UI** has been verified (the
-> 12 cells draw, the arrows move). `SET` switching and remembering `LUTSEL` are **not hardware-proven
-> yet** (navv40’s LUT was off, §5A.4).
+> **This table is navv51’s offline contract** (`test_navv43_grid.py` 315 + `test_navv51_merge.py` M12).
+> Two different things *were* seen on hardware: navv40’s **UI** (`ui=Film rows=12 sel=8` — the 12 cells
+> draw, the arrows move) and navv50’s **failure scene** (`filmpend=0` = the film-page `SET` never fired,
+> `page=0` = the page state was dragged off by the double trigger). `SET` switching, remembering
+> `LUTSEL`, and the first/last-row page turns are **still not hardware-proven**.
 
 - Twelve cells = `NOVALU0.BIN` … `NOVALU11.BIN`; **`NOVALUT.BIN` is the boot default**.
 - Names come from `NOVALU.TXT` (one per line); without it, the names baked into the payload are used.
@@ -718,10 +857,16 @@ table (no LUT). Without `NOVAUI.CFG` the grid still draws and `SET` creates the 
 - **The UI is real on hardware**: 2026-12-12 22:35, navv40, log `ui=Film rows=12 sel=8`.
 - **But navv40’s LUT was off**: same line, `apbl=0` (`lutf=926`), the picture could not change. Root
   cause: the card’s `NOVAHOLD.CFG` is **616 B**, past the old **511 B** read buffer, so `AWAY=1` was
-  truncated away. navv41 fixes it offline (2048 B buffer / `cfgtrunc=1` / arm gate `AWAY|LUTARM` /
-  three-tier fallback), **not on hardware**.
-- **In one line: the UI exists, the function is a regression awaiting the fix.** Until navv41 passes on
-  hardware, change looks with §5.1 (replace `NOVALUT.BIN`).
+  truncated away. navv41 fixed it offline (2048 B buffer / `cfgtrunc=1` / arm gate `AWAY|LUTARM` /
+  three-tier fallback).
+- **That regression now has a hardware answer**: navv45 showed `cfg=47 awaycfg=1 lutarm=1 luton=1 apbl=2`
+  and navv50 showed `luton=1 lutf=8153 apbl=8153` — “CFG truncated ⇒ the LUT stays off” no longer holds.
+- **What is still missing is the picker’s own step**: navv50 logged `filmpend=0 filmapply=0`, i.e. the
+  film-page `SET` **never fired** (same flight `page=0 awayex=0`, the page state dragged off by the double
+  trigger). navv51’s `SET` / first-last-row page turns / Fn2 round-trip are 🧪 offline assertions
+  (`test_navv43_grid.py` 315 + `M12`); **navv51 has not been on hardware**.
+- **The safe way to change a look is still §5.1** (replace `NOVALUT.BIN` on the card): every step there has
+  a hardware log, while the picker waits for navv51 to fly.
 
 ---
 
@@ -813,6 +958,27 @@ away=1 awaystate=menu awaytap=1 awayseen=1 awayfn2=214 awaykp=5 awaykptask=1
 | `apfix` | `0` | `>0` means the fixed-image path was taken (that path clears the section every frame) |
 | `rel` / `restore` / `rbad` / `rsite` | `0` / `ok` / `0` / site count | release result: `rel=0` = original bytes restored and read back equal; `restore=ok rbad=0` is printed alongside `exit=` (except for `AWAY=0`’s `EXIT_FN2`) |
 | `exit` | `menu` / `hard` / `card` | which trigger exited: **a Fn2 hold on a pass-through card = `hard`**; the `Exit NOVA` row = `menu`; card removal = `card` (pressing Fn2 in `AWAY=0` menu mode is `EXIT_FN2` and prints no such field) |
+| `guard` / `stale` | `0/0` · `1/N` · `2/…` | navv47 boot guard, three states: `0` = all 7 sites hold the stock word (clean); `1` = restored `stale=N` sites that were **our own** leftovers and read them back; `2` = **somebody else’s** bytes are on a site ⇒ the whole flight is refused with zero writes, and `gwhy=0x… gsite=0x… gsitew=0x…` says which one. **Printed on every `AWAY=1` flight**, so `guard=0 stale=0` is itself a fact on the card that the guard ran and found nothing |
+| `fuse_kept<N>` | its presence = “the cross-boot record survived” | navv49+ RAM fuse: a **valid record was found**; `N` = how many boots it had already recorded before this one. **Seeing `fuse_kept1` on a second boot ⇔ the record crossed that power-off/reset** (§12.1d is exactly that; it is also the “does DRAM survive a reset” measurement) |
+| `fuse_fail<N>` / `fuse_try<N>` | their presence = “this boot is inside a loop” | `fuse_fail<N>` = the consecutive-unproven count this boot inherited (0 is not printed); `fuse_try<N>` = the count this boot wrote, **printed only when > 1** |
+| `fuse` | `ok` / `recovered` | `ok` = this flight **proved itself** (30 s / 120 exchanges, or a complete release); `recovered` = the operator cleared a fused record on this boot (`NOVAFUSE.OK` or Fn2+SET at power-on). Neither = the fuse did nothing at all this flight (the normal first-boot shape) |
+| `geochg` | absent / `1`, `2`… | how many times the geometry (`w/h/stride/front`) changed between exchanges; **printed only when > 0**. Its presence means the camera switched resolution mid-flight and we repainted into the **new front** (where the competitor novax9 fell over) |
+| `awaydup` | absent / `N` | new in navv51: **duplicate key events suppressed** (the same 0→1 edge fed once by two producers). **Printed only when non-zero**; if it stays non-zero on hardware, the de-duplication is still saving the day — send that log |
+
+A navv50 hardware line (2026-12-13, `out/hwlog-2026-12-13-navv50-film.log` boot#1) looks like this:
+
+```
+boot#1 t_entry=656 ... seal=0 guard=0 stale=0 refuse=- fuse=ok when=final verdict=HOOKED ... cfg=47 cfgfile=1 awaycfg=1 holdmax=1800000 lutarm=1
+frames=2279 suppressed=400 passed=1879 ... held_ms=136042
+away=1 awaystate=menu awaysw=1 apass=1878 asupp=400 ... awayktcb=4 awayktlive=1 awayktask=21600 awaykpri=120 ... awayqpush=9 awayqpop=9 awayqdrop=0
+filmpend=0 filmapply=0 filmread_ms=0 filmto=0 filmcfg=0 lutrt=0
+```
+
+Reading: `guard=0 stale=0` = the guard ran and had nothing to restore; `fuse=ok` = the flight proved
+itself (it lived 136 s); `awaystate=menu` + `asupp=400` = the menu really owned the screen;
+`awayktlive=1` = the 5 ms sampler **actually ran this time** (it was `0` on navv45);
+`awayqdrop=0` = the ring lost no events; `filmpend=0 filmapply=0` = the film-page `SET` **never fired**
+(the scene behind navv51’s defect ③, fixed in §4).
 
 > ⚠️ In navv34 and earlier `lutflags=0x07` / `lutmode=7` are **compile-time constants**; they are not
 > evidence. navv35 is the first version that prints the real values.
@@ -828,7 +994,7 @@ away=1 awaystate=menu awaytap=1 awayseen=1 awayfn2=214 awaykp=5 awaykptask=1
 | 3 | A log exists but `verdict=REFUSE why=0x…` | gate refusal (IDGATE / SAFE / no display record) | look at `why` | the previous session did not exit → Fn2 first, then battery ≥2 min; same for a version change |
 | 4 | `lutcard=0` | `NOVALUT.BIN` length/header/CRC wrong | `lutcardwhy`: `0x67`/`0x68`/`0x69` | regenerate with `tools/cube2novalut.py`; check for 2,948 B |
 | 5 | A healthy log (`lutf` growing) but no change on screen | ① fixed-image path (`apfix>0`) ② the firmware gate thinks this table is already loaded ③ the look is simply too subtle | ① check `apfix` ② switch strength 0%→100% in the same session (forces a new signature) | ①③ try a more obvious table ② wait for navv35’s gate fix (offline) |
-| 6 | The look is there but Fn2 will not open the menu | a short tap fell between two samples and was lost | is `awaytap` growing? | tap again; hold 2 s to exit and retry; navv34 samples every 5 ms |
+| 6 | The look is there but Fn2 will not open the menu | a short tap fell between two samples and was lost | is `awaytap` growing? | tap again; hold 2 s to exit and retry; navv34 samples every 5 ms. A **double** register (one press = two cells) is the two-producer bug, fixed in navv51 (`awaydup=` counts the suppressed duplicates) |
 | 7 | The menu opens, but a strength change does nothing | `LUT On/Off=OFF`, `LUT select=Identity`, or strength 0% | the three row values | set `ON` / `Card file` / `>0%` |
 | 8 | The look is still there after exiting | the release did not complete / the card was re-inserted | did `Restored: OK` appear? log `rel=0` (or `restore=ok rbad=0`)? | hold Fn2 2 s again; then BACK+AF/AE 2 s; then pull the battery |
 | 9 | **The camera keeps rebooting with a click / dull thud** | boot loop powering IBIS repeatedly | eyes + ears | **cut power now: battery first, then the card**; see §11 |
@@ -888,6 +1054,7 @@ dispatcher path; `rel=0` = this session had not released yet.
 | `hwlog-2026-12-12-navv34-away-menu.log` | 12-12 | Fn2 opens the menu + pass-through LUT (full text in §12.1) | workspace `out/` (**not in git**, hence the copy above) |
 | `hwlog-2026-12-12-navv36-teal-jpeg.log` | 12-12 | **teal-orange real look** in the live view + JPEG (`apbl=18574`; full text in §12.1b) | workspace `out/` (**not in git**, copy in §12.1b) |
 | `hwlog-2026-12-12-navv40-film.log` | 12-12 | film-picker UI works + LUT regression (`ui=Film rows=12` / `apbl=0`; full text in §12.1c) | workspace `out/` (**not in git**, copy in §12.1c) |
+| `hwlog-2026-12-13-navv50-film.log` | 12-13 | guard + fuse + menu all working in one flight (`guard=0 stale=0 fuse=ok`, 136 s alive); the failure scene behind the three key defects; boot#2 `fuse_kept1` (excerpt in the Chinese §12.1d above) | workspace `out/` (**not in git**, excerpt in §12.1d) |
 
 ### 12.3 Where every claim comes from
 
@@ -914,18 +1081,31 @@ dispatcher path; `rel=0` = this session had not released yet.
 | Menu strength is saved to `NOVAUI.CFG`, the card’s `LUTSTR` wins | 🧪 offline | `navanav.c` (`lut_cfg_stats` / `cfg.lutstr_set` overriding `NOVAUI.CFG`) |
 | 8 slots on one card | 🧪 offline, never on hardware | navv32/navv33 reports and assertions |
 | 9³ = 729 nodes is the format limit | 🧪 offline (A, format) | `tools/cube2novalut.py`, `lut3d_lite.h` |
+| **navv50: guard + fuse + menu all working in one flight** | ✅ hardware 2026-12-13 | `out/hwlog-2026-12-13-navv50-film.log` boot#1: `guard=0 stale=0 fuse=ok frames=2279 held_ms=136042 awaystate=menu awayktlive=1` |
+| **DRAM survives a reset (the fuse’s make-or-break premise)** | ✅ hardware 2026-12-13 | same log, boot#2: **`fuse_kept1`** ⇒ the 32 B record crossed that power-off/reset (summary in [`reports/navv51-2026-12-13.md`](../reports/navv51-2026-12-13.md) §8) |
+| **The navv51 key map** (film page: one row at a time, first/last row turns the page, `SET` stays, Fn2 round-trip) | 🧪 offline | `sh check51.sh`: **1,690 assertions / 1,688 green / 2 named red**; `test_navv43_grid.py` 315 + `test_navv51_merge.py` M12 |
+| **The navv51 864-wide three-column layout** | 🧪 offline (real pixels) | `artifacts/navv51-ui.png` (unicorn reads the front buffer) + `test_navv51_ui.py` 272 assertions |
 | IBIS repeated power-up risk | ⚠️ grade C (competitor’s self-report, no instance) | [`reports/sweep-2026-12-12.md`](../reports/sweep-2026-12-12.md) §138 |
 
 ### 12.4 Not proven yet (do not treat as usable)
 
 - The **colour accuracy** of the 12 film looks on hardware (teal-orange is only “visible”, with no
   colorimetric criterion); RAW carrying no LUT (expected, unproven).
-- **The 12-cell picker’s switching function**: the UI is hardware-proven, but navv40’s LUT was off
-  (`apbl=0`); navv41’s fix is offline only.
+- **The 12-cell picker’s switching function**: the UI (navv40) and the LUT path after the CFG fix
+  (navv45/navv50) are each hardware-proven, but the **film-page `SET` → table switch → `LUTSEL`
+  remembered** chain has never run on hardware (navv50 `filmpend=0 filmapply=0`).
+- **navv51 has not been on hardware**: the three key fixes and the 864-wide layout are 🧪 offline
+  assertions only (1,690); what to look for on the next flight is in
+  [`reports/navv51-2026-12-13.md`](../reports/navv51-2026-12-13.md) §9.
+- **How the 864 page is displayed on hardware**: panel 864, frame 1280, `864..1279` filled with the page
+  background; whether the camera shows “only 864” or scales the whole 1280 frame is **unproven**.
+- **What `awaydup=` means on hardware**: standing non-zero ⇒ the two producers are still racing (the
+  de-duplication is saving the day) — that is exactly the evidence to compare.
 - **Whole-session OSD off**: our own card has not run it (only teammate FuchaZ’s GX9 record and the
   upstream design).
-- **The key queue** (32-deep ring + 0→1 + replay 8): upstream source + our navv42 (in progress) offline
-  implementation; not on hardware.
+- **The key queue** (32-deep ring + 0→1 + replay 8): the ring itself **did** run on navv50 hardware
+  (`awayktlive=1 awayktask=21600`, `awayqpush=9 awayqpop=9 awayqdrop=0`); navv51’s single-consumer
+  de-duplication (`awaydup=`) is still offline.
 - Changing strength in the menu, the 8-slot switch, the playback split: **offline evidence only**.
 - navv35’s “first boot just works” (a fresh signature per boot): **offline evidence only**.
 - The **cause** of the cold-start failure (did not wait 4 s / payload never ran / fixed-image path / gate
