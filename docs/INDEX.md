@@ -168,3 +168,14 @@
   `docs/gen_capability.py` 生成，不要手改）。
 - 报告里的历史数字互相打架时，以最新报告 + 磁盘上的产物为准；`reports/INDEX.md` §10 有一张
   "同一指标、不同数字"的对账表，可以对照着看。
+
+## 路线与研究
+
+- [`ROUTE.md`](ROUTE.md) —— **现在走哪条路、哪些路已经走死**（先读这个）
+- [`research/`](research/README.md) —— 2026-12-13/14 通宵的研究记录（含两处自我撤回）
+  - [`research/NIGHT-SHIFT.md`](research/NIGHT-SHIFT.md)
+  - [`research/LUT-APPLY-CHAIN.md`](research/LUT-APPLY-CHAIN.md)
+  - [`research/ENTRY-OFFSET-TRAP.md`](research/ENTRY-OFFSET-TRAP.md)
+  - [`research/egl-layer.md`](research/egl-layer.md) + [`research/gx9-api-table.txt`](research/gx9-api-table.txt)
+  - [`research/teammate-patches.md`](research/teammate-patches.md)
+  - [`research/service-mode-ram.md`](research/service-mode-ram.md)
