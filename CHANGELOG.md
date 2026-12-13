@@ -3,6 +3,37 @@
 按日期记关键节点，一条一行。详细证据都在 `reports/` 里，这里只留"哪天发生了什么"。
 （更早的逐条工作记录不在这里，见 `CURRENT.md` 与 `reports/`。）
 
+## 2026-12-13
+
+**第一次真的装上、也真的上屏：`navv45` 出现史上第一个 `when=install`，青橙 look 上屏 —— 然后约 1 秒后复位。**
+
+- **真机（A）**：`out/hwlog-2026-12-13-navv45-install-ok.log` boot#1
+  `when=install verdict=HOOKED t_install_ms=3775 … lutw=4 luton=1 lutf=2 apbl=2 awaylutsrc=2`；
+  用户目视青橙上屏；≈1 s 后整机复位，之后每 ~2 s boot loop（没有 `when=final`）。
+- **六个真根因**（完整复盘见 [`docs/ROOT-CAUSES.md`](docs/ROOT-CAUSES.md)）：
+  ① 任务优先级 200/210 → **125/120**，让**从未被调度的死代码**第一次跑起来（A，反汇编 `itskpri` 常量）；
+  ② `NOVAHOLD.CFG` 616 B 被 **511 B 静默截断**，`AWAY=1` 被丢 ⇒ LUT 整趟关闭（A；navv45 真机 `cfg=47 awaycfg=1` 证明已修）；
+  ③ **显示交换回调里做 SD 卡 I/O** ⇒ 画面冻结/卡死（A 代码 + `test_navv43_io.py` 17 次交换 0 文件调用；硬件因果 B）；
+  ④ 任务与 `entry()` **共用无锁文件流** `g_stream`（`plat_gx9.c:76`）⇒ 装完 ≈1 s 复位（A 日志 `wdruns=1`）；
+  ⑤ **上一趟飞行的补丁残留打死下一次开机**（队友 FuchaZ / gx9-nova-lab 同机型先命名，补丁 `0017`；机制 I）；
+  ⑥ **复位后 RAM 不一定被清**，而旧熔断计数器 `0x03E9F100` 在 `program` 段内、每次开机被重写 ⇒ **熔断从来没生效**（A）。
+- **navv45/46**：一行修法（看门狗 tick 挪到 `dly_tsk()` 之后）+ **AWAY 飞行看门狗零文件 I/O**（`cardprobe=0`），
+  两者都只是离线/单变量真机验证，`navv46` 本身**未上机**。
+- **navv47 开机守卫**：`entry()` 第一件事判 **7 个站点三态**（原厂 / 我们的残留 / 别人的），
+  是我们的写回原厂字并**回读**（`guard=1 stale=N`），是别人的 `guard=2` **整趟拒绝、零字节写**；306 断言。
+- **navv49/50 熔断**：32 B 记录在 **`0x00B2F000`**（loader 1 MiB 窗口外、`program` 段外），
+  **`fail>=3`** 后零补丁零任务、`NOVAFUSE.OK` 恢复；`navv50` = 熔断 + 守卫的并集（`fuse_boot` 最先）。
+- **navv48 界面**：**864 全宽三列** Luminol 风视觉（`#undef SCR_W` + `#include` 受保护的 `repo/gfx.c`，`repo/` 零改动）
+  + **每帧重读几何**（回应竞品 novax9 被"2 s 后相机把 864×480 切成 1280×720"打回的那条）。
+  **视觉抄队友、交互用我们自己的**（队友的三级焦点状态机未移植；第一版抄过，已全部回退）。
+- **9³ 是硬件上限**（`docs/LUT-PIPELINE.md` §5.7）：8 条立即数 `{0x7D,0x64,0x64,0x50,0x64,0x50,0x50,0x40}` = 729、
+  每段钳死 500 B = 125 = `⌈9/2⌉³`、bank 只有 3 个寄存器无维度字段 ⇒ 17³/33³ 走不通。
+- **拟合取代点采样**（`cube2novalut.py --fit`）：48 条 look 的 17³ 全域 PSNR **41.75 → 43.10 dB（+1.35）**，
+  最大 +5.22；`verify_library.py` 门禁 `psnr9_fit ≥ 24 dB`（S-Log3 19.90 dB 被标红）。**离线数值，不是本机收益**。
+- **勘误**：`docs/LUT-PIPELINE.md` §5.4 的 staging 步长 `i*0x1F0` → **`i*0x1F4`**（500 B；496 B 会让 125 节点段重叠 4 B），
+  数据区基址 `base+0x80`（unit 0）/ `base+0x1020`（unit≠0）。
+- **文档**：新增 [`docs/ROOT-CAUSES.md`](docs/ROOT-CAUSES.md)；`docs/KNOWN-ISSUES.md` 增 KI-06/07/08 并把 KI-02 升到真机指纹。
+
 ## 2026-12-12（重大里程碑）
 
 **GX9 获得真正的实时 LUT —— 取景可见 + JPEG 带 look。**

@@ -20,6 +20,68 @@
 
 ---
 
+## 2026-12-13 进展 —— 第一次真的装上、也真的上屏，然后它死了
+
+2026-12-12 20:33 的**青橙 look（取景 + 照片双端）已在真机成立**。12-13 解决的是另一半问题：
+**它为什么活不下来**，以及**怎么让它在装上去之后不被自己弄死**。
+
+| 今天真机上**新**验证到的（只有这两件） | 证据 |
+|---|---|
+| **`navv45` 第一次 `when=install` 成功**：`verdict=HOOKED t_install_ms=3775 … lutw=4 luton=1 lutf=2 apbl=2 awaylutsrc=2` | `out/hwlog-2026-12-13-navv45-install-ok.log` boot#1 行 |
+| **青橙真的上屏了**（用户目视），不是只写了 section | 同上日志 + 目视；上屏后约 **1 秒整机复位**，之后每 ~2 s boot loop（日志没有 `when=final`） |
+
+**现在该放哪张卡**：日常用仍是 **navv36 + 青橙卡**（真机验证过、能干净退出）。`navv45` 是"装上并上屏"的
+证明，但它会复位；`navv46`–`navv50` 是修法与防线，**都在等下一趟真机**。别把"离线全绿"当"能上机"。
+
+**今天查清的六个真根因**（每条的"现象 → 根因 → 证据 → 怎么避免"见 [`docs/ROOT-CAUSES.md`](docs/ROOT-CAUSES.md)）：
+
+1. **任务优先级 200/210 → 125/120**，让一段**从未被调度的死代码**第一次跑起来（navv36 一直"好"，是因为那两个任务从没执行过）。
+2. **`NOVAHOLD.CFG` 超 511 字节被静默截断**，`AWAY=1` 被丢 ⇒ **LUT 整趟关闭**（navv40 `apbl=0`）。
+3. **显示交换回调里做 SD 卡 I/O** ⇒ 画面冻结 / 相机卡死（12-12 20:15 那次安全事件）。
+4. **任务与 `entry()` 共用无锁文件流** `g_stream` ⇒ 装完 ≈1 s 复位。
+5. **上一趟飞行的补丁残留会打死下一次开机**（队友 **FuchaZ / gx9-nova-lab** 在同一台机器上先命名并给了补丁 `0017`）。
+6. **复位后 RAM 不一定被清** ⇒ 残留会活到下一次开机（这也是我们**旧的熔断从来没生效**的另一半：
+   计数器 `0x03E9F100` 在 `program` 段内，每次开机被镜像重写）。
+
+**今天做出来的三个东西（全部离线，真机未跑 —— 别当成已验证）**：
+
+- **`navv47` 开机守卫**：`entry()` 第一件事，7 个站点**三态判定**（原厂 / 我们的残留 / 别人的），
+  是我们的就写回原厂字并**回读**（`guard=1 stale=N`），是别人的就 `guard=2` **整趟拒绝、零字节写**。
+- **`navv49` / `navv50` 熔断**：32 B 记录放在 **`0x00B2F000`**（loader 1 MiB 窗口之外、`program` 段之外），
+  判据是"走到 `install()` 却没回来证明自己"，**连续 3 次**后第 4 次开机**零补丁零任务**；`NOVAFUSE.OK` 恢复。
+  `navv50` = 熔断 + 守卫的并集（`fuse_boot` 比守卫还早）。
+- **`navv48` 界面**：**864 全宽三列**的 Luminol 风视觉（`#undef SCR_W` + `#include` 受保护的 `repo/gfx.c`，
+  `repo/` 零改动）+ **每一帧重读几何**（竞品 novax9 正是栽在"菜单开约 2 s 后相机把 864×480 切成 1280×720"）。
+
+> **关于队友的贡献**：视觉（864 全宽 / 三列 / 纯黑+琥珀 / `gfx_wide.c` 的 `#undef SCR_W`）来自
+> **并行队友 FuchaZ / gx9-nova-lab**，已在源码注释里署名。**但交互没有照抄** ——
+> 我们保留自己真机验证过的那一套（UP/DOWN 移动、LEFT/RIGHT 翻页、SET 确认、Fn2 返回）；
+> 队友的三级焦点状态机**没有**移植（第一版抄过，复制来的 6 个套件里有 129 条断言必须改才能过，已全部回退）。
+
+**9³ 还是硬上限**：上传器 `0x0403E828` 里 8 条立即数 `{0x7D,0x64,0x64,0x50,0x64,0x50,0x50,0x40}` = 729，
+每段被 `0x04046828` 钳死在 500 B = 125 节点 = `⌈9/2⌉³`，bank 只有 3 个寄存器、**没有维度字段** ⇒
+**17³ / 33³ 走不通**（推导见 [`docs/LUT-PIPELINE.md`](docs/LUT-PIPELINE.md) §5.7）。
+不能变宽，就改"729 个节点怎么算"：把点采样换成**最小二乘拟合**（`--fit`），48 条 look 的 17³ 全域 PSNR
+**平均 41.75 → 43.10 dB（+1.35）**，最大 **+5.22**；入口门禁 `psnr9_fit ≥ 24 dB`（S-Log3 19.90 dB 被标红）。
+**这是离线数值，不是本机收益**（相机真实空间是 YCbCr 9³，同一条 S-Log3 只 +0.71 dB）。
+
+**English (short).** On 2026-12-13 the payload **installed on hardware for the first time**
+(`when=install`, `luton=1 lutf=2 apbl=2 awaylutsrc=2`) and the **teal look really reached the panel** —
+then the camera reset about one second later and boot-looped every ~2 s. Six root causes are now pinned down
+(see [`docs/ROOT-CAUSES.md`](docs/ROOT-CAUSES.md)): a priority change (200/210 → 125/120) that made
+never-scheduled code run for the first time; `NOVAHOLD.CFG` silently truncated at 511 B, dropping `AWAY=1`;
+SD-card I/O inside the display swap callback; an unlocked file stream shared between the task context and
+`entry()`; **last flight's patched site words in RAM killing the next boot** (named first by teammate
+FuchaZ / gx9-nova-lab); and RAM surviving a reset. Three fixes are built but **offline only**:
+navv47 boot guard (7 sites, three-state, restore + read-back, refuse with zero writes), navv49/navv50 RAM
+fuse at `0x00B2F000` (`fail>=3`), and navv48's 864-wide three-column Luminol-style UI with per-frame
+geometry re-reads. **9³ really is the ceiling** (eight immediates = 729, 500 B clamp = `⌈9/2⌉³`, three bank
+registers with no dimension field), so the gain comes from **least-squares fitting** the 729 nodes instead of
+point-sampling them: +1.35 dB on average over 48 looks (offline, 17³ RGB PSNR). Credit for the visual design
+goes to FuchaZ; the interaction is ours.
+
+---
+
 # 中文
 
 2026-12-12 真机验证。插上 `GX9卡-LUT直通`（navv28，`AWAY=1 LUTHOOK=1 LUTSTR=4`，卡上是一张
@@ -153,11 +215,15 @@ ui=Film rows=12 sel=8 ... lutsel=0 lutf=926 apbl=0 ... frames=85 held_ms=15455 c
 
 | 能力 | 状态 |
 |---|---|
-| 插卡后取景画面带 LUT | ✅ 真机（navv28 / navv34 + 反相表；navv36 柯达 2383 与 R↔B 互换表） |
+| 插卡后取景画面带 LUT | ✅ 真机（navv28 / navv34 + 反相表；navv36 柯达 2383 与 R↔B 互换表；navv45 青橙，见下） |
 | 换一张 `NOVALUT.BIN` 就换一种 look | ✅ 真机 2026-12-12 晚（navv36：柯达 / 红蓝互换两趟，`lutf` 各自增长） |
 | 拍出的 JPEG 带 LUT | ✅ 真机（navv28，同一张反相表） |
 | **真 look（青橙）取景 + JPEG 双端** | ✅ 真机 2026-12-12 20:33（`lutf=18588 apbl=18574`；照片在工作区，见上一节） |
-| 胶卷选择器：4×3 十二格，方向键选、`SET` 换 look、记住 `LUTSEL` | ⚠️ **界面真机**（navv40 `ui=Film rows=12`），但该版 **LUT 没开（`apbl=0`）** —— 功能回归待修；navv41 离线修好、真机未跑 |
+| **`navv45`：第一次 `when=install` 成功，青橙真的上屏** | ✅ 真机 2026-12-13（`t_install_ms=3775 … lutw=4 luton=1 lutf=2 apbl=2 awaylutsrc=2`，用户目视上屏）；**≈1 s 后整机复位**，见 [`KI-06`](docs/KNOWN-ISSUES.md) |
+| 胶卷选择器：4×3 十二格，方向键选、`SET` 换 look、记住 `LUTSEL` | ⚠️ **界面真机**（navv40 `ui=Film rows=12`），但该版 **LUT 没开（`apbl=0`）** —— 功能回归；navv41 的修法已被 navv45 真机证实（`cfg=47 awaycfg=1 apbl=2`）。**864 全宽三列的新界面（navv48）离线，真机未跑** |
+| 开机守卫（防"上一趟的残留打死下一次开机"） | 🧪 离线（navv47：7 站点三态 + 回读 + 别人的字整趟拒绝零写，306 断言）；**真机未跑** |
+| 复位熔断（`fail>=3` 后零补丁、零任务） | 🧪 离线（navv49 / navv50：记录在 `0x00B2F000`，`NOVAFUSE.OK` 恢复）；**真机未跑**，且"复位是否保留 RAM"要在卡上测 |
+| 729 个节点"拟合"而不是"采样" | 🧪 离线（`--fit`：48 条 look 的 17³ 全域 PSNR 平均 **41.75 → 43.10 dB**，最大 +5.22；门禁 `psnr9_fit ≥ 24 dB`） |
 | **OSD 全关**（整会话 `OSDOFF=1`，取景里没有相机图标） | ⚠️ 已决定改回整会话（上游 NOVA 在接管屏幕期间整段关相机叠层；队友 FuchaZ 在 GX9 上用整会话 `OSDOFF=1`）；**我们自己的卡还没上机**；代价见「已知限制」 |
 | 按键事件队列（32 深环 + 只认 0→1 沿 + replay 8 扫描） | 🧪 上游 GX80 源码做法；我们的下一版（navv42，在建）离线，**真机未验** |
 | 菜单持有上限 | 🧪 自加的 60 s 上限已删（navv41 `HOLDMAX` 默认 30 min；上游本来就没有 idle 计时器）；真机未验 |
@@ -181,12 +247,22 @@ ui=Film rows=12 sel=8 ... lutsel=0 lutf=926 apbl=0 ... frames=85 held_ms=15455 c
 | `navv36` | 272,976 B / `8004795d…` | `navv34` + `navv35` 五模块（每趟 nonce）+ 看门狗无条件采样 | ⚠️ 2026-12-12 晚两趟（柯达 / 红蓝）+ 20:33 青橙：LUT 上屏，但**首启与采样任务仍有缺口** |
 | `navv39` | 277,772 B / `2c35f7fa…` | `navv36` + 胶卷选择器（4×3 十二格、`SET` 真换表、`LUTSEL` 持久化） | 🧪 离线，**未上机** |
 | `navv40` | 280,708 B / `0be2099c…` | `navv39` + `navv37`（首启/调度/日志）+ `navv38`（菜单级 OSD/退出）合并 | ⚠️ 2026-12-12 22:35：**界面成立（`ui=Film rows=12`）、LUT 没开（`apbl=0`）** |
-| `navv41` | 280,532 B / `baa90daa…` | `navv40` + CFG 截断/arm 条件/HOLDMAX 修复 | 🧪 离线，**未上机** |
+| `navv41` | 280,532 B / `baa90daa…` | `navv40` + CFG 截断/arm 条件/HOLDMAX 修复 | ⚠️ 12-13 现场：装完即复位、**没有 `when=install`**（crashhunt 的对象之一；原始日志未随仓库发布）。CFG 修法由 navv45 真机证实 |
+| `navv42` | 281,964 B / `48e5df72…` | `navv41` + 32 深按键环 / 两个界面缺陷 | 🧪 离线（报告写明“真机未跑”） |
+| `navv43` | 282,392 B / `613420bd…` | `navv42` + 两个 P0：胶卷 `SET` 的 SD 卡 I/O 移出交换回调、LUT 活性断言 | ⚠️ 12-13 现场：装完即复位（crashhunt 对象之一） |
+| `navv44` | 282,400 B / `d8a83132…` | `navv43` + 只改一个函数体（二分用的单变量候选） | ⚠️ 12-13 现场：装完即复位（crashhunt 对象之一）；下一版的单行修法就是 navv45 |
+| `navv45` | 282,444 B / `00aa087b…` | `navv44` + **一行**：看门狗 tick 挪到 `dly_tsk()` 之后 | ⚠️ **2026-12-13 真机**：第一次 `when=install` + 青橙上屏，**≈1 s 后复位** |
+| `navv46` | 282,540 B / `2c42b814…` | `navv45` + AWAY 飞行看门狗**零文件 I/O**（`cardprobe=0`） | 🧪 离线，**未上机** |
+| `navv47` | 283,748 B / `45bdac0b…` | `navv46` + **开机守卫**（7 站点三态 + 回读；别人的字整趟拒绝零写） | 🧪 离线（306 断言），**未上机** |
+| `navv48` | 280,968 B / `8d3b50e2…` | `navv46` + **864 全宽三列**视觉（交互仍是 navv46 的） | 🧪 离线，见 `out/navv48-ui.png`（unicorn 真实像素），**未上机** |
+| `navv49` | 285,536 B / `e5b5f193…` | `navv46` + **RAM 熔断**（`0x00B2F000`，`fail>=3` 熔断） | 🧪 离线（270 断言），**未上机** |
+| `navv50` | 286,720 B / `91663184…` | **`navv49` + `navv47` 合并 = 最终安全版**（`fuse_boot` 先于守卫） | 🧪 离线，**未上机** |
 | `navv33` | 271,920 B / `9d098472…` | `navv32` 的 8 槽位 + `navv31` 的 Fn2 + `navv28` 直通 | 🧪 离线，**未上机** |
 
-真机 LUT 结论来自四张卡：**navv28**（取景 + JPEG 双端）、**navv34**（Fn2 进菜单、2–3 秒上屏、干净退出）、
+真机 LUT 结论来自五张卡：**navv28**（取景 + JPEG 双端）、**navv34**（Fn2 进菜单、2–3 秒上屏、干净退出）、
 **navv36**（柯达 2383 / R↔B 互换 / 青橙三趟：真 look 两端成立）、**navv40**（胶卷选择器界面成立，
-但该版 LUT 回归、`apbl=0`）。
+但该版 LUT 回归、`apbl=0`）、**navv45**（2026-12-13：第一次 `when=install` + 青橙上屏，≈1 s 后复位）。
+`navv46`–`navv50` 一次都**没上机**。
 
 ## 实时 LUT 怎么用
 
@@ -797,15 +873,15 @@ LUT 的真话见上面「真机验证到了什么」和下面这几行。
 
 | 项 | 真实行为 |
 |---|---|
-| **LUT 的真机证据从反相表起步，现在包含一条真 look** | ✅ 2026-12-12：navv28 证到“取景 + JPEG 双端”（反相表）；navv34 证到“直通下点 Fn2 进菜单、2–3 秒上屏、干净退出”；navv36 证到“柯达 2383 与 R↔B 互换表也能上屏、换表即换 look”，**20:33 又证到青橙真 look 取景 + 照片双端成立**。**❌ 但 look 的颜色准确性（除目视）、8 槽位切换、在菜单里改 `LUTSTR`、回放分流、RAW 都只有离线证据**（柯达表平均偏差仅 3.2/255，肉眼“看起来没变”不能当反证） |
+| **LUT 的真机证据从反相表起步，现在包含一条真 look** | ✅ 2026-12-12：navv28 证到“取景 + JPEG 双端”（反相表）；navv34 证到“直通下点 Fn2 进菜单、2–3 秒上屏、干净退出”；navv36 证到“柯达 2383 与 R↔B 互换表也能上屏、换表即换 look”，**20:33 又证到青橙真 look 取景 + 照片双端成立**。✅ 2026-12-13 navv45 **第一次 `when=install` 成功**、青橙再次上屏（`luton=1 lutf=2 apbl=2 awaylutsrc=2`），但**约 1 秒后复位**（KI-06）。**❌ 但 look 的颜色准确性（除目视）、8 槽位切换、在菜单里改 `LUTSTR`、回放分流、RAW 都只有离线证据**（柯达表平均偏差仅 3.2/255，肉眼“看起来没变”不能当反证） |
 | **冷启动第一次开机不保证加载** | ⚠️ 装/换电池后第一次开机，loader 在文件系统就绪前读卡；短读/坏块会让 `GX9S` 自检**静默返回**（`entry()` 唯一不写日志的提前返回）—— 卡上 0 字节日志、画面不变（2026-12-12 早上 navv28 首次插卡，[`reports/away-install-bug-2026-12-12.md`](reports/away-install-bug-2026-12-12.md) §1.1、[`reports/lut-boot-timing-2026-12-12.md`](reports/lut-boot-timing-2026-12-12.md) §4 M1）。**绕法**：二次开机（不拔电池）或热插卡（「实时 LUT 怎么用」第 0 节）。navv35 用“每趟开机换签名”从固件门闸侧修，🧪 离线、**未上机**。**2026-12-13 读上游源码后的修正（B）**：GX80 的做法是卡插入后先 **4000 ms 静默**（`CARD_SETTLE_MS`，`fw.c:102`）再碰文件系统，"重试"靠**每次 mount 都再进一次**而不是循环；我们的 loader stub 没有这道等待 ⇒ **"插卡后第一次开机不加载"很可能是没等够 4 秒**。12-12 晚 Windows 报的 `Full Repair Needed` 是**另一条独立风险**（相机挂载会卡死）；机内格式化、电脑侧 Healthy 之后**仍然**复现首启不加载（第 5 次）⇒ 坏文件系统**不是**这条的根因。**先机内格式化**（卡卫生），再按 4 s 等待 / 二次开机 / 热插判断 |
 | **Fn2 短按采样不够稳** | ⚠️ 直通时相机自己的 UI 也读同一个键字，一次约 100 ms 的点按可能正好落在我们两次采样之间（该卡 ≈43 ms/帧、≈23 Hz）而**整次丢失**：2026-12-12 下午 navv31 卡上按了两次 Fn2 都没进菜单（`suppressed=0`，[`reports/navv34-2026-12-12.md`](reports/navv34-2026-12-12.md) §2.1 / §2.4）。navv34 加 5 ms 快采样任务后真机已能进（`awaytap=1`），但**只按出过一次、样本不够**。**2026-12-12 晚更正**：navv36 两趟真机里采样任务**一次都没跑**（`awaykptask=1/235`、`awayktlive=0`、`awaypoll=0`），所以快采样仍等于没生效，进菜单实际靠每帧一次的旧路径。**2026-12-13 定位到直接原因（A，navv40 那趟日志 `out/hwlog-2026-12-12-navv40-film.log`）**：我们的 `away_kp_press` 是**一个 latch，不是队列**；那趟 84 次交换 / 15.455 s（≈184 ms/次），两次点按挤在两次交换之间就只剩一个事件 —— 这就是"连按几次才翻页"。上游 GX80 的正解：**32 深环形队列 + 只认 0→1 沿 + 菜单期间把 `ks[0]/ks[1]` 清整字 + 短按 replay 8 个扫描周期**（`repo` 的 `fw.c`）；navv42（在建）的源码已按这个形状实现（离线，**真机未验**）。临时绕法：按慢一点、按住再松，或用方向键长按 |
 | **`navv40` 的 LUT 回归（已定位，待真机）** | ⚠️ navv40 真机：胶卷选择器界面成立（`ui=Film rows=12`），但 **`apbl=0`**、画面不变色。根因（A）：卡上 `NOVAHOLD.CFG` **616 B** 超过旧读缓冲 **511 B**，`AWAY=1` 落在截断点之后被丢掉 ⇒ 整趟按 `AWAY=0` 跑、安装期 arm 没进。navv41 已修（缓冲 2048 B、超限打 `cfgtrunc=1`、arm 门 `AWAY\|LUTARM`、三档表回落、`HOLDMAX`），**离线 1104 条断言、真机未跑**。临时绕法：先用 navv36 卡；或把 CFG 删到 <511 B（保证 `AWAY=1` 在前 511 B 内） |
 | **OSD 全关的代价** | ⚠️ 决定改回**整会话 `OSDOFF=1`**（上游 NOVA 在接管屏幕期间整段关相机叠层；队友 FuchaZ 在 GX9 上用整会话 `OSDOFF=1`，真机记录 `osd0=0x10001C40→0x10001C41`）：相机自己的**电池 / 快门 / 对焦框 / 水平仪 / 直方图**全部不显示（用户已同意）。**AWAY 直通 + `OSDOFF=1` 的旧卡走 `osdskip=1`，等于一次都没装过**；**我们自己的整会话卡还没上机**。若只想菜单里关，用 navv38 的 `OSDMENU=1`（菜单级）或 `OSDOFF=0` 回退。不要把"取景里没有相机图标"当故障 |
 | **卡文件系统（exFAT）** | ⚠️ Windows 报 `OperationalStatus: Full Repair Needed` 的卡，相机挂载会**卡死**（写卡符号常转、画面冻结，拔电池恢复）。**标准处理：机内格式化**（松下官方也要求"PC 上格式化过的卡要在相机里重格"）；**拔卡前必须"安全弹出"**。这不是首启不加载的根因（格式化后仍复现），但会让每一次实验的变量不受控 |
 | **菜单持有上限（旧 60 s）** | ✅ 旧版自加的 **60 s 自动退出已删**：上游 NOVA **没有 idle 计时器**（`menu.c`），只有一个 1.5 s 心跳看门狗；navv41 改 `HOLDMAX`（默认 1,800,000 ms = 30 min）作为 `HOLD=` 的上限。真机未验；旧卡上仍会按各自 CFG 的 `HOLD` 释放 |
-| **崩溃 → 自动重启循环：必须同时拔电池和卡** | ⚠️ 反复重启会反复给 IBIS（防抖）上电，伴随**咔哒声/闷响**。另一条路线的 README（`Mujito123/NAJMAH-GX9`）明确警告：这种循环要**电池和 SD 一起拔**，否则可能损坏 IBIS 硬件。**这是对手的自述、没有实例（⚠️ C 级），但代价太高，按最坏情况处理**：先拔电池断电，再取卡；下次上电前两样都必须是空的。详见 [`docs/USAGE.md`](docs/USAGE.md) §11 |
-| **9³ = 729 节点上限：强 look 的过渡比 33³ 粗** | ⚠️ 33³ `.cube` 必须重采样到 9³（每轴保留 9/33 = 27% 采样）。强 look 的中间过渡会比 33³ 粗，预览图第 4 格（×4 放大）能看到；这是格式上限，不是转换器算错 |
+| **崩溃 → 自动重启循环：必须同时拔电池和卡** | ⚠️ 反复重启会反复给 IBIS（防抖）上电，伴随**咔哒声/闷响**。另一条路线的 README（`Mujito123/NAJMAH-GX9`）明确警告：这种循环要**电池和 SD 一起拔**，否则可能损坏 IBIS 硬件。**这是对手的自述、没有实例（⚠️ C 级），但代价太高，按最坏情况处理**：先拔电池断电，再取卡；下次上电前两样都必须是空的。详见 [`docs/USAGE.md`](docs/USAGE.md) §11。**2026-12-13 补**：我们自己的 boot loop 有两条根因 —— 装完 ≈1 s 复位（KI-06：任务与 `entry()` 共用无锁文件流）与**上一趟残留打死下一次开机**（KI-07：navv47 开机守卫离线修好）；"熔断"以前从来没拦住（KI-08：计数器在 `program` 段内被重写） |
+| **9³ = 729 节点是硬件上限，不是"我们没做 17³"** | ⚠️ 33³ `.cube` 必须重采样到 9³（每轴保留 9/33 = 27% 采样），强 look 的中间过渡会比 33³ 粗；**这是硬件上限**：上传器 `0x0403E828` 只有 8 条立即数（和 = 729）、`0x04046828` 每段钳死 500 B = 125 节点 = `⌈9/2⌉³`、bank 只有 3 个寄存器且没有维度字段 ⇒ **17³ / 33³ 走不通**（推导与分级见 [`docs/LUT-PIPELINE.md`](docs/LUT-PIPELINE.md) §5.7；"硅片里有没有未启用的更大配置"仍是 C，没证伪）。**能做的不是变宽，是改"729 个节点怎么算"**：最小二乘拟合（`--fit`）48 条 look 平均 **41.75 → 43.10 dB（+1.35）**、最大 +5.22；门禁 `psnr9_fit ≥ 24 dB`（S-Log3 19.90 dB 被标红）。**全部离线数值，不是本机收益** |
 | **RAW 不带 LUT** | ⚠️ GX9 未做 RAW 实拍。同代松下 Real Time LUT（S9/S5II 这一代）的官方语义是“LUT 不能用于 RAW；RAW 时只作用于取景和回放缩略图”（S5II 手册；见 `reports/other-bodies-lut-2026-12-12.md`）。预期 GX9 同样 RAW 不带，**未证** |
 | **回放不二次上色** | 🧪 离线：navv20 按调用者 LR 分流，回放路径（`LR=0x0403E07A`）把 section 的 flags/value/mode 清回 0，节点不写；下一次取景 apply 再写回。**真机未验** |
 | **强 look 的色彩正确性** | ⚠️ 反相表是数学上可判的探针；它不证明任意 look 在真机上的肤色/高光/色域边界都符合预览。预览用的是从 `lut3d.h` 反推的插值模型，不是从固件读出的插值器 |
@@ -991,10 +1067,14 @@ offline (2048 B buffer, `cfgtrunc=1`, `HOLDMAX`), not yet on hardware. Usage: [`
 
 | Capability | Status |
 |---|---|
-| Live view carries the LUT after card insertion | ✅ hardware (navv28 / navv34 + inverting table) |
+| Live view carries the LUT after card insertion | ✅ hardware (navv28 / navv34 + inverting table; navv36 Kodak / R↔B; navv45 teal) |
 | The JPEG carries the LUT | ✅ hardware (navv28, same inverting table) |
 | **A real look (teal-orange) in the live view and the JPEG** | ✅ hardware, 2026-12-12 20:33 (`lutf=18588 apbl=18574`; photos in the workspace) |
-| Film picker: 4×3 twelve cells, arrows select, `SET` applies, `LUTSEL` remembered | ⚠️ **UI on hardware** (navv40 `ui=Film rows=12`), but that build’s **LUT was off (`apbl=0`)** — function regression; navv41 fixes it offline, not on hardware |
+| **`navv45`: the first successful `when=install`, and the teal look really reached the panel** | ✅ hardware 2026-12-13 (`t_install_ms=3775 … lutw=4 luton=1 lutf=2 apbl=2 awaylutsrc=2`, user-visible); **the camera reset ≈1 s later** — see [`KI-06`](docs/KNOWN-ISSUES.md) |
+| Film picker: 4×3 twelve cells, arrows select, `SET` applies, `LUTSEL` remembered | ⚠️ **UI on hardware** (navv40 `ui=Film rows=12`), but that build’s **LUT was off (`apbl=0`)**; navv41’s fix is now confirmed on hardware by navv45 (`cfg=47 awaycfg=1 apbl=2`). The **864-wide three-column redesign (navv48) is offline only** |
+| Boot guard against "the previous flight’s leftovers kill the next boot" | 🧪 offline (navv47: 7 sites, three-state, read-back, refuse with zero writes; 306 assertions); **not on hardware** |
+| Reset fuse (`fail>=3` ⇒ no patches, no tasks) | 🧪 offline (navv49 / navv50: record at `0x00B2F000`, `NOVAFUSE.OK` recovers); **not on hardware**, and "does RAM survive a reset" must be measured on the card |
+| Fitting the 729 nodes instead of point-sampling them | 🧪 offline (`--fit`: 48 looks, mean 17³ PSNR **41.75 → 43.10 dB**, max +5.22; entry gate `psnr9_fit ≥ 24 dB`) |
 | **System OSD fully off** (whole session `OSDOFF=1`, no camera icons in the live view) | ⚠️ decided: upstream NOVA keeps the overlay planes off while it owns the screen, and teammate FuchaZ uses whole-session `OSDOFF=1` on GX9; **our own card has not run it yet**; cost below |
 | Key event queue (32-deep ring + 0→1 edges only + replay 8 scans) | 🧪 upstream GX80 source solution; our next build (navv42, in progress) is offline, **not on hardware** |
 | Menu hold limit | 🧪 the self-added 60 s cap is gone (navv41 `HOLDMAX` default 30 min; upstream has no idle timer); not hardware-verified |
@@ -1018,12 +1098,23 @@ offline (2048 B buffer, `cfgtrunc=1`, `HOLDMAX`), not yet on hardware. Usage: [`
 | `navv36` | 272,976 B / `8004795d…` | navv34 + navv35’s five modules + an unconditional watchdog sample | ⚠️ 2026-12-12 evening (Kodak / R↔B) + 20:33 teal-orange: LUT on screen, first-boot and sampler gaps remain |
 | `navv39` | 277,772 B / `2c35f7fa…` | navv36 + the film picker (4×3 cells, `SET` really switches, `LUTSEL` persistence) | 🧪 offline, **not on hardware** |
 | `navv40` | 280,708 B / `0be2099c…` | navv39 + the navv37/38 merge | ⚠️ 2026-12-12 22:35: **UI worked (`ui=Film rows=12`), LUT off (`apbl=0`)** |
-| `navv41` | 280,532 B / `baa90daa…` | navv40 + the CFG truncation / arm / HOLDMAX fixes | 🧪 offline, **not on hardware** |
+| `navv41` | 280,532 B / `baa90daa…` | navv40 + the CFG truncation / arm / HOLDMAX fixes | ⚠️ on 12-13 it reset after install with **no `when=install`** (one of crashhunt’s subjects; the raw logs are not published). The CFG fix itself is confirmed by navv45 |
+| `navv42` | 281,964 B / `48e5df72…` | navv41 + a 32-deep key ring / two UI defects | 🧪 offline (its report says “not on hardware”) |
+| `navv43` | 282,392 B / `613420bd…` | navv42 + two P0s: the film-picker `SET` SD I/O moved out of the swap callback, LUT liveness assertions | ⚠️ on 12-13 it reset after install (one of crashhunt’s subjects) |
+| `navv44` | 282,400 B / `d8a83132…` | navv43 + exactly one function body (the single-variable candidate for bisecting) | ⚠️ on 12-13 it reset after install; navv45’s one-line fix comes next |
+| `navv45` | 282,444 B / `00aa087b…` | `navv44` + **one line**: the watchdog tick moved after `dly_tsk()` | ⚠️ **hardware 2026-12-13**: first `when=install` + teal on the panel, **reset ≈1 s later** |
+| `navv46` | 282,540 B / `2c42b814…` | navv45 + **zero file I/O** in the AWAY watchdog (`cardprobe=0`) | 🧪 offline, **not on hardware** |
+| `navv47` | 283,748 B / `45bdac0b…` | navv46 + **boot guard** (7 sites, three-state, read-back; someone else’s bytes ⇒ refuse with zero writes) | 🧪 offline (306 assertions), **not on hardware** |
+| `navv48` | 280,968 B / `8d3b50e2…` | navv46 + the **864-wide three-column** look (interaction is still navv46’s) | 🧪 offline (`out/navv48-ui.png`, real unicorn pixels), **not on hardware** |
+| `navv49` | 285,536 B / `e5b5f193…` | navv46 + the **RAM boot fuse** (`0x00B2F000`, `fail>=3`) | 🧪 offline (270 assertions), **not on hardware** |
+| `navv50` | 286,720 B / `91663184…` | **`navv49` + `navv47` merged = final safety build** (`fuse_boot` first) | 🧪 offline, **not on hardware** |
 | `navv33` | 271,920 B / `9d098472…` | `navv32`’s 8 slots + `navv31`’s Fn2 + `navv28` pass-through | 🧪 offline, **not on hardware** |
 
-The hardware LUT result comes from four cards: **navv28** (live view + JPEG), **navv34** (Fn2 opens the
-menu, effect in 2–3 s, clean exit), **navv36** (Kodak 2383 / R↔B / teal-orange: a real look on both ends)
-and **navv40** (film-picker UI works, but that build’s LUT regressed, `apbl=0`).
+The hardware LUT result comes from five cards: **navv28** (live view + JPEG), **navv34** (Fn2 opens the
+menu, effect in 2–3 s, clean exit), **navv36** (Kodak 2383 / R↔B / teal-orange: a real look on both ends),
+**navv40** (film-picker UI works, but that build’s LUT regressed, `apbl=0`) and **navv45** (2026-12-13: the
+first successful `when=install` plus the teal look on the panel, reset ≈1 s later). **navv46–navv50 have never
+been on hardware.**
 
 ## Using the real-time LUT
 
@@ -1727,8 +1818,8 @@ and in the first rows below.
 | **The cost of “OSD fully off”** | ⚠️ We are switching back to **whole-session `OSDOFF=1`** (upstream NOVA keeps the camera overlay planes off for the whole time it owns the screen; teammate FuchaZ uses whole-session `OSDOFF=1` on GX9, with a hardware record `osd0=0x10001C40→0x10001C41`). The camera’s **battery / shutter / focus frame / level gauge / histogram** are all gone (the user agreed). **Our own card has not run this yet**; if you only want it inside the menu, use navv38’s `OSDMENU=1`, or `OSDOFF=0` to revert. Do not treat “no camera icons in the live view” as a fault |
 | **Card file system (exFAT)** | ⚠️ A card that Windows reports as `OperationalStatus: Full Repair Needed` **hangs the camera on mount** (write icon spinning, frozen picture; pull the battery). **Standard fix: format in the camera** (Panasonic also requires re-formatting a card formatted on a PC); **always “safely eject” before pulling the card**. This is not the root cause of the first-boot skip (it still reproduced after formatting), but it makes every experiment uncontrolled |
 | **Menu hold limit (old 60 s)** | 🧪 The self-added **60 s auto-exit is gone**: upstream NOVA has **no idle timer** (`menu.c`), only a 1.5 s heartbeat watchdog; navv41 introduces `HOLDMAX` (default 1,800,000 ms = 30 min) as the ceiling for `HOLD=`. Not hardware-verified; old cards still release per their own `HOLD` |
-| **Crash → automatic reboot loop: remove the battery and the card together** | ⚠️ Repeated reboots power the IBIS (stabiliser) again and again, with a **clicking / dull thud**. The other route’s README (`Mujito123/NAJMAH-GX9`) warns that such a loop needs **battery and SD removed together**, or the IBIS hardware may be damaged. **This is a competitor’s self-report with no known instance (⚠️ grade C), but the price is too high not to treat as the worst case**: pull the battery to cut power, then remove the card; both must be out before the next power-up. See [`docs/USAGE.md`](docs/USAGE.md) §11 |
-| **9³ = 729 nodes: strong looks transition more coarsely than 33³** | ⚠️ A 33³ `.cube` must be resampled to 9³ (9/33 = 27% of the samples per axis). Strong looks get coarser mid-tones than 33³; panel 4 of each preview (×4) shows it. This is the format limit, not a converter error |
+| **Crash → automatic reboot loop: remove the battery and the card together** | ⚠️ Repeated reboots power the IBIS (stabiliser) again and again, with a **clicking / dull thud**. The other route’s README (`Mujito123/NAJMAH-GX9`) warns that such a loop needs **battery and SD removed together**, or the IBIS hardware may be damaged. **This is a competitor’s self-report with no known instance (⚠️ grade C), but the price is too high not to treat as the worst case**: pull the battery to cut power, then remove the card; both must be out before the next power-up. See [`docs/USAGE.md`](docs/USAGE.md) §11. **Update 2026-12-13**: our own boot loop has two root causes — a reset ≈1 s after install (KI-06: the task context and `entry()` share an unlocked file stream) and **the previous flight's leftovers killing the next boot** (KI-07: fixed offline by navv47's boot guard); the "fuse" never stopped it before (KI-08: the counter sat inside the `program` segment and was rewritten every boot) |
+| **9³ = 729 nodes is the hardware ceiling, not "we skipped 17³"** | ⚠️ A 33³ `.cube` must be resampled to 9³ (9/33 = 27% of the samples per axis) and strong looks get coarser mid-tones. **This is a hardware limit**: the uploader `0x0403E828` has exactly eight immediates (sum = 729), `0x04046828` clamps every segment to 500 B = 125 nodes = `⌈9/2⌉³`, and a bank has three registers with no dimension field ⇒ **17³ / 33³ cannot be carried** (derivation and evidence levels in [`docs/LUT-PIPELINE.md`](docs/LUT-PIPELINE.md) §5.7; "does the silicon have an unused larger mode" is still C, not disproven). What we *can* do is change **how the 729 nodes are computed**: least-squares fitting (`--fit`) lifts 48 looks by **41.75 → 43.10 dB** on average (max +5.22), with a `psnr9_fit ≥ 24 dB` entry gate (S-Log3’s 19.90 dB is flagged). All of these are **offline numbers, not on-camera gains** |
 | **RAW does not carry the LUT** | ⚠️ No RAW shot was taken on the GX9. The official semantics of Panasonic’s Real Time LUT on sibling bodies (the S9/S5II generation) is “LUT cannot be applied to RAW; in RAW mode it only applies to live view and playback thumbnails” (S5II manual; see `reports/other-bodies-lut-2026-12-12.md`). The GX9 is expected to behave the same; **unverified** |
 | **Playback does not colour twice** | 🧪 offline: navv20 splits by caller LR; the playback path (`LR=0x0403E07A`) clears the section’s flags/value/mode to 0 without writing nodes, and the next live-view apply writes mode 7 back. **Not on hardware** |
 | **Colour accuracy of strong looks** | ⚠️ The inverter is a mathematically decidable probe; it does not prove that an arbitrary look’s skin tones, highlights or gamut edges match the preview on hardware. The preview uses an interpolator model inferred from `lut3d.h`, not one read out of the firmware |

@@ -1,0 +1,32 @@
+# navv39 extra English catalogue -- the film page's own strings.
+#
+# Why a file instead of editing port/gx9/cjk/lang/en.txt: en.txt is shared by every payload build and
+# its translations are pinned by navv4..navv8's pack sha256.  mklang drops a translation whose English
+# key is not in the catalogue ("stale"), so the new strings are appended to the catalogue for THIS
+# build only (mklang_v39.py).  Nothing under port/gx9/cjk/ or repo/ is touched.
+#
+# The page title ("Film"), the three hint words ("Move"/"Apply"/"Back") are ALREADY in en.txt; only
+# their Chinese lines are added in lang_zh_navv39.txt.
+#
+# The twelve film names are NOT looked up by tr(): they are drawn from swatch_chart.h's CARD_NAME (or
+# a card's NOVALU.TXT).  The FILM_NAME_nn entries below exist so mklang PACKS THEIR GLYPHS into F_XS
+# (the built-in Barlow faces have no CJK; the pack's glyph table is what draws them).  The English key
+# never reaches the screen.
+Film names (glyph carriers)
+FILM_NAME_00
+FILM_NAME_01
+FILM_NAME_02
+FILM_NAME_03
+FILM_NAME_04
+FILM_NAME_05
+FILM_NAME_06
+FILM_NAME_07
+FILM_NAME_08
+FILM_NAME_09
+FILM_NAME_10
+FILM_NAME_11
+Film page toasts
+Look applied
+Look not saved
+No look file
+Look not applied
