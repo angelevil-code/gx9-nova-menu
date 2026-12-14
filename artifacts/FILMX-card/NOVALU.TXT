@@ -1,0 +1,10 @@
+0  PORTRA4   Kodak Portra 400
+1  PORTRA8   Kodak Portra 800
+2  UMAX400   Kodak UltraMax 400
+3  250D      Kodak Vision3 250D (5207)
+4  500T      Kodak Vision3 500T (5219)
+5  TRIX400   Kodak Tri-X 400
+6  LCLASSIC  Leica Classic Color
+7  KDKCHRM   Kodak Kodachrome
+8  XPROTEAL  Ricoh Xpro Teal
+9  （无文件）原厂

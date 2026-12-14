@@ -35,6 +35,10 @@ c08354c91d083d74b274c4884ab4f06d3f72e47ea289ea80c9685f2292f5b801
 
 ### 2. FILMX 卡文件（我们提供的）
 
+> **下载**：[`artifacts/FILMX-card/`](../artifacts/FILMX-card/)（整个目录，13 个文件）
+> 或者在 GitHub 右侧 Releases 里下载 `FILMX-1.0-card.zip`（同一个目录打成的包）。
+> 许可与出处见 [`artifacts/FILMX-card/LICENSES-NOTES.md`](../artifacts/FILMX-card/LICENSES-NOTES.md)。
+
 一个文件夹，里面是卡上要放的这些文件（**相机读的文件必须全大写英文、8.3 文件名、放卡根目录**）：
 
 | 文件 | 大小 | 是什么 |
