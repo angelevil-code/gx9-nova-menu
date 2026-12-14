@@ -46,7 +46,7 @@ survives a power-off; pull the card and the camera is stock. Nothing is written 
 
 | 步 | 手上做什么 | 你会看到什么 |
 |---|---|---|
-| **1 · 卡上放什么** | 把 [`artifacts/NAVV68.BIN`](artifacts/NAVV68.BIN) 改名成 `GX9LDR.BIN`，和 `NOVAHOLD.CFG`、`NOVALU0.BIN` … `NOVALU5.BIN`、`GX9FS.VER` 一起放在**卡根目录**（不要进 `DCIM`，不要建文件夹） | 卡根 8 个文件；`GX9FS.VER` 里应写着 `payload navv68 15272 B` |
+| **1 · 卡上放什么** | 把 [`artifacts/NAVV68.BIN`](artifacts/NAVV68.BIN) 改名成 `GX9LDR.BIN`，和 `NOVAHOLD.CFG`、`NOVALU0.BIN` … `NOVALU5.BIN` 一起放在**卡根目录**（不要进 `DCIM`，不要建文件夹）。`GX9FS.VER` 与 `NOVALU.TXT` 也一起放上更省心 | 卡根**至少 8 个**（BIN + CFG + 六支 look）就能跑；加上 `GX9FS.VER` / `NOVALU.TXT` / `怎么用-长按.txt` 更完整。`GX9FS.VER` 里应写着 `payload navv68 15272 B` |
 | **2 · 开机** | 安全弹出卡 → 插卡 → 开机 → 等 5–10 秒 | 取景整幅变了色（默认第一支 `PORTRA4`）；菜单、按钮、回放、快门声一切照旧。没反应就关机再开一次 |
 | **3 · 长按切** | 按住 **Fn2** 不放，心里数 1 秒（≥0.6 秒），**画面一变就松** | 切到下一支。按住不连切；要再切，松手再长按。**短按什么都不发生**（相机的 Fn2 功能照常） |
 | **4 · 关机再开** | 正常关机 → 再开机 | 还是上次那一支。想回原厂：长按到 `OFF`，或直接**拔卡** |
