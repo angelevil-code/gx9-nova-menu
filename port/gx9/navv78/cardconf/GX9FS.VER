@@ -1,0 +1,10 @@
+GX9FS 1.0
+build   2026-12-14
+payload navv78  19504 B  sha256 066e99979850781d
+site    0x0403F31E   (one hook, 12 firmware bytes; sites=1 in every slot)
+looks   PORTRA4 PORTRA8 UMAX400 250D 500T TRIX400 OFF
+serial  ALL start with 47 (our mark); slot0 = 47BEE0A2
+engine  spectral_film_lut (MIT) + character layer
+names   TOASTGATE=1: the relay paints them only in the live view (0x05EC0B4C==0x1001);
+        leaving the live view erases the rectangle once.  TOASTGATE=0 = always draw.
+made by gx9-nova-menu

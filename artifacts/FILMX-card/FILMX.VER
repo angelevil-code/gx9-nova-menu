@@ -1,7 +1,9 @@
 FILMX 1.0
 build   2026-12-14
-payload navv77  18916 B  sha256 793fa97c89ee152f
+payload navv78  19504 B  sha256 066e99979850781d
 site    0x0403F31E   (one hook, 12 firmware bytes)
 looks   9 + OFF (long-press Fn2 cycles)
+gate    TOASTGATE=1: the name is drawn only while 0x05EC0B4C reads 0x1001 (live view);
+        leaving the live view erases the rectangle once.  TOASTGATE=0 = always draw.
 engine  spectral_film_lut (MIT) + character layer; community: Leica/Ricoh (MIT + Commons Clause)
 made by gx9-nova-menu
