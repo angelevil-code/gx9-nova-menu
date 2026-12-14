@@ -1,0 +1,5 @@
+slot0 .. slot4   本卡的五支 look（内容以卡上 NOVALU0..4.BIN 为准）
+slot5            OFF = 原厂（没有 NOVALU5.BIN）
+注意：LOOKS=6。想放第 6 支 look，把文件命名为 NOVALU5.BIN 即可；想放更多支，
+      加 NOVALU6..11.BIN 并把 NOVAHOLD.CFG 的 LOOKS 改成 7..12。
+本卡是 navv74「无任务」版：日志里 task=none fsm=relay 就对了。
