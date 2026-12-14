@@ -52,7 +52,7 @@ LICENSE-spectral_film_lut.txt  MIT 原文
 - 目录 / id：`<品牌>-<型号>-<ISO>[-<光型>][-bw]`，全小写、连字符、无空格。
   例：`kodak-portra400-400`、`kodak-5207-250d-250`、`fuji-pro160c-160`、`kodak-trix400-400-bw`。
 - 屏幕名（≤8 字符，`[A-Z0-9]`）：唯一口径是工作区内的屏幕名表（未随仓库发布）；`INDEX.md` 与 `metrics.json`
-  都有 `screen` 列/字段。**待确认：`kodak-5247ii-100`**（`LOOK-NAMES.md` 未覆盖 5247 II，本库暂用 `5247II`）。
+  都有 `screen` 列/字段。**待确认：`kodak-5247ii-100`**（`屏幕名表` 未覆盖 5247 II，本库暂用 `5247II`）。
 
 ## 4. 参数（32 支完全一致）
 

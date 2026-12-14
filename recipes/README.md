@@ -31,7 +31,10 @@ python tools/cube2novalut.py out/vision3/portra-400/portra-400.cube -o NOVALU0.B
 
 - `build_*` 脚本生成时会**自己调用** `cube2novalut.py --fit`；上面第 2 步只是把同一步单独跑一次、方便核对。
 - 脚本用 `ROOT = HERE.parents[1]` 推导仓库根，所以它们必须待在**仓库根下第二层**
-  （`recipes/<名字>/`）。挪到别处（例如 `tools/xxx/`）会让 `ROOT` 指错。**脚本本体没有为发布做任何改动。**
+  （`recipes/<名字>/`）。挪到别处（例如 `tools/xxx/`）会让 `ROOT` 指错。
+- **发布版与工作区版的差别只有字符串**：把 `private/…` 这样的内部路径改成 `recipes/…`、
+  把内部表名改成"屏幕名表（未随仓库发布）"，共 31 处，**逻辑、行数、参数一字未动**
+  （`python -m py_compile` 通过；两侧的差可用 `diff` 逐行核对）。
 - **不能在干净克隆里一条命令跑完**：两个生成器依赖工作区里的 `out/luts/build/`（渲染与配方库）
   和 `.tmp_*` 缓存，`out/` 不进仓库。这里给的是"我们怎么算的"的完整过程，不是一键复现包；
   要复算六支卡表，见 `reports/` 里对应的构建记录。
