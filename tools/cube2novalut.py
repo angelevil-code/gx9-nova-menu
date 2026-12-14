@@ -75,8 +75,28 @@ TITLE IS METADATA ONLY
 usage
     python tools/cube2novalut.py in.cube -o out/NOVALUT.BIN [--gamut auto|delta|clip|extend]
                                      [--title TEXT] [--serial 0x...] [--meta]
+                                     [--fit [--fit-samples N] [--fit-iter K]
+                                            [--fit-weight-gray W]]
     python tools/cube2novalut.py --selftest        (also cross-checks gen_lut_bin + mk_invert_lut)
     python tools/cube2novalut.py --inspect FILE
+
+THE LEAST-SQUARES FIT (--fit), AND WHY IT IS DONE IN YCbCr
+    Default (--sample): each of the 729 nodes is the .cube value at that lattice point.
+    --fit: trilinear interpolation is LINEAR in the 729 node values, so the values that make
+    the interpolated surface closest to the .cube can be solved directly: A^T A is 729x729,
+    A^T y is 729x3, and the answer is the minimum-norm correction to the point-sample table
+    (numpy.linalg.lstsq).  Nodes that no in-gamut pixel can reach therefore keep the --gamut
+    policy value.  The result is quantised to 6 bit and re-fitted 2-3 times to spread the
+    rounding error; the best round on an independent validation grid is kept, so --fit never
+    returns a table that measures worse than --sample.
+    The fit runs in the CARD space -- the YCbCr lattice (docs/LUT-PIPELINE.md 8.2), not an
+    RGB lattice: the camera converts to BT.601 YCbCr and interpolates at Y/Cb/Cr codes.  That
+    matters: only 121 of the 729 nodes are inside the RGB gamut and ~420 are ever touched by
+    an in-gamut pixel, so a fit that scores +3 dB on an RGB 9^3 lattice is not what this
+    hardware can reproduce (reports/lut-fit-2026-12-13.md has the measured card-domain
+    numbers).
+    Output is the same 2948-byte file with the same header; only the 729 node values, the
+    serial and the CRC change.  --fit needs numpy; the --sample path does not.
 """
 from __future__ import annotations
 
@@ -291,6 +311,339 @@ def build_table(size, dmin, dmax, vals, gamut="delta"):
         lut[at + 2] = cr
         at += 3
     return bytes(lut)
+
+
+# --------------------------------------------------------------------------- least squares fit
+# WHY THE FIT EXISTS
+#   Trilinear interpolation is LINEAR in the 729 node values.  Point sampling ("--sample", the
+#   default) sets each node to the .cube's value AT that lattice point; least squares instead
+#   chooses all 729 values together so that the interpolated surface is as close as possible to
+#   the .cube over the RGB cube that real pixels occupy.  Point sampling is only optimal for a
+#   function that is close to linear inside every cell; on a curved or clipped one the fit moves
+#   the error out of the cell interiors and into the (unused) out-of-gamut nodes.
+#
+# THE SPACE MATTERS (the intuition from an RGB lattice does NOT carry over)
+#   The card's lattice is YCbCr, not RGB (docs/LUT-PIPELINE.md 8.2): the hardware converts the
+#   pixel to BT.601 YCbCr, interpolates at Y/Cb/Cr code positions 0,32,...,224,255 and converts
+#   the result back.  So the fit runs in that space.  Only 121 of the 729 nodes are inside the
+#   RGB gamut and only ~403 are ever touched by an in-gamut pixel; the other ~326 nodes are
+#   unobservable and keep the --gamut point-sample value (that is what the prior below does).
+#   Fitting a 9^3 *RGB* lattice instead would score higher in an RGB-domain experiment but the
+#   resulting table is not what this camera interpolates.
+#
+# THE PRIOR
+#   The normal equations are solved for the minimum-norm correction relative to the point-sample
+#   table:  w = w_sample + argmin ||A w - y||  with the smallest possible correction.  That is
+#   exactly the pseudo-inverse solution, so unobservable / ill-conditioned nodes stay at the
+#   --gamut policy values instead of drifting.  Quantisation is then refined by re-solving the
+#   residual 2 times; the best of {point sample, each round} on an independent validation grid
+#   is kept, so --fit never returns a table that measures worse than --sample.
+FIT_SPACE = "YCbCr 9^3 (BT.601 full range -- the card's lattice, not RGB)"
+FIT_DEFAULT_SAMPLES = 32768      # 32^3 uniform RGB points + 65 grey-axis points
+FIT_DEFAULT_ITER = 2             # quantise-then-refit rounds
+FIT_DEFAULT_GRAY = 8.0           # weight of a grey-axis sample vs a cube sample
+                                 # (2.0 lets a strong log/mono cube lose up to 5 dB on the
+                                 #  grey axis; 8.0 recovers most of it for <=0.1 dB of MSE)
+FIT_GRAY_POINTS = 65
+FIT_VALIDATE_K = 25              # 25^3 grid (39,337 colours) picks the best quantisation round
+FIT_VALIDATE_GRAY = 33
+FIT_RCOND = 1e-6
+FIT_VERSION = 1
+
+
+def _numpy():
+    try:
+        import numpy as np
+    except ImportError:                                   # pragma: no cover
+        raise SystemExit("--fit needs numpy (pip install numpy); the default --sample path does "
+                         "not")
+    return np
+
+
+def _cube_np(np, size, vals):
+    """the .cube values as a [b][g][r][3] array (file order, red fastest)."""
+    return np.asarray(vals, np.float64).reshape(size, size, size, 3)
+
+
+def sample_cube_np(np, cube, dmin, dmax, pts):
+    """vectorised sample_cube(): pts (N,3) in .cube input units, positions clamped to the domain."""
+    size = cube.shape[0]
+    dmin = np.asarray(dmin, np.float64)
+    dmax = np.asarray(dmax, np.float64)
+    t = (pts - dmin) / (dmax - dmin)
+    t = np.clip(t, 0.0, 1.0) * (size - 1)
+    i0 = np.minimum(np.floor(t).astype(np.int64), size - 2)
+    f = t - i0
+    r0, g0, b0 = i0[:, 0], i0[:, 1], i0[:, 2]
+    fr, fg, fb = f[:, 0], f[:, 1], f[:, 2]
+    out = np.zeros((pts.shape[0], 3))
+    for db in (0, 1):
+        wb = fb if db else 1.0 - fb
+        for dg in (0, 1):
+            wg = fg if dg else 1.0 - fg
+            for dr in (0, 1):
+                wr = fr if dr else 1.0 - fr
+                out += (wb * wg * wr)[:, None] * cube[b0 + db, g0 + dg, r0 + dr]
+    return out
+
+
+def _rgb8_to_ycc_u(np, rgb8):
+    """RGB (8-bit units) -> u = (Y, Cb-128, Cr-128) -- the card's BT.601 full-range conversion."""
+    r, g, b = rgb8[:, 0], rgb8[:, 1], rgb8[:, 2]
+    y = 0.299 * r + 0.587 * g + 0.114 * b
+    return np.stack([y, (b - y) / 1.772, (r - y) / 1.402], -1)
+
+
+def _rgb8_to_ycc_pos(np, rgb8):
+    """RGB (8-bit units) -> the RAW YCbCr codes (0..255) that index the lattice."""
+    u = _rgb8_to_ycc_u(np, rgb8)
+    u[:, 1] += 128.0
+    u[:, 2] += 128.0
+    return u
+
+
+def _ycc_u_to_rgb8(np, u):
+    y, cb, cr = u[:, 0], u[:, 1], u[:, 2]
+    return np.stack([y + 1.402 * cr,
+                     y - 0.344136 * cb - 0.714136 * cr,
+                     y + 1.772 * cb], -1)
+
+
+def _lattice_weights(np, q):
+    """RAW 8-bit (Y, Cb, Cr) codes -> (8 surrounding node indices, interpolation weights).
+
+    Node positions are 0,32,...,224,255 on every axis: the last cell is 31 codes wide, so this
+    is NOT just code/32 -- index 7 uses f = (code-224)/31.  Matches renderlib.apply_bin01.
+    """
+    idx = np.empty((q.shape[0], 8), np.int64)
+    w = np.empty((q.shape[0], 8))
+    fi = []
+    for ax in range(3):
+        t = np.clip(q[:, ax], 0.0, 255.0)
+        u = t / 32.0
+        i = np.floor(u).astype(np.int64)
+        f = u - i
+        hi = i >= 7
+        fi.append((np.where(hi, 7, i), np.where(hi, (t - 224.0) / 31.0, f)))
+    for c in range(8):
+        dr, dcb, dcr = c & 1, (c >> 1) & 1, (c >> 2) & 1
+        w[:, c] = ((fi[0][1] if dr else 1.0 - fi[0][1])
+                   * (fi[1][1] if dcb else 1.0 - fi[1][1])
+                   * (fi[2][1] if dcr else 1.0 - fi[2][1]))
+        idx[:, c] = ((fi[0][0] + dr) * 9 + (fi[1][0] + dcb)) * 9 + (fi[2][0] + dcr)
+    return idx, w
+
+
+def _v6_axis(np, c):
+    """6-bit node code -> the 8-bit code the hardware interpolates (identity-exact at 8n)."""
+    return np.where(c <= 56.0, 4.0 * c, 224.0 + (c - 56.0) * 31.0 / 7.0)
+
+
+def _codes_to_u(np, codes):
+    c = np.asarray(codes, np.float64)
+    return np.stack([_v6_axis(np, c[:, 0]), _v6_axis(np, c[:, 1]) - 128.0,
+                     _v6_axis(np, c[:, 2]) - 128.0], -1)
+
+
+def _u_to_codes(np, u):
+    """u (8-bit units) -> the nearest 6-bit node codes (inverse of the identity-exact mapping)."""
+    q8 = np.stack([u[:, 0], u[:, 1] + 128.0, u[:, 2] + 128.0], -1)
+    c = np.where(q8 <= 224.0, q8 / 4.0, 56.0 + (q8 - 224.0) * 7.0 / 31.0)
+    return np.clip(np.floor(c + 0.5), 0, 63).astype(np.uint8)
+
+
+def _render_codes(np, codes, idx, w):
+    """the 729 node values interpolated at the samples: (N,3) in u units."""
+    u = _codes_to_u(np, codes)
+    out = np.zeros((idx.shape[0], 3))
+    for c in range(8):
+        out += w[:, c][:, None] * u[idx[:, c]]
+    return out
+
+
+def _sample_grid(np, k, n_gray=FIT_GRAY_POINTS):
+    """a k^3 grid over RGB [0,1] (endpoints included) plus the grey axis."""
+    g = np.linspace(0.0, 1.0, k)
+    bb, gg, rr = np.meshgrid(g, g, g, indexing="ij")
+    pts = np.stack([rr, gg, bb], -1).reshape(-1, 3)
+    t = np.linspace(0.0, 1.0, n_gray)
+    return pts, np.stack([t, t, t], -1)
+
+
+def _min_norm_solve(np, G, rhs, evecs, evals, rcond=FIT_RCOND):
+    """delta = (G (x) K)^+ rhs with K = evecs diag(evals) evecs^T  ->  the smallest correction.
+
+    np.linalg.lstsq drops the (near-)null space of G, which is what keeps unobservable nodes at
+    the point-sample value instead of letting a tiny eigenvalue blow the solution up.
+    """
+    rt = rhs @ evecs
+    sol = np.zeros((NODES, 3))
+    for j in range(3):
+        sol[:, j] = np.linalg.lstsq(G, rt[:, j] / evals[j], rcond=rcond)[0]
+    return sol @ evecs.T
+
+
+def fit_table(size, dmin, dmax, vals, gamut="delta", n_samples=FIT_DEFAULT_SAMPLES,
+              n_iter=FIT_DEFAULT_ITER, weight_gray=FIT_DEFAULT_GRAY, rcond=FIT_RCOND):
+    """least-squares 9^3 table.  Returns (2916 B of 729 x {Y,Cb,Cr} codes, info dict).
+
+    Model = the card's (docs/LUT-PIPELINE.md 8.2): RGB -> BT.601 YCbCr, trilinear interpolation
+    on the YCbCr lattice at codes 0,32,...,224,255, output -> RGB (clipped by the display path).
+    Objective = RGB MSE over the RGB cube; `prior` (the --gamut point-sample table) is the
+    regulariser: the solve returns the minimum-norm correction relative to it.
+    """
+    np = _numpy()
+    if n_samples < 1000:
+        raise SystemExit("--fit-samples must be >= 1000")
+    if n_iter < 0:
+        raise SystemExit("--fit-iter must be >= 0")
+    if weight_gray < 0:
+        raise SystemExit("--fit-weight-gray must be >= 0")
+
+    prior = build_table(size, dmin, dmax, vals, gamut=gamut)
+    prior_codes = np.frombuffer(prior, np.uint8).reshape(NODES, 3).copy()
+    cube = _cube_np(np, size, vals)
+    achromatic = cube_is_achromatic(vals)
+
+    # k = ceil(n^(1/3)) rounded to the nearest integer: the sidecar stores the ACTUAL count
+    # (k^3 + gray), so feeding it back must land on the same grid -> same table (byte-identical).
+    k = max(2, int(n_samples ** (1.0 / 3.0) + 0.5))
+    pts, gray = _sample_grid(np, k)
+    wgt = np.concatenate([np.ones(len(pts)), np.full(len(gray), float(weight_gray))])
+    pts = np.vstack([pts, gray])
+
+    target8 = sample_cube_np(np, cube, dmin, dmax, pts) * 255.0
+    q = _rgb8_to_ycc_u(np, pts * 255.0)              # camera input, 8-bit codes
+    z = _rgb8_to_ycc_u(np, target8)                  # target, u units
+    idx, w0 = _lattice_weights(np, _rgb8_to_ycc_pos(np, pts * 255.0))
+
+    sq = np.sqrt(wgt)[:, None]
+    w = w0 * sq                                      # A^T A and A^T b both use this
+    zw = z * sq
+    G = np.zeros((NODES, NODES))
+    B = np.zeros((NODES, 3))
+    for c in range(8):
+        for c2 in range(8):
+            G += np.bincount((idx[:, c] * NODES + idx[:, c2]).ravel(),
+                             weights=w[:, c] * w[:, c2],
+                             minlength=NODES * NODES).reshape(NODES, NODES)
+        for j in range(3):
+            B[:, j] += np.bincount(idx[:, c], weights=w[:, c] * zw[:, j], minlength=NODES)
+
+    N = np.array([[1.0, 0.0, 1.402],
+                  [1.0, -0.344136, -0.714136],
+                  [1.0, 1.772, 0.0]])
+    K = N.T @ N
+    evals, evecs = np.linalg.eigh(K)
+    prior_u = _codes_to_u(np, prior_codes)
+
+    candidates = [prior_codes]
+    if achromatic:
+        # a grey cube must stay *exactly* grey: fit the Y nodes only, keep Cb = Cr = 32 (the
+        # payload, the verifier and the hardware identity convention all rely on that)
+        dy = np.linalg.lstsq(G, B[:, 0] - G @ prior_u[:, 0], rcond=rcond)[0]
+        u = prior_u.copy()
+        u[:, 0] += dy
+        codes = _u_to_codes(np, u)
+        codes[:, 1] = 32
+        codes[:, 2] = 32
+        candidates.append(codes)
+        for _ in range(n_iter):
+            res = z[:, 0] - _render_codes(np, codes, idx, w0)[:, 0]
+            rw = res * np.sqrt(wgt)
+            b2 = np.zeros(NODES)
+            for c in range(8):
+                b2 += np.bincount(idx[:, c], weights=w[:, c] * rw, minlength=NODES)
+            dy = np.linalg.lstsq(G, b2, rcond=rcond)[0]
+            u = _codes_to_u(np, codes)
+            u[:, 0] += dy
+            codes = _u_to_codes(np, u)
+            codes[:, 1] = 32
+            codes[:, 2] = 32
+            candidates.append(codes)
+    else:
+        u = prior_u + _min_norm_solve(np, G, B - G @ prior_u, evecs, evals, rcond)
+        candidates.append(_u_to_codes(np, u))
+        for _ in range(n_iter):
+            res = z - _render_codes(np, candidates[-1], idx, w0)
+            rw = res * sq
+            B2 = np.zeros((NODES, 3))
+            for c in range(8):
+                for j in range(3):
+                    B2[:, j] += np.bincount(idx[:, c], weights=w[:, c] * rw[:, j],
+                                            minlength=NODES)
+            u = _codes_to_u(np, candidates[-1]) + _min_norm_solve(np, G, B2, evecs, evals, rcond)
+            candidates.append(_u_to_codes(np, u))
+
+    # keep the best quantisation round on an independent grid (the display clips its output, so
+    # score the clipped RGB the same way the verifier and the previews do)
+    vgrid, vgray = _sample_grid(np, FIT_VALIDATE_K, FIT_VALIDATE_GRAY)
+    vpts = np.vstack([vgrid, vgray])
+    vwt = np.concatenate([np.ones(len(vgrid)), np.full(len(vgray), float(weight_gray))])
+    vtgt = sample_cube_np(np, cube, dmin, dmax, vpts)
+    vidx, vw = _lattice_weights(np, _rgb8_to_ycc_pos(np, vpts * 255.0))
+    objs = []
+    for cand in candidates:
+        rgb = np.clip(_ycc_u_to_rgb8(np, _render_codes(np, cand, vidx, vw)) / 255.0, 0.0, 1.0)
+        # score with the SAME weights as the solve, so --fit-weight-gray is not silently
+        # dropped at the selection step
+        objs.append(float(np.average(np.mean((rgb - vtgt) ** 2, axis=1), weights=vwt)))
+    best = int(np.argmin(objs))
+    for i, o in enumerate(objs):        # a tie resolves to the earliest candidate (prior first)
+        if o <= objs[best] * (1.0 + 1e-6) + 1e-15:
+            best = i
+            break
+    codes = candidates[best]
+
+    delta = np.abs(codes.astype(np.int16) - prior_codes.astype(np.int16))
+    info = dict(
+        version=FIT_VERSION, space=FIT_SPACE, rcond=float(rcond),
+        samples=int(len(pts)), grid=int(k), gray_points=FIT_GRAY_POINTS,
+        iter=int(n_iter), weight_gray=float(weight_gray),
+        candidates=len(candidates), chosen=best,
+        objectives=[float("%.12g" % o) for o in objs],
+        gain=float(1.0 - objs[best] / objs[0]) if objs[0] > 0 else 0.0,
+        db_gain=(float(10.0 * math.log10(objs[0] / objs[best])) if objs[0] > 0 and
+                 objs[best] > 0 else 0.0),
+        observable=int(np.count_nonzero(G.diagonal() > 0.0)),
+        free=int(np.count_nonzero(G.diagonal() == 0.0)),
+        rail=int(np.count_nonzero((codes <= 0) | (codes >= 63))),
+        node_delta_mean=float(delta.mean()), node_delta_max=int(delta.max()),
+        code_min=int(codes.min()), code_max=int(codes.max()))
+    return codes.tobytes(), info
+
+
+# --------------------------------------------------------------------------- 9^3 quality metric
+PSNR9_SURFACES = ("all", "real", "gray")
+
+
+def psnr9(size, dmin, dmax, vals, codes, grid=17):
+    """PSNR of a 9^3 card table against the source .cube, on three statistical surfaces.
+
+    grid x grid x grid RGB colours (endpoints included, exactly the cube-ingest grid, so the
+    published 41.72 / 39.65 / 38.25 / 36.28 / 33.40 / 19.19 dB reproduce):
+      all   every colour in the RGB cube
+      real  lum 0.05..0.95 and sat < 0.5  (the "realistic picture" subset of the report)
+      gray  sat < 0.02 (the grey axis and its immediate neighbourhood)
+    """
+    np = _numpy()
+    pts, _ = _sample_grid(np, grid, 1)
+    idx, w = _lattice_weights(np, _rgb8_to_ycc_pos(np, pts * 255.0))
+    src = sample_cube_np(np, _cube_np(np, size, vals), dmin, dmax, pts)
+    got = np.clip(_ycc_u_to_rgb8(np, _render_codes(np, codes, idx, w)) / 255.0, 0.0, 1.0)
+    lum = 0.2126 * pts[:, 0] + 0.7152 * pts[:, 1] + 0.0722 * pts[:, 2]
+    sat = pts.max(1) - pts.min(1)
+    out = dict(grid=int(grid))
+    masks = dict(all=np.ones(len(pts), bool), real=(lum > 0.05) & (lum < 0.95) & (sat < 0.5),
+                 gray=sat < 0.02)
+    for name in PSNR9_SURFACES:
+        e = src[masks[name]] - got[masks[name]]
+        mse = float(np.mean(e ** 2))
+        out["psnr_" + name] = 99.0 if mse <= 1e-12 else float(10.0 * math.log10(1.0 / mse))
+    e = np.abs(src - got) * 255.0
+    out.update(mean=float(e.mean()), p99=float(np.percentile(e, 99)), max=float(e.max()),
+               psnr=out["psnr_all"], passes=bool(out["psnr_all"] >= 24.0))
+    return out
 
 
 # --------------------------------------------------------------------------- packing / file
@@ -655,6 +1008,100 @@ def selftest(verbose: bool = True) -> int:
     print("       out-of-gamut nodes, %d still land on the identity value by rounding)"
           % (out_of_gamut - 604))
 
+    # ---- least-squares fit (--fit)
+    try:
+        import numpy as _np
+    except ImportError:                                   # pragma: no cover
+        _np = None
+    if _np is None:
+        ck(True, "--fit selftest skipped (numpy not installed)")
+    else:
+        np = _np
+        rnd2 = random.Random(20261213)
+        pts = [(rnd2.random(), rnd2.random(), rnd2.random()) for _ in range(64)]
+        icube33 = _identity_cube(33)
+        arr = np.asarray(pts, np.float64)
+        carr = _cube_np(np, 33, icube33[3])
+        v_np = sample_cube_np(np, carr, icube33[1], icube33[2], arr)
+        v_sc = np.asarray([sample_cube(33, icube33[1], icube33[2], icube33[3], list(p), False)
+                           for p in pts])
+        ck(float(np.abs(v_np - v_sc).max()) < 1e-12,
+           "the vectorised .cube sampler equals the scalar one (64 random points)",
+           "%.2e" % float(np.abs(v_np - v_sc).max()))
+
+        def _pos(ix):
+            return np.where(ix < 8, ix * 32.0, 255.0)
+
+        qq = np.array([[0.0, 0.0, 0.0], [255.0, 255.0, 255.0], [37.5, 128.0, 250.0],
+                       [224.0, 32.0, 255.0], [31.9, 96.5, 160.25]])
+        idx, wq = _lattice_weights(np, qq)
+        rec = np.stack([np.sum(wq * _pos(idx // 81), 1),
+                        np.sum(wq * _pos((idx // 9) % 9), 1),
+                        np.sum(wq * _pos(idx % 9), 1)], -1)
+        ck(float(np.abs(rec - qq).max()) < 1e-12 and float(np.abs(wq.sum(1) - 1.0).max()) < 1e-12,
+           "the eight lattice weights sum to 1 and reproduce the input code",
+           "%.2e" % float(np.abs(rec - qq).max()))
+
+        ident9 = _identity_cube(9)
+        t_id9, info_id9 = fit_table(*ident9, gamut="delta", n_samples=8000, n_iter=1)
+        ck(t_id9 == _identity_table(),
+           "fit(identity 9^3) returns the identity table exactly (729/729 nodes)",
+           "chosen %d/%d" % (info_id9["chosen"], info_id9["candidates"]))
+
+        inv9 = _invert_cube(9)
+        t_inv9, _ = fit_table(*inv9, gamut="extend", n_samples=8000, n_iter=1)
+        ck(t_inv9 == _invert_table(),
+           "fit(invert 9^3, --gamut extend) returns the invert table exactly")
+
+        n2 = 17
+        curved = []
+        for b in range(n2):
+            for g in range(n2):
+                for r in range(n2):
+                    curved.append((math.sin(r / (n2 - 1) * 1.2) * 0.6 + 0.2,
+                                   (g / (n2 - 1)) ** 2,
+                                   (b / (n2 - 1)) ** 0.5))
+        t_crv, info_crv = fit_table(n2, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], curved,
+                                    gamut="delta", n_samples=20000, n_iter=2)
+        smp_codes = np.frombuffer(build_table(n2, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], curved,
+                                              gamut="delta"), np.uint8).reshape(NODES, 3)
+        fit_codes = np.frombuffer(t_crv, np.uint8).reshape(NODES, 3)
+        m_s = psnr9(n2, [0, 0, 0], [1, 1, 1], curved, smp_codes)
+        m_f = psnr9(n2, [0, 0, 0], [1, 1, 1], curved, fit_codes)
+        ck(m_f["psnr_all"] > m_s["psnr_all"] + 0.5,
+           "fit beats point sampling on a curved 17^3 cube (%.2f -> %.2f dB)"
+           % (m_s["psnr_all"], m_f["psnr_all"]),
+           "%+.2f dB, chosen %d/%d" % (m_f["psnr_all"] - m_s["psnr_all"],
+                                       info_crv["chosen"], info_crv["candidates"]))
+        ck(int(fit_codes.min()) >= 0 and int(fit_codes.max()) <= 63,
+           "--fit node values are 6-bit codes in 0..63 (no overflow)",
+           "%d..%d" % (fit_codes.min(), fit_codes.max()))
+        t_rt, info_rt = fit_table(n2, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], curved,
+                                  gamut="delta", n_samples=info_crv["samples"], n_iter=2)
+        ck(t_rt == t_crv,
+           "the sidecar sample count reproduces the table byte-identically",
+           "n=%d -> grid %d" % (info_crv["samples"], info_rt["grid"]))
+
+        mono = []
+        n3 = 13
+        for b in range(n3):
+            for g in range(n3):
+                for r in range(n3):
+                    v = 0.299 * r / (n3 - 1) + 0.587 * g / (n3 - 1) + 0.114 * b / (n3 - 1)
+                    mono.append((v * v, v * v, v * v))
+        t_mono, _ = fit_table(n3, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], mono, gamut="extend",
+                              n_samples=8000, n_iter=1)
+        cm = np.frombuffer(t_mono, np.uint8).reshape(NODES, 3)
+        ck(int(np.abs(cm[:, 1].astype(int) - 32).max()) == 0
+           and int(np.abs(cm[:, 2].astype(int) - 32).max()) == 0,
+           "fit on a grey cube keeps Cb/Cr exactly 32 (true greyscale)",
+           "max |Cb-32|=%d" % int(np.abs(cm[:, 1].astype(int) - 32).max()))
+
+        fit_packed = pack(t_crv)
+        fit_raw = build_file(fit_packed, content_serial(fit_packed))
+        ck(parse(fit_raw)["why"] == "ok" and len(fit_raw) == FILE_LEN,
+           "a --fit table packs into a valid 2948 B card file", parse(fit_raw)["why"])
+
     print("cube2novalut selftest: %d checks, %d failed" % (n[0], len(fails)))
     return 1 if fails else 0
 
@@ -678,6 +1125,14 @@ def explain() -> int:
     print("  looks lose detail between nodes; the preview shows the cost.  --gamut clip is the")
     print("  only mode that matches gen_lut_bin.py byte for byte; delta/extend deliberately fix")
     print("  the 604 out-of-gamut nodes that make an identity cube non-identity under clip.")
+    print()
+    print("  --fit        : least squares in the card YCbCr lattice instead of point sampling.")
+    print("                 Trilinear interpolation is linear in the 729 node values, so the")
+    print("                 minimum-norm correction to the point-sample table is solved with")
+    print("                 numpy.linalg.lstsq, quantised to 6 bit and refitted 2-3 times; the")
+    print("                 best round on an independent grid is kept.  Unobservable nodes")
+    print("                 keep the --gamut value.  Same 2948 B file, fit values + new")
+    print("                 serial/CRC.  Needs numpy; --sample is the default.")
     return 0
 
 
@@ -707,6 +1162,17 @@ def main() -> int:
     ap.add_argument("--title", default=None)
     ap.add_argument("--serial", default=None)
     ap.add_argument("--meta", action="store_true", help="write <out>.meta.json next to the BIN")
+    ap.add_argument("--fit", action="store_true",
+                    help="least-squares fit the 729 nodes in the card's YCbCr lattice instead of "
+                         "point sampling")
+    ap.add_argument("--sample", action="store_true",
+                    help="point-sample the .cube at its lattice points (the default)")
+    ap.add_argument("--fit-samples", type=int, default=FIT_DEFAULT_SAMPLES,
+                    help="uniform RGB sample points for --fit (default %d)" % FIT_DEFAULT_SAMPLES)
+    ap.add_argument("--fit-iter", type=int, default=FIT_DEFAULT_ITER,
+                    help="quantise-then-refit rounds for --fit (default %d)" % FIT_DEFAULT_ITER)
+    ap.add_argument("--fit-weight-gray", type=float, default=FIT_DEFAULT_GRAY,
+                    help="weight of a grey-axis sample for --fit (default %g)" % FIT_DEFAULT_GRAY)
     ap.add_argument("--inspect", type=Path)
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--explain", action="store_true")
@@ -719,11 +1185,24 @@ def main() -> int:
         return explain()
     if not a.cube or not a.out:
         ap.error("give IN.cube -o OUT (or --selftest / --inspect / --explain)")
+    if a.fit and a.sample:
+        ap.error("--fit and --sample are mutually exclusive (--sample is the default)")
     size, dmin, dmax, vals, title = read_cube(a.cube)
     gamut = a.gamut
     if gamut == "auto":
         gamut = "extend" if (cube_has_hdr(vals) or cube_is_achromatic(vals)) else "delta"
-    table = build_table(size, dmin, dmax, vals, gamut=gamut)
+    finfo = None
+    if a.fit:
+        table, finfo = fit_table(size, dmin, dmax, vals, gamut=gamut,
+                                 n_samples=a.fit_samples, n_iter=a.fit_iter,
+                                 weight_gray=a.fit_weight_gray)
+        sample_table = build_table(size, dmin, dmax, vals, gamut=gamut)
+        import numpy as _np
+        ms = psnr9(size, dmin, dmax, vals, _np.frombuffer(sample_table, _np.uint8).reshape(NODES, 3))
+        mf = psnr9(size, dmin, dmax, vals, _np.frombuffer(table, _np.uint8).reshape(NODES, 3))
+        finfo["psnr9"] = {"grid": ms["grid"], "sample": ms, "fit": mf}
+    else:
+        table = build_table(size, dmin, dmax, vals, gamut=gamut)
     nodes = pack(table)
     if a.serial:
         serial = int(a.serial, 0) & 0xFFFFFFFF
@@ -738,6 +1217,22 @@ def main() -> int:
     print("cube    : %s  size=%d  domain=[%s]..[%s]  title=%r"
           % (a.cube, size, dmin, dmax, title))
     print("gamut   : %s%s" % (gamut, " (auto)" if a.gamut == "auto" else ""))
+    if finfo is not None:
+        print("fit     : %s" % finfo["space"])
+        print("fit     : %d samples (%d^3 grid + %d grey axis, grey weight %g), %d refit round(s)"
+              % (finfo["samples"], finfo["grid"], finfo["gray_points"], finfo["weight_gray"],
+                 finfo["iter"]))
+        print("fit     : candidate %d/%d  objective %.4f of the point-sample table  (%+.2f dB)"
+              % (finfo["chosen"], finfo["candidates"],
+                 1.0 - finfo["gain"] if finfo["gain"] else 1.0, finfo["db_gain"]))
+        print("fit     : %d/729 nodes observable from in-gamut pixels, %d kept at the --gamut "
+              "point sample" % (finfo["observable"], finfo["free"]))
+        print("fit     : node |delta| mean %.2f max %d (6-bit units); %d nodes on the 0/63 rail"
+              % (finfo["node_delta_mean"], finfo["node_delta_max"], finfo["rail"]))
+        print("psnr9   : point-sample %.2f dB -> fit %.2f dB (%+.2f)  [17^3 RGB, full cube]"
+              % (ms["psnr_all"], mf["psnr_all"], mf["psnr_all"] - ms["psnr_all"]))
+        print("psnr9   : realistic %.2f -> %.2f   grey axis %.2f -> %.2f"
+              % (ms["psnr_real"], mf["psnr_real"], ms["psnr_gray"], mf["psnr_gray"]))
     print("wrote   : %s  %d B" % (a.out, len(raw)))
     print("serial  : 0x%08X (%s)" % (serial, src))
     print("crc     : 0x%08X" % struct.unpack_from("<I", raw, 28)[0])
@@ -759,7 +1254,30 @@ def main() -> int:
             "serial": serial,
             "serial_source": src,
             "crc32": struct.unpack_from("<I", raw, 28)[0],
+            "fit": finfo is not None,
         }
+        if finfo is not None:
+            meta.update({
+                "fit_version": finfo["version"],
+                "fit_space": finfo["space"],
+                "fit_samples": finfo["samples"],
+                "fit_grid": finfo["grid"],
+                "fit_gray_points": finfo["gray_points"],
+                "fit_weight_gray": finfo["weight_gray"],
+                "fit_iter": finfo["iter"],
+                "fit_candidates": finfo["candidates"],
+                "fit_chosen": finfo["chosen"],
+                "fit_rcond": finfo["rcond"],
+                "fit_objectives": finfo["objectives"],
+                "fit_gain": finfo["gain"],
+                "fit_db_gain": finfo["db_gain"],
+                "fit_observable": finfo["observable"],
+                "fit_free": finfo["free"],
+                "fit_rail": finfo["rail"],
+                "fit_node_delta_mean": finfo["node_delta_mean"],
+                "fit_node_delta_max": finfo["node_delta_max"],
+                "psnr9": finfo["psnr9"],
+            })
         mp = Path(str(a.out) + ".meta.json")
         mp.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         print("meta    : %s" % mp)

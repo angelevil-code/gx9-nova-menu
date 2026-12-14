@@ -1,7 +1,7 @@
 # gx9-nova-menu
 
-**给 Panasonic Lumix DC-GX9 加实时 LUT：取景画面里看得见，拍出来的 JPEG 里也带着。只改 RAM，插卡即用。**
-*Real-time LUT for the Panasonic Lumix DC-GX9 — visible in the live view and present in the JPEG. RAM-only, from an SD card.*
+**给 Panasonic Lumix DC-GX9 的胶片 look：取景画面里看得见，拍出来的 JPEG 里也带着。一张卡、12 字节固件改动、零界面 —— 长按 Fn2 切六支 look，拔卡回原厂。**
+*Film looks for the Panasonic Lumix DC-GX9 — in the live view and in the JPEG. One SD card, twelve bytes of live code patched in RAM at boot, no UI: hold Fn2 to cycle six looks, pull the card to go back to stock.*
 
 > **[中文](#中文) · [English](#english)**
 
@@ -17,6 +17,71 @@
 > 与 Panasonic 无关联。**只在你自己拥有的机器上、自担风险使用。**
 > Not affiliated with Panasonic. **Use only on hardware you own, at your own risk.**
 > 开始前先读救回手册 / Read [`reports/recovery.md`](reports/recovery.md) first.
+
+---
+
+## 2026-12-14 —— 现在能用的是什么（真机六条验收）
+
+**这不是"探索中"：一张卡、12 字节固件改动、零界面，插上去就能天天拍。**
+
+卡根放一个 **15,272 字节**的 `GX9LDR.BIN` 和六支 look 表；插卡开机，**取景和拍照都带胶片色**；
+**长按 Fn2 0.6 秒**切下一支；**选哪支，关机再开还是哪支**；不想要了就**拔卡** —— 相机立刻回原厂
+（12 字节改的是开机时装进 RAM 的运行代码，**不写 flash、不刷固件包**，重启无卡即无痕）。
+屏幕上不会多出菜单、图标或一个字，**短按 Fn2 完全归相机**。
+
+*In one line: a 15,272-byte payload on the card, twelve bytes of live code patched in RAM at boot,
+no UI. Live view and JPEG both get the look; hold Fn2 for 0.6 s to cycle six looks; the choice
+survives a power-off; pull the card and the camera is stock. Nothing is written to flash.*
+
+| 项 | 值 |
+|---|---|
+| 固件改动 | **12 字节**（`0x0403F31E` 一条 `BL` + 8 B trampoline），**1 个站点**，不写 flash |
+| 界面 | **零**（不画像素、不接管 OSD、不吞按键） |
+| look | **六支 + 原厂位**：`PORTRA4` `PORTRA8` `UMAX400` `250D` `500T` `TRIX400` + `OFF` |
+| 切换 | 长按 Fn2 ≥0.6 秒一次一支；按住不连切；短按零动作 |
+| 持久化 | 选择存相机 RAM（软关机保留）；拔电池回落卡上 `NOVAHOLD.CFG` 的 `LUTSEL0` |
+| 载荷 | [`artifacts/NAVV68.BIN`](artifacts/NAVV68.BIN) · 15,272 B · sha256 `46698a6e…` |
+
+### 三分钟上手
+
+| 步 | 手上做什么 | 你会看到什么 |
+|---|---|---|
+| **1 · 卡上放什么** | 把 [`artifacts/NAVV68.BIN`](artifacts/NAVV68.BIN) 改名成 `GX9LDR.BIN`，和 `NOVAHOLD.CFG`、`NOVALU0.BIN` … `NOVALU5.BIN`、`GX9FS.VER` 一起放在**卡根目录**（不要进 `DCIM`，不要建文件夹） | 卡根 8 个文件；`GX9FS.VER` 里应写着 `payload navv68 15272 B` |
+| **2 · 开机** | 安全弹出卡 → 插卡 → 开机 → 等 5–10 秒 | 取景整幅变了色（默认第一支 `PORTRA4`）；菜单、按钮、回放、快门声一切照旧。没反应就关机再开一次 |
+| **3 · 长按切** | 按住 **Fn2** 不放，心里数 1 秒（≥0.6 秒），**画面一变就松** | 切到下一支。按住不连切；要再切，松手再长按。**短按什么都不发生**（相机的 Fn2 功能照常） |
+| **4 · 关机再开** | 正常关机 → 再开机 | 还是上次那一支。想回原厂：长按到 `OFF`，或直接**拔卡** |
+
+- 完整步骤 / 故障排查表 / 每支 look 的脾气：[`docs/GX9FS-说明书.md`](docs/GX9FS-说明书.md)（A4 双面打印）
+- 只想塞口袋：[`docs/GX9FS-快速卡.md`](docs/GX9FS-快速卡.md)（A4 单页）
+- 这一版怎么来的、两条 P0 的判据、594 条断言：[`reports/navv68-2026-12-14.md`](reports/navv68-2026-12-14.md)
+- 源码、CFG 每一项、状态字段含义：[`port/gx9/navv68/`](port/gx9/navv68/)
+
+### 六条真机验收（2026-12-14，用户逐条确认）
+
+| # | 验收 | 结果 |
+|---|---|---|
+| 1 | 插卡就装上 | ✅ 已验证（`verdict=lut sites=1 when=install`） |
+| 2 | 取景带 look | ✅ 已验证（用户目视） |
+| 3 | 拍照也带 look | ✅ 已验证（JPEG 与取景同色，不是只上屏） |
+| 4 | **拍照之后还能切** | ✅ 已验证（上一版正是死在这一步） |
+| 5 | 长按 Fn2 0.6 秒切下一支 | ✅ 已验证（相机不再弹它自己的 Fn2 设置页） |
+| 6 | 关机 → 再开，还是那一支 | ✅ 已验证 |
+
+**一句诚实的话**：上面六条是在 **15,300 B** 那一趟上确认的。同一天下午，红队独立复算出两条 P0 ——
+①任务里改 2 字节对齐的代码站点，另一核可能取到半条 `BL`（中间态是 `0xFF` → UDF）；②选择/遥测写
+RAM 只 `DSB`、没有 `dcache clean`，"跨关机保持"会偶发失效 —— 两处都改了才发这一版。所以发布物是
+**15,272 B / `46698a6e…`**：结构上比验收那一版更安全，离线 **594 条断言全过**，
+但**整包还没上机复跑**。别把"离线全绿"当"已验证"。
+
+### 与官方无关 · 研究用途
+
+- 不是柯达、也不是松下的产品，与两家公司没有任何关系，也没有任何授权或背书。
+- look **不是实测扫描、不是官方色彩文件**：基于**公开的胶片数据手册**，用 **MIT 许可的光谱模拟引擎**
+  [`JanLohse/spectral_film_lut`](https://github.com/JanLohse/spectral_film_lut) 生成 33³ 表，
+  再拟合成相机认的 9³ 卡表，外面加一层我们自己写的"角色层"（对比 / 饱和 / 白平衡，每维 ≤ ±15%），
+  让几支在相机上一眼能分开。这层的配方在 [`recipes/`](recipes/)。
+- 12 字节固件改动仍然是**改固件**，风险自负：**先备份整张卡，重要拍摄前先试拍**，
+  只在你自己拥有的机器上、固件 1.5 / 1.54 上用。
 
 ---
 
