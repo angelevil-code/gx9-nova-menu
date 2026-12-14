@@ -1,0 +1,9 @@
+GX9FS 1.0
+build   2026-12-14
+payload navv72  16244 B  sha256 57db812ce79524a6
+site    0x0403F31E   (one hook, 12 firmware bytes; sites=1 in every slot)
+looks   PORTRA4 PORTRA8 UMAX400 250D 500T TRIX400 OFF
+serial  ALL start with 47 (our mark); slot0 = 47BEE0A2
+engine  spectral_film_lut (MIT) + character layer
+names   the SAME relay paints them for 3 s after a switch; the factory slot shows OFF
+made by gx9-nova-menu
