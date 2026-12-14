@@ -35,10 +35,6 @@ c08354c91d083d74b274c4884ab4f06d3f72e47ea289ea80c9685f2292f5b801
 
 ### 2. FILMX 卡文件（我们提供的）
 
-> **下载**：[`artifacts/FILMX-card/`](../artifacts/FILMX-card/)（整个目录，13 个文件）
-> 或者在 GitHub 右侧 Releases 里下载 `FILMX-1.0-card.zip`（同一个目录打成的包）。
-> 许可与出处见 [`artifacts/FILMX-card/LICENSES-NOTES.md`](../artifacts/FILMX-card/LICENSES-NOTES.md)。
-
 一个文件夹，里面是卡上要放的这些文件（**相机读的文件必须全大写英文、8.3 文件名、放卡根目录**）：
 
 | 文件 | 大小 | 是什么 |
@@ -433,6 +429,16 @@ TOASTEVERY=1    1=每帧画（默认）/ 2=隔帧画（总线负担减半）
 | 误拍了不想要的效果 | 切到 OFF（长按 Fn2）或拔卡；已经拍下来的 JPEG 已经带上 look，无法在相机里撤回，但 RAW/重拍可控。 |
 
 ---
+
+### ⚠️ 不要与其他 GX9 项目的 loader / 卡文件混用
+
+市面上还有别的 GX9 项目（例如 novax9），各家的 **loader 地址、卡载荷加载地址、GXLD 头的约定**都不一样。
+
+- 我们的 loader 挂在 `0x0407D030`、载荷读进 `0x00A13000`；别的项目的 loader 挂别处、读进别处。
+- **卡文件不能互换**：把别人的 `GX9LDR.BIN` 放到我们的 loader 上，它只校验 magic 就会往回跳，可能跳到对方头部字节执行；
+  反过来把我们的卡放到对方的 loader 上，对方会安全拒绝。
+- 一台相机上如果两种 loader 都装了，谁先跳谁执行现有代码 —— 这种情况请**一次只装一种**，不要叠。
+- 本卡的 `NOVALU*.BIN` / `NOVAHOLD.CFG` 只配 FILMX 的 `GX9LDR.BIN`；换回官方固件前先按第 D 节做。
 
 ## F. 常见问题
 
