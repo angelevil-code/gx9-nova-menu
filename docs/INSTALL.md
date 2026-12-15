@@ -432,7 +432,12 @@ TOASTEVERY=1    1=每帧画（默认）/ 2=隔帧画（总线负担减半）
 
 ### ⚠️ 不要与其他 GX9 项目的 loader / 卡文件混用
 
-市面上还有别的 GX9 项目（例如 novax9），各家的 **loader 地址、卡载荷加载地址、GXLD 头的约定**都不一样。
+市面上还有别的 GX9 项目（**novax9**、**xwx-maker/nova 的 `nova-gx9` 分支**），各家的 **loader 地址、卡载荷加载地址、GXLD 头的约定**都不一样。
+
+> 特别提示：`xwx-maker/nova` 的 `nova-gx9`（NOVA GX9 v12.0）是另一套完整实现，它要求的安装前提与 FILMX 不同 —— 它要**永久改 EEPROM policy**（`GX9F.TXT` 里 0xc00d 0→1）并**刷一个修改过的引导固件（Ver 1.6）**，卡上还要求 `GX9F/GX9A/GX9U.TXT` 三个文件同时在。
+> FILMX 的安装是 **RAM-only policy + 我们自己的 1.54 loader**，不动 EEPROM。
+> 两套**不要装在同一台相机上**；若你之前装过 NOVA GX9，请先按它的文档恢复到官方状态再装 FILMX。
+
 
 - 我们的 loader 挂在 `0x0407D030`、载荷读进 `0x00A13000`；别的项目的 loader 挂别处、读进别处。
 - **卡文件不能互换**：把别人的 `GX9LDR.BIN` 放到我们的 loader 上，它只校验 magic 就会往回跳，可能跳到对方头部字节执行；
