@@ -1,10 +1,10 @@
 # FILMX 快速卡
 
-**Panasonic DC-GX9 · 固件 1.51 / 1.54 · FILMX 1.0（2026-12-14）**
+**Panasonic DC-GX9 · 固件 1.51 / 1.54 · FILMX 1.0（2026-12-28，looks v5）**
 
 打印：A4 / 100% / 页边距 10 mm。详细说明见《[FILMX 说明书](FILMX-说明书.md)》。
 
-循环：`PORTRA4 → PORTRA8 → UMAX400 → 250D → 500T → TRIX400 → LCLASSIC → KDKCHRM → XPROTEAL → OFF → 回到 PORTRA4`
+循环：`PORTRA4 → PORTRA8 → UMAX400 → 250D → 500T → TRIX400 → LCLASSIC → KDKCHRM → XPROTEAL → E100 → C800T → OFF → 回到 PORTRA4`
 
 > 屏幕顶部中间常驻显示当前 look 的名字（开机第一帧就有）。Wi-Fi 可用，照片能传。短按 Fn2 完全归相机。
 
@@ -32,10 +32,10 @@
 | 症状 | 动作（从上到下试） |
 |---|---|
 | **开机没反应** | ① 关机再开一次 ② 拔电池 10 秒再开 ③ 查卡根有没有 `GX9LDR.BIN`，卡插到底没有 |
-| **颜色没变** | ① 长按 Fn2 切一支 ② 看名字是不是 `OFF` ③ 卡上有没有 `NOVALU0..8.BIN` ④ `LUTMODE=0` 吗 |
+| **颜色没变** | ① 长按 Fn2 切一支 ② 看名字是不是 `OFF` ③ 卡上有没有 `NOVALU0..10.BIN` ④ `LUTMODE=0` 吗 |
 | **长按没切换** | ① 先短按一下，确认相机有反应 ② 再长按 1 秒 ③ 查 `LUTHOLD=600`、`HOLDKEY=fn2`、`LUTCYCLE=1` ④ 关机再开 |
 | **屏幕没名字** | ① 查 `TOAST=2`、`TOASTFONT=5x7`、`TOASTSCALE=2`、`TOASTPOS=1` ② `TOAST=3` 会关闭 |
-| **Wi-Fi 传不了照片** | ① 确认 `FILMX.VER` 是 `navv77 18916 B` ② 拔电池 10 秒再开 ③ 保留 `NOVAHOLD.LOG` |
+| **Wi-Fi 传不了照片** | ① 确认 `FILMX.VER` 是 `navv79 19512 B` ② 拔电池 10 秒再开 ③ 保留 `NOVAHOLD.LOG` |
 | **相机变卡/按键异常** | ① 立刻关机 ② 拔卡 ③ 开机确认原厂正常 ④ 记下现象，保留 `NOVAHOLD.LOG` |
 
 ## 诚实声明（详见说明书）

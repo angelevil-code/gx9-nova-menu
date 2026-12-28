@@ -1,0 +1,11 @@
+slot0  PORTRA4   Kodak Portra 400
+slot1  PORTRA8   Kodak Portra 800
+slot2  UMAX400   Kodak UltraMax 400
+slot3  250D      Kodak Vision3 250D (5207)
+slot4  500T      Kodak Vision3 500T (5219)
+slot5  TRIX400   Kodak Tri-X 400
+slot6  OFF       原厂（没有 NOVALU6.BIN；B 方案：钩子常驻，relay 写 flags/mode 0）
+
+注意：当前 LOOKS=7，0..5 六支 look，槽 6 原厂。
+长按切到哪一位，左上角就显示这一列的名字 3 秒（切到原厂显示 OFF）。
+名字表编在载荷里：改名字要重编 BIN；换 look 只需换 NOVALU<n>.BIN。

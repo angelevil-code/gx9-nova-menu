@@ -1,6 +1,6 @@
 # FILMX
 
-**给 Panasonic Lumix DC-GX9 的胶片 look：取景画面里看得见，拍出来的 JPEG 里也带着。一个钩子、十二个字节的固件改动、没有后台任务 —— 长按 Fn2 在九支 look 与原厂之间切换，屏幕顶部常驻当前 look 的名字，Wi-Fi 照常可用；拔卡回原厂。**
+**给 Panasonic Lumix DC-GX9 的胶片 look：取景画面里看得见，拍出来的 JPEG 里也带着。一个钩子、十二个字节的固件改动、没有后台任务 —— 长按 Fn2 在十一支 look 与原厂之间切换，屏幕顶部常驻当前 look 的名字，Wi-Fi 照常可用；拔卡回原厂。**
 *Film looks for the Panasonic Lumix DC-GX9 — in the live view and in the JPEG. One hook, twelve bytes of live code patched in RAM at boot, no background task: hold Fn2 to cycle nine looks plus stock, the current look's name stays at the top of the screen, and Wi-Fi keeps working. Pull the card to go back to stock.*
 
 > **[中文](#中文) · [English](#english)**
@@ -24,7 +24,7 @@
 
 **这不是"探索中"：一张卡、一个钩子、十二个字节的固件改动、无任务、零菜单，插上去就能天天拍。**
 
-卡根放一个 **18,916 字节**的 `GX9LDR.BIN`（navv77）和九支 look 表（`NOVALU0.BIN` … `NOVALU8.BIN`；9 号位没有文件 = 原厂）；
+卡根放一个 **19,512 字节**的 `GX9LDR.BIN`（navv79）和十一支 look 表（`NOVALU0.BIN` … `NOVALU10.BIN`；9 号位没有文件 = 原厂）；
 插卡开机，**取景和拍照都带胶片色**；**长按 Fn2 0.6 秒**切下一支，**短按完全归相机**；
 **屏幕顶部中间常驻显示当前 look 的名字**（5×7 点阵放大 2 倍、透明底 + 深色描边、位置 `(384,58)` 97×16），**开机第一帧就显示**；
 **选中的 look 跨软关机保持**（RAM `0x00B2F100`）；**Wi-Fi 可用，照片能传**；
@@ -32,7 +32,7 @@
 12 字节改的是开机时装进 RAM 的运行代码（`0x0403F31E` 一条 `BL` + 8 B trampoline），**不写 flash、不刷固件包**，重启无卡即无痕；
 **去掉任务之后 Wi-Fi 才恢复正常**，所以这一版没有 `acre_tsk` / `dly_tsk`、没有任务栈。
 
-*In one line: an 18,916-byte payload on the card, one hook, twelve bytes of live code patched in RAM at boot, no task.
+*In one line: an 19,512-byte payload on the card, one hook, twelve bytes of live code patched in RAM at boot, no task.
 Live view and JPEG both get the look; hold Fn2 for 0.6 s to cycle nine looks and stock; the current look's name is drawn at the top center from the first frame; the choice survives a soft power-off; Wi-Fi works; pull the card to go back to stock. Nothing is written to flash.*
 
 | 项 | 值 |
@@ -40,17 +40,17 @@ Live view and JPEG both get the look; hold Fn2 for 0.6 s to cycle nine looks and
 | 固件改动 | **一个钩子、十二个字节**（`0x0403F31E` 一条 `BL` + 8 B trampoline），**1 个站点**，不写 flash |
 | 任务 | **无**（没有 `acre_tsk` / `dly_tsk` / 任务栈；这也是 Wi-Fi 恢复正常的原因） |
 | 界面 | **零菜单 / 零按键接管**；只多一个顶部中间常驻的当前 look 名字（5×7 放大 2 倍、透明底 + 深色描边、`(384,58)` 97×16） |
-| look | **九支 + 原厂（循环）**：`PORTRA4` `PORTRA8` `UMAX400` `250D` `500T` `TRIX400` `LCLASSIC` `KDKCHRM` `XPROTEAL` + `OFF`（槽 9 无文件 = 原厂） |
+| look | **十一支 + 原厂（循环）**：`PORTRA4` `PORTRA8` `UMAX400` `250D` `500T` `TRIX400` `LCLASSIC` `KDKCHRM` `XPROTEAL` `E100` `C800T` + `OFF`（槽 11 无文件 = 原厂） |
 | 切换 | 长按 Fn2 ≥0.6 秒一次一支；按住不连切；短按零动作 |
 | 持久化 | 选择存相机 RAM `0x00B2F100`（跨软关机保持）；拔电池清 → 回落到 `NOVAHOLD.CFG` 的 `LUTSEL0`（当前 0 = `PORTRA4`） |
 | Wi-Fi | ✅ 可用，照片能传（因为去掉了那个任务） |
-| 载荷 | navv77 · **18,916 B** · sha256 `793fa97c89ee152f…`（卡上改名 `GX9LDR.BIN`；下载与校验见 `docs/INSTALL.md`） |
+| 载荷 | navv79 · **19,512 B** · sha256 `78cd9ad110cff378…`（卡上改名 `GX9LDR.BIN`；下载与校验见 `docs/INSTALL.md`） |
 
 ### 三分钟上手
 
 | 步 | 手上做什么 | 你会看到什么 |
 |---|---|---|
-| **1 · 卡上放什么** | 把 navv77 载荷（18,916 B，sha256 `793fa97c89ee152f…`）改名成 `GX9LDR.BIN`，和 `NOVAHOLD.CFG`、`NOVALU0.BIN` … `NOVALU8.BIN` 一起放在**卡根目录**（不要进 `DCIM`，不要建文件夹）；`FILMX.VER` 与 `NOVALU.TXT` 也一起放上更省心。 | 卡根**至少 11 个**（BIN + CFG + 九支 look）就能跑；加上 `FILMX.VER` / `NOVALU.TXT` 更完整。`FILMX.VER` 里应写着 `payload navv77 18916 B sha256 793fa97c89ee152f` |
+| **1 · 卡上放什么** | 把 navv79 载荷（19,512 B，sha256 `78cd9ad110cff378…`）改名成 `GX9LDR.BIN`，和 `NOVAHOLD.CFG`、`NOVALU0.BIN` … `NOVALU10.BIN` 一起放在**卡根目录**（不要进 `DCIM`，不要建文件夹）；`FILMX.VER` 与 `NOVALU.TXT` 也一起放上更省心。 | 卡根**至少 11 个**（BIN + CFG + 十一支 look）就能跑；加上 `FILMX.VER` / `NOVALU.TXT` 更完整。`FILMX.VER` 里应写着 `payload navv79 19512 B sha256 78cd9ad110cff378` |
 | **2 · 开机** | 安全弹出卡 → 插卡 → 开机 → 等 5–10 秒 | 默认第一支 `PORTRA4`；屏幕顶部中间立刻出现它的名字并常驻。取景整幅变色，菜单、回放、快门声一切照旧；Wi-Fi 可正常使用 |
 | **3 · 长按切** | 按住 **Fn2** 不放，心里数 1 秒（≥0.6 秒），**名字一变就松** | 切到下一支，名字跟着换。按住不连切；要再切，松手再长按。**短按什么都不发生**（相机的 Fn2 功能照常） |
 | **4 · 关机再开** | 正常关机 → 再开机 | 还是上次那一支。想回原厂：长按到 `OFF`，或直接**拔卡**；拔电池会回落 `LUTSEL0`（当前 `PORTRA4`） |
@@ -58,8 +58,8 @@ Live view and JPEG both get the look; hold Fn2 for 0.6 s to cycle nine looks and
 - 完整步骤 / 故障排查表 / 每支 look 的脾气：[`docs/FILMX-说明书.md`](docs/FILMX-说明书.md)（A4 双面打印）
 - 安装与升级步骤：见 [`docs/INSTALL.md`](docs/INSTALL.md)（由另一项工作补齐；文件尚未出现时先按 `docs/FILMX-说明书.md` 第 2 节做）
 - 只想塞口袋：[`docs/FILMX-快速卡.md`](docs/FILMX-快速卡.md)（A4 单页）
-- 这一版怎么来的、离线断言：[`reports/navv77-2026-12-14.md`](reports/navv77-2026-12-14.md)
-- 源码、CFG 每一项、状态字段含义：[`port/gx9/navv77/`](port/gx9/navv77/)
+- 这一版怎么来的、离线断言：[`reports/navv79-2026-12-14.md`](reports/navv79-2026-12-14.md)
+- 源码、CFG 每一项、状态字段含义：[`port/gx9/navv79/`](port/gx9/navv79/)
 
 ### 真机已验证（最终形态）
 
@@ -70,7 +70,7 @@ Live view and JPEG both get the look; hold Fn2 for 0.6 s to cycle nine looks and
 | 3 | 拍照也带 look | ✅ 已验证 |
 | 4 | 长按 Fn2 ≥0.6 秒切下一支；短按完全归相机 | ✅ 已验证 |
 | 5 | 屏幕顶部中间常驻显示当前 look 名字，开机第一帧就显示 | ✅ 已验证 |
-| 6 | 九支 look + 原厂循环（含社区三支） | ✅ 已验证 |
+| 6 | 十一支 look + 原厂循环（含社区三支） | ✅ 已验证 |
 | 7 | 选中的 look 跨软关机保持（RAM `0x00B2F100`） | ✅ 已验证 |
 | 8 | Wi-Fi 可用，照片能传（去掉任务后） | ✅ 已验证 |
 | 9 | 回原厂：切 `OFF` / 拔卡 / 拔电池回落 `LUTSEL0` | ✅ 已验证 |

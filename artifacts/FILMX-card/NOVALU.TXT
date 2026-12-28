@@ -7,4 +7,6 @@
 6  LCLASSIC  Leica Classic Color
 7  KDKCHRM   Kodak Kodachrome
 8  XPROTEAL  Ricoh Xpro Teal
-9  （无文件）原厂
+9  E100      Kodak Ektachrome E100
+10 C800T     CineStill 800T (5219 派生)
+11 （无文件）原厂
