@@ -7,3 +7,5 @@ gate    TOASTGATE=1: the name is drawn only while 0x05EC0B4C reads 0x1001 (live 
         leaving the live view erases the rectangle once.  TOASTGATE=0 = always draw.
 engine  spectral_film_lut (MIT) + character layer; community: Leica/Ricoh (MIT + Commons Clause)
 made by gx9-nova-menu
+looks rev: v4 (2026-12-16) - neutral-axis fix on the Vision3 colour looks,
+           KDKCHRM / LCLASSIC re-tuned, 500T = cinematic grade (C_cn)
